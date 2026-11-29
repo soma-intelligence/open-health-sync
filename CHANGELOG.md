@@ -281,6 +281,12 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- A `SupersedeMoved` sample (a Health Connect record whose start moved) whose stored copy sits in a
+  compressed chunk no longer fails its upload. The supersede step ran a `DELETE` with no time bound on
+  `external_id`, which is not a segmentby or orderby column, so TimescaleDB decompressed every batch of
+  the user into the heap, passed `max_tuples_decompressed_per_dml_transaction` (`SQLSTATE 53400`) and left
+  the decompressed rows dead on every retry. It now finds the copies with a `SELECT` and deletes each by
+  its exact `start_date` and id.
 - A retried or replayed job for an older raw object no longer overwrites a provider's newer
   revision of a sleep session, workout, nutrition log or daily summary.
 - The duplicate check of an upload reads only the stored samples of the types the upload carries.

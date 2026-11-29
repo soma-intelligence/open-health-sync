@@ -347,6 +347,34 @@ func TestWriter_QuantityDedupsAgainstCompressedChunks(t *testing.T) {
 	assert.EqualValues(t, 250, e.scalar(`SELECT value FROM ohs_data.quantity_samples WHERE content_hash = $1`, e.hash("d1")))
 }
 
+// A SupersedeMoved sample whose stored copy sits in a compressed chunk moves
+// without decompressing the user's whole compressed history: only the batch
+// that holds the old copy is decompressed, so a limit below the user's
+// compressed row count but above one batch (1000 rows) is not reached.
+func TestWriter_QuantitySupersedeInCompressedChunk(t *testing.T) {
+	e := newEnv(t)
+	base := time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC) // a chunk start
+	moved := func(at time.Time, v float64) model.QuantitySample {
+		return model.QuantitySample{Provider: "dev", ExternalID: "rec-1_steps", QuantityType: "step_count", Value: v, Unit: "count",
+			StartDate: at, EndDate: at, Replaceable: true, SupersedeMoved: true,
+			ContentHash: model.ComputeContentHash(map[string]string{"id": "rec-1_steps", "start": at.Format(time.RFC3339)})}
+	}
+	old := base.Add(30 * time.Minute)
+	c := e.write(smallCopy, &model.MapResult{QuantitySamples: append(points(4000, base), moved(old, 100))})
+	assert.Equal(t, TableCount{Written: 4001}, c["quantity_samples"])
+	e.compressQuantity()
+	e.exec(`DO $$ BEGIN EXECUTE format(
+		'ALTER DATABASE %I SET timescaledb.max_tuples_decompressed_per_dml_transaction = 1500', current_database()); END $$`)
+	e.pool.Reset() // new connections pick up the database setting
+
+	// The record moves two weeks on, into an uncompressed chunk.
+	c = e.write(smallCopy, &model.MapResult{QuantitySamples: []model.QuantitySample{moved(base.Add(14*24*time.Hour), 120)}})
+	assert.Equal(t, TableCount{Written: 1}, c["quantity_samples"])
+	assert.Equal(t, 4001, e.count("quantity_samples"))
+	assert.EqualValues(t, 0, e.scalar(`SELECT count(*) FROM ohs_data.quantity_samples WHERE external_id = 'rec-1_steps' AND start_date = $1`, old))
+	assert.EqualValues(t, 120, e.scalar(`SELECT value FROM ohs_data.quantity_samples WHERE external_id = 'rec-1_steps'`))
+}
+
 func TestWriter_QuantityConcurrentJobsOfOneUserWriteOnce(t *testing.T) {
 	e := newEnv(t)
 	base := time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC)

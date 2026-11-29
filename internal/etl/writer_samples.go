@@ -390,18 +390,31 @@ func mergeUpserts(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, t
 	return m, nil
 }
 
-// quantitySupersede deletes the stored copies of SupersedeMoved samples under
+// quantitySupersedeFind finds the stored copies of SupersedeMoved samples under
 // another start: same provider, external id and quantity type ($3 to $5, one
 // element per sample), another start_date ($6). The dedup unique includes
 // start_date, so the upsert alone cannot reach them. The external id is
-// matched on the index of migration 0014. It returns the type and start of each
-// copy removed, whose hour is recomputed (hourly.go).
-const quantitySupersede = `DELETE FROM ohs_data.quantity_samples q
-	USING unnest($3::text[], $4::text[], $5::text[], $6::timestamptz[]) AS n(provider, external_id, quantity_type, start_date)
-	WHERE q.tenant_id = $1 AND q.user_id = $2
-	  AND q.provider = n.provider AND q.external_id IS NOT NULL AND q.external_id COLLATE "C" = n.external_id
+// matched on the index of migration 0014 in uncompressed chunks.
+//
+// It is a SELECT, not a DELETE ... USING: the predicate has no time bound and
+// external_id is neither a segmentby nor an orderby column of the compressed
+// chunks (migration 0015), so a DELETE makes TimescaleDB move every compressed
+// batch of the user into the chunk heaps. Once the user's history is older
+// than the compression policy that passes
+// timescaledb.max_tuples_decompressed_per_dml_transaction: the job fails with
+// SQLSTATE 53400, and every retry leaves the decompressed rows dead. A SELECT
+// decompresses in memory and writes nothing.
+const quantitySupersedeFind = `SELECT q.id, q.start_date, q.quantity_type FROM ohs_data.quantity_samples q
+	JOIN unnest($3::text[], $4::text[], $5::text[], $6::timestamptz[]) AS n(provider, external_id, quantity_type, start_date)
+	  ON q.provider = n.provider AND q.external_id COLLATE "C" = n.external_id
 	  AND q.quantity_type = n.quantity_type AND q.start_date <> n.start_date
-	RETURNING q.quantity_type, q.start_date`
+	WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.external_id IS NOT NULL`
+
+// quantitySupersedeDelete deletes one copy quantitySupersedeFind found. The
+// exact start_date (the orderby column) limits decompression to the one batch
+// that holds the row.
+const quantitySupersedeDelete = `DELETE FROM ohs_data.quantity_samples
+	WHERE tenant_id = $1 AND user_id = $2 AND start_date = $3 AND id = $4`
 
 // supersedes reports a sample whose stored copies under another start the
 // writer deletes (QuantitySample.SupersedeMoved).
@@ -453,20 +466,31 @@ func supersedeMovedSamples(ctx context.Context, tx TxLike, sc scope, samples []m
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, quantitySupersede, sc.tenant, sc.user, providers, ids, types, starts)
+	rows, err := tx.Query(ctx, quantitySupersedeFind, sc.tenant, sc.user, providers, ids, types, starts)
 	if err != nil {
-		return fmt.Errorf("supersede moved samples: %w", err)
+		return fmt.Errorf("supersede moved samples: find: %w", err)
 	}
-	var (
-		qt string
-		at time.Time
-	)
-	_, err = pgx.ForEachRow(rows, []any{&qt, &at}, func() error {
-		sc.hours.add(qt, at)
-		return nil
+	type stored struct {
+		id    int64
+		start time.Time
+		qt    string
+	}
+	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (stored, error) {
+		var s stored
+		err := r.Scan(&s.id, &s.start, &s.qt)
+		return s, err
 	})
 	if err != nil {
-		return fmt.Errorf("supersede moved samples: %w", err)
+		return fmt.Errorf("supersede moved samples: find: %w", err)
+	}
+	// One DELETE per copy found: only samples whose start moved have one, so
+	// these are few.
+	for _, s := range found {
+		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, s.start, s.id); err != nil {
+			return fmt.Errorf("supersede moved samples: %w", err)
+		}
+		// Its hour is recomputed without it (hourly.go).
+		sc.hours.add(s.qt, s.start)
 	}
 	return nil
 }
