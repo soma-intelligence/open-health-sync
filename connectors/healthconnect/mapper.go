@@ -233,7 +233,7 @@ func newBuilder(r *record, userID string) *builder {
 		}
 	}
 	set("data_origin", r.Metadata.DataOrigin)
-	set("last_modified_time", r.Metadata.LastModifiedTime)
+	set(model.MetadataSourceModified, r.Metadata.LastModifiedTime)
 	set("client_record_id", r.Metadata.ClientRecordID)
 	set("recording_method", r.Metadata.RecordingMethod)
 	if d := r.Metadata.Device; d != nil {

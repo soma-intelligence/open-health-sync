@@ -18,7 +18,10 @@ import (
 // A deletion runs inside the job's transaction, scoped by the job's tenant and
 // user and by the record's provider and external id:
 //
-//  1. a tombstone is inserted into deleted_records (idempotent);
+//  1. a tombstone is inserted into deleted_records (idempotent), stamped
+//     with the time the deletion was captured (sc.captured, now when
+//     unknown); a later deletion of the same record moves it forward, an
+//     old one processed again never moves it back;
 //  2. the sleep sessions of that id are deleted with their phases, the
 //     workouts with their route points and track summaries;
 //  3. the quantity and category samples of the record are deleted: those
@@ -41,15 +44,25 @@ import (
 //     are recomputed without them (hourly.go).
 //
 // Every record of the batch is then checked against the tombstones before it
-// is written (dropTombstoned), so a delete wins whichever arrives first.
+// is written (dropTombstoned), so a delete wins whichever arrives first. The
+// one exception is a copy the source modified after the deletion was captured
+// (model.MetadataSourceModified): the source wrote the record again under the
+// same id, as Health Connect does when an app deletes a record and inserts it
+// again with the same client record id. That copy is written; the tombstone
+// stays and still holds back every older copy.
 
 // tDeleted is the tombstone table, a key of Counts: Written counts new
 // tombstones, Skipped the deletions already applied.
 const tDeleted = "deleted_records"
 
 var (
-	deletionTombstone = `INSERT INTO ohs_data.deleted_records (tenant_id, user_id, provider, external_id)
-		VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
+	// deletionTombstone and deletionTombstoneLater: $5 is when the deletion
+	// was captured, NULL for now.
+	deletionTombstone = `INSERT INTO ohs_data.deleted_records (tenant_id, user_id, provider, external_id, deleted_at)
+		VALUES ($1, $2, $3, $4, coalesce($5::timestamptz, now())) ON CONFLICT DO NOTHING`
+	deletionTombstoneLater = `UPDATE ohs_data.deleted_records SET deleted_at = coalesce($5::timestamptz, now())
+		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND external_id = $4
+		  AND deleted_at < coalesce($5::timestamptz, now())`
 	deletionSleep = `DELETE FROM ohs_data.sleep_sessions
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND external_id = $4
 		RETURNING id`
@@ -78,7 +91,7 @@ var (
 	deletionNutrition = `DELETE FROM ohs_data.nutrition_logs
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND external_id = $4`
 	tombstonesAny = `SELECT EXISTS (SELECT 1 FROM ohs_data.deleted_records WHERE tenant_id = $1 AND user_id = $2)`
-	tombstonesOf  = `SELECT provider, external_id FROM ohs_data.deleted_records
+	tombstonesOf  = `SELECT provider, external_id, deleted_at FROM ohs_data.deleted_records
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = ANY($3) AND external_id = ANY($4)`
 )
 
@@ -143,11 +156,18 @@ func applyDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.Delet
 // days of its removed additive samples to days, and reports the rows removed
 // or cleared and whether the tombstone is new.
 func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear []string, days map[dayKey]*time.Location) (int, bool, error) {
-	tag, err := tx.Exec(ctx, deletionTombstone, sc.tenant, sc.user, k.provider, k.id)
+	tag, err := tx.Exec(ctx, deletionTombstone, sc.tenant, sc.user, k.provider, k.id, sc.capturedAt())
 	if err != nil {
 		return 0, false, fmt.Errorf("insert tombstone: %w", err)
 	}
 	fresh := tag.RowsAffected() == 1
+	if !fresh {
+		// The record was deleted before: a later deletion holds back the
+		// copies modified up to it.
+		if _, err := tx.Exec(ctx, deletionTombstoneLater, sc.tenant, sc.user, k.provider, k.id, sc.capturedAt()); err != nil {
+			return 0, false, fmt.Errorf("update tombstone: %w", err)
+		}
+	}
 	removed := 0
 
 	sleeps, err := deleteParents(ctx, tx, deletionSleep, sc, k)
@@ -419,38 +439,62 @@ func dropTombstoned(ctx context.Context, tx TxLike, sc scope, acc *model.MapResu
 	if err != nil {
 		return fmt.Errorf("look up tombstones: %w", err)
 	}
-	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (recordKey, error) {
-		var k recordKey
-		err := r.Scan(&k.provider, &k.id)
-		return k, err
+	type tombstone struct {
+		k  recordKey
+		at time.Time
+	}
+	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (tombstone, error) {
+		var t tombstone
+		err := r.Scan(&t.k.provider, &t.k.id, &t.at)
+		return t, err
 	})
 	if err != nil {
 		return fmt.Errorf("look up tombstones: %w", err)
 	}
-	dead := make(map[recordKey]bool, len(found))
-	for _, k := range found {
-		if candidates[k] {
-			dead[k] = true
+	dead := make(map[recordKey]time.Time, len(found))
+	for _, t := range found {
+		if candidates[t.k] {
+			dead[t.k] = t.at
 		}
 	}
 	if len(dead) == 0 {
 		return nil
 	}
-	isDead := func(provider, id string) bool {
-		return id != "" && dead[recordKey{provider: sc.providerOr(provider), id: id}]
+	isDead := func(provider, id string, md map[string]any) bool {
+		if id == "" {
+			return false
+		}
+		at, ok := dead[recordKey{provider: sc.providerOr(provider), id: id}]
+		return ok && !modifiedAfter(md, at)
 	}
 	dropTombstonedRecords(acc, isDead, c)
 	return nil
 }
 
+// modifiedAfter reports whether the record whose metadata is md was modified
+// by its source after t (model.MetadataSourceModified). A record without that
+// time, or with one that does not parse, was not.
+func modifiedAfter(md map[string]any, t time.Time) bool {
+	s, _ := md[model.MetadataSourceModified].(string)
+	if s == "" {
+		return false
+	}
+	m, err := time.Parse(time.RFC3339Nano, s)
+	return err == nil && m.After(t)
+}
+
+// deadFunc reports whether a record of the batch is held back by a tombstone:
+// its provider, the record id it is checked under and its metadata.
+type deadFunc func(provider, id string, md map[string]any) bool
+
 // dropTombstonedRecords filters acc with isDead. A phase or route point goes
 // with its dropped parent; when every parent of a non-empty family is dropped,
 // the family's unstamped children go too, or the writer would attach them to
 // another record (or synthesize a sleep from them).
-func dropTombstonedRecords(acc *model.MapResult, isDead func(provider, id string) bool, c Counts) {
+func dropTombstonedRecords(acc *model.MapResult, isDead deadFunc, c Counts) {
 	var deadSleep map[string]bool
 	acc.SleepSessions, deadSleep = filterParents(acc.SleepSessions, tSleep, c,
-		func(s model.SleepSession) bool { return isDead(s.Provider, s.ExternalID) },
+		func(s model.SleepSession) bool { return isDead(s.Provider, s.ExternalID, s.Metadata) },
 		func(s model.SleepSession) string { return s.ContentHash })
 	if len(deadSleep) > 0 {
 		allGone := len(acc.SleepSessions) == 0
@@ -461,7 +505,7 @@ func dropTombstonedRecords(acc *model.MapResult, isDead func(provider, id string
 
 	var deadWorkout map[string]bool
 	acc.Workouts, deadWorkout = filterParents(acc.Workouts, tWorkouts, c,
-		func(w model.Workout) bool { return isDead(w.Provider, w.ExternalID) },
+		func(w model.Workout) bool { return isDead(w.Provider, w.ExternalID, w.Metadata) },
 		func(w model.Workout) string { return w.ContentHash })
 	if len(deadWorkout) > 0 {
 		allGone := len(acc.Workouts) == 0
@@ -471,23 +515,23 @@ func dropTombstonedRecords(acc *model.MapResult, isDead func(provider, id string
 	}
 
 	acc.CategorySamples = filterKeep(acc.CategorySamples, tCategory, c, func(s model.CategorySample) bool {
-		return !isDead(s.Provider, s.ExternalID)
+		return !isDead(s.Provider, s.ExternalID, s.Metadata)
 	})
 	acc.NutritionLogs = filterKeep(acc.NutritionLogs, tNutrition, c, func(n model.NutritionLog) bool {
-		return !isDead(n.Provider, n.ExternalID)
+		return !isDead(n.Provider, n.ExternalID, n.Metadata)
 	})
 	acc.QuantitySamples = filterKeep(acc.QuantitySamples, tQuantity, c, func(s model.QuantitySample) bool {
-		return !anyDead(s.Provider, s.ExternalID, isDead)
+		return !anyDead(s.Provider, s.ExternalID, s.Metadata, isDead)
 	})
 	acc.DailySummaries = filterKeep(acc.DailySummaries, tDaily, c, func(d model.DailySummary) bool {
-		return !anyDead(d.Provider, d.RecordID, isDead)
+		return !anyDead(d.Provider, d.RecordID, d.Metadata, isDead)
 	})
 }
 
 // anyDead reports whether the record id, or a record it derives from, is dead.
-func anyDead(provider, id string, isDead func(provider, id string) bool) bool {
+func anyDead(provider, id string, md map[string]any, isDead deadFunc) bool {
 	for _, r := range sampleRecordIDs(id) {
-		if isDead(provider, r) {
+		if isDead(provider, r, md) {
 			return true
 		}
 	}
