@@ -363,9 +363,11 @@ type MapResult struct {
 // ExternalID, or "<record id>_<suffix>" when one record gives several (the
 // Oura and WHOOP convention), and are removed whenever they start, whether or
 // not a sleep or workout of that id is stored. A Deletion is applied for the
-// job's tenant and user only, and is final: a later copy of the record (a
-// re-pull, an old raw object processed again) is skipped, whichever arrives
-// first.
+// job's tenant and user only, and is final for the copies of the record it
+// saw: a later copy (a re-pull, an old raw object processed again) is
+// skipped, whichever arrives first. Only a copy whose MetadataSourceModified
+// is after the deletion was captured is written: the source wrote the record
+// again under the same id.
 type Deletion struct {
 	// Provider is the integration the record came through. Empty means the
 	// provider of the job.
@@ -386,6 +388,14 @@ type Deletion struct {
 // "YYYY-MM-DD". A Deletion of the record clears its ClearSummaryFields on
 // that day.
 const MetadataSummaryDate = "summary_date"
+
+// MetadataSourceModified is the metadata key of the time the source last
+// modified a record, RFC 3339. A tombstoned record whose copy was modified
+// after the deletion was captured is written again: Health Connect gives a
+// record written again by its app (same client record id) its old id, so an
+// app that rewrites a record by deleting it and inserting it again would
+// otherwise lose it for good.
+const MetadataSourceModified = "last_modified_time"
 
 // IsEmpty returns true if no canonical records and no deletions were produced.
 func (r *MapResult) IsEmpty() bool {

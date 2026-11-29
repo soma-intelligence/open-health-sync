@@ -98,7 +98,10 @@ fails at processing.
   id and start, not its value, so a re-sent record replaces the stored value, and a record whose
   start moved replaces its older copy. Heart rate series points are identified by time and value.
 - **Deletions**: send the `DeletionChange` record ids from the changes API as `Deletion` lines.
-  The stored records of that id are removed and never written again.
+  The stored records of that id are removed, and a copy sent later is skipped unless its
+  `metadata.lastModifiedTime` is after the deletion reached the server. Health Connect gives a
+  record its app writes again (same `clientRecordId`) its old id: some apps, the Fitbit app among
+  them, rewrite a sleep session by deleting it and inserting it again, and that copy is stored.
 - **Glucose**: `specimenSource` goes to `metadata.specimen`. When it is `interstitial_fluid` (a
   CGM), the [FHIR output](../fhir.md) codes the Observation with LOINC `99504-3` instead of
   `2339-0`.

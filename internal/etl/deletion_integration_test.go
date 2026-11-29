@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/queue"
 )
 
 // recordsMap is a provider whose lines are whole records: a sleep with two
@@ -42,13 +44,19 @@ func recordsMap(r connector.RawRecord) (model.MapResult, error) {
 	}
 	end := start.Add(time.Hour)
 	hash := model.ComputeContentHash(map[string]string{"user_id": r.UserID, "provider": r.Provider, "id": id, "kind": kind})
+	// A line with "modified" carries the source's modification time, as a
+	// Health Connect record does.
+	var md map[string]any
+	if m, ok := r.Fields["modified"].(string); ok {
+		md = map[string]any{model.MetadataSourceModified: m}
+	}
 	switch kind {
 	case "sleep":
 		hr := 50.0
 		return model.MapResult{
 			SleepSessions: []model.SleepSession{{
 				Provider: r.Provider, ExternalID: id, BedtimeStart: start, BedtimeEnd: end,
-				RestingHR: &hr, ContentHash: hash, Replaceable: true,
+				RestingHR: &hr, ContentHash: hash, Replaceable: true, Metadata: md,
 			}},
 			SleepPhases: []model.SleepPhase{
 				{Phase: "deep", StartDate: start, EndDate: start.Add(30 * time.Minute), DurationS: 1800, ParentContentHash: hash},
@@ -57,6 +65,7 @@ func recordsMap(r connector.RawRecord) (model.MapResult, error) {
 			QuantitySamples: []model.QuantitySample{{
 				Provider: r.Provider, ExternalID: id + "_" + model.QTRestingHeartRate, QuantityType: model.QTRestingHeartRate,
 				Value: hr, Unit: "bpm", StartDate: start, EndDate: end, ContentHash: hash + "-rhr", Replaceable: true,
+				Metadata: maps.Clone(md),
 			}},
 		}, nil
 	case "workout":
@@ -126,6 +135,12 @@ func rec(kind, id string, start time.Time) string {
 }
 
 func del(id string) string { return line(map[string]any{"kind": "delete", "id": id}) }
+
+// recModified is rec with the time the source last modified the record.
+func recModified(kind, id string, start, modified time.Time) string {
+	return line(map[string]any{"kind": kind, "id": id, "start": start.UTC().Format(time.RFC3339),
+		"modified": modified.UTC().Format(time.RFC3339Nano)})
+}
 
 // delClear is a deletion that clears daily summary figures.
 func delClear(id string, fields ...string) string {
@@ -233,6 +248,86 @@ func TestDeletion_BeforeTheRecordStillWins(t *testing.T) {
 	c = e.process(e.upload(e.tenant, e.user, "prov", "records", rec("workout", "w-9", deletionBase), del("w-9")))
 	assert.Equal(t, TableCount{Skipped: 1}, c[tWorkouts])
 	assert.Equal(t, 0, e.count("workouts"))
+}
+
+// Health Connect gives a record its app writes again (same client record id)
+// its old id, and the Fitbit app rewrites a sleep by deleting it and
+// inserting it again. A copy modified after the deletion was captured is
+// written; every older copy stays held back, and a later deletion moves the
+// tombstone forward, never back.
+func TestDeletion_RecordWrittenAgainAfterTheDeletion(t *testing.T) {
+	e := newEnv(t)
+	e.register("prov", recordsMap)
+	t0 := time.Date(2026, 11, 22, 7, 0, 0, 0, time.UTC)
+	captured := func(job queue.ETLJob, at time.Time) queue.ETLJob {
+		e.exec(`UPDATE ohs_sync.raw_objects SET captured_at = $2 WHERE key = $1`, job.Key, at)
+		return job
+	}
+	upload := func(at time.Time, lines ...string) queue.ETLJob {
+		return captured(e.upload(e.tenant, e.user, "prov", "records", lines...), at)
+	}
+	bedtime := func() time.Time {
+		v, _ := e.scalar(`SELECT bedtime_start FROM ohs_data.sleep_sessions WHERE tenant_id = $1 AND user_id = $2`,
+			e.tenant, e.user).(time.Time)
+		return v
+	}
+	tombstoneAt := func() time.Time {
+		v, _ := e.scalar(`SELECT deleted_at FROM ohs_data.deleted_records WHERE tenant_id = $1 AND user_id = $2`,
+			e.tenant, e.user).(time.Time)
+		return v
+	}
+
+	orig := upload(t0.Add(time.Minute), recModified("sleep", "s-1", deletionBase, t0))
+	e.process(orig)
+	firstDel := upload(t0.Add(time.Hour), del("s-1"))
+	c := e.process(firstDel)
+	require.Equal(t, TableCount{Written: 1}, c[tDeleted])
+	assert.True(t, tombstoneAt().Equal(t0.Add(time.Hour)), "the tombstone takes the time the deletion was captured")
+
+	// The original again, and a copy modified before the deletion but sent
+	// after it: both held back.
+	c = e.process(orig)
+	assert.Equal(t, TableCount{Skipped: 1}, c[tSleep])
+	c = e.process(upload(t0.Add(2*time.Hour), recModified("sleep", "s-1", deletionBase, t0.Add(30*time.Minute))))
+	assert.Equal(t, TableCount{Skipped: 1}, c[tSleep])
+	for tbl, n := range e.recordCounts(e.tenant, e.user) {
+		assert.Zero(t, n, tbl)
+	}
+
+	// Written again after the deletion: stored with its phases and sample.
+	moved := deletionBase.Add(10 * time.Minute)
+	again := upload(t0.Add(2*time.Hour), recModified("sleep", "s-1", moved, t0.Add(90*time.Minute)))
+	c = e.process(again)
+	assert.Equal(t, TableCount{Written: 1}, c[tSleep])
+	assert.Equal(t, map[string]int{
+		"sleep_sessions": 1, "sleep_phases": 2, "workouts": 0, "route_points": 0, "quantity_samples": 1, "category_samples": 0,
+	}, e.recordCounts(e.tenant, e.user))
+	assert.Equal(t, 1, e.tombstones(e.tenant, e.user), "the tombstone stays")
+
+	// A stale copy sent later still cannot replace it.
+	c = e.process(upload(t0.Add(150*time.Minute), recModified("sleep", "s-1", deletionBase.Add(20*time.Minute), t0.Add(30*time.Minute))))
+	assert.Equal(t, TableCount{Skipped: 1}, c[tSleep])
+	assert.True(t, bedtime().Equal(moved))
+
+	// A second deletion moves the tombstone forward: the copy written between
+	// the two deletions is held back from now on.
+	c = e.process(upload(t0.Add(3*time.Hour), del("s-1")))
+	assert.Equal(t, TableCount{Skipped: 1}, c[tDeleted])
+	assert.True(t, tombstoneAt().Equal(t0.Add(3*time.Hour)))
+	assert.Zero(t, e.countFor("sleep_sessions", e.tenant, e.user))
+	c = e.process(again)
+	assert.Equal(t, TableCount{Skipped: 1}, c[tSleep])
+
+	// The first deletion processed again does not move it back.
+	e.process(firstDel)
+	assert.True(t, tombstoneAt().Equal(t0.Add(3*time.Hour)))
+	c = e.process(again)
+	assert.Equal(t, TableCount{Skipped: 1}, c[tSleep])
+
+	// Written once more after the second deletion: stored.
+	c = e.process(upload(t0.Add(5*time.Hour), recModified("sleep", "s-1", moved, t0.Add(4*time.Hour))))
+	assert.Equal(t, TableCount{Written: 1}, c[tSleep])
+	assert.Equal(t, 1, e.countFor("sleep_sessions", e.tenant, e.user))
 }
 
 // A deletion whose id matches no stored sleep or workout (a record that only

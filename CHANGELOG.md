@@ -281,6 +281,10 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- A Health Connect record that its app deletes and inserts again is stored again. Health Connect gives
+  it its old id (the Fitbit app rewrites sleep sessions this way), and the tombstone of the first
+  deletion held back every later copy. A tombstone now carries the time its deletion was captured,
+  a later deletion moves it forward, and only copies modified up to it are skipped.
 - A retried or replayed job for an older raw object no longer overwrites a provider's newer
   revision of a sleep session, workout, nutrition log or daily summary.
 - The duplicate check of an upload reads only the stored samples of the types the upload carries.
