@@ -375,6 +375,53 @@ func TestWriter_QuantitySupersedeInCompressedChunk(t *testing.T) {
 	assert.EqualValues(t, 120, e.scalar(`SELECT value FROM ohs_data.quantity_samples WHERE external_id = 'rec-1_steps'`))
 }
 
+// Late Replaceable samples into a compressed period do not decompress the
+// user's batches across the window, sealed or clear: with a limit below the
+// window's compressed rows but above one batch (1000 rows), a changed figure
+// is replaced, new rows are written, and a later copy that changes nothing
+// moves the capture time. A window-wide UPDATE failed with SQLSTATE 53400.
+func TestWriter_QuantityReplaceableIntoCompressedChunk(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		base := time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC) // a chunk start
+		day := base.Add(24 * time.Hour)
+		t0 := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+		c := e.writeAt(t0, &model.MapResult{QuantitySamples: append(points(4000, base), dayFigure("d1", day, 100, true))})
+		assert.Equal(t, 4001, c["quantity_samples"].Written)
+		e.compressQuantity()
+		e.exec(`DO $$ BEGIN EXECUTE format(
+			'ALTER DATABASE %I SET timescaledb.max_tuples_decompressed_per_dml_transaction = 1500', current_database()); END $$`)
+		e.pool.Reset() // new connections pick up the database setting
+
+		minute := func(hash string, at time.Time, v float64) model.QuantitySample {
+			return model.QuantitySample{Provider: "dev", QuantityType: "step_count", Value: v, Unit: "count",
+				StartDate: at, EndDate: at.Add(time.Minute), ContentHash: hash, Replaceable: true}
+		}
+		// A batch spanning the compressed period: two new minutes at its
+		// edges and the day figure changed.
+		late := []model.QuantitySample{minute("m1", base, 10), minute("m2", base.Add(3999*time.Minute), 20), dayFigure("d1", day, 250, true)}
+		c = e.writeAt(t0.Add(time.Hour), &model.MapResult{QuantitySamples: late})
+		assert.Equal(t, 3, c["quantity_samples"].Written)
+		dayRow := func() (value float64, captured time.Time) {
+			t.Helper()
+			require.NoError(t, e.read().QueryRow(context.Background(), `SELECT value, captured_at FROM ohs_data.quantity_samples
+				WHERE quantity_type = 'step_count' AND start_date = $1`, day).Scan(&value, &captured))
+			return value, captured
+		}
+		v, _ := dayRow()
+		assert.EqualValues(t, 250, v)
+
+		// The same batch captured later changes no figure: only the capture
+		// time moves forward.
+		t2 := t0.Add(2 * time.Hour)
+		c = e.writeAt(t2, &model.MapResult{QuantitySamples: late})
+		assert.Equal(t, 0, c["quantity_samples"].Written)
+		v, got := dayRow()
+		assert.EqualValues(t, 250, v)
+		assert.True(t, got.Equal(t2), "captured_at = %s, want %s", got, t2)
+		assert.Equal(t, 4003, e.count("quantity_samples"))
+	})
+}
+
 func TestWriter_QuantityConcurrentJobsOfOneUserWriteOnce(t *testing.T) {
 	e := newEnv(t)
 	base := time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC)

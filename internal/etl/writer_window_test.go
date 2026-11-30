@@ -18,11 +18,13 @@ import (
 )
 
 // recordingTx records the statements the writer runs and answers every one
-// with an empty result.
+// with an empty result, except a Query, which answers one single-column row
+// per value of found.
 type recordingTx struct {
 	sql    []string
 	args   [][]any
 	copied [][]any
+	found  []any
 }
 
 func (r *recordingTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -32,7 +34,26 @@ func (r *recordingTx) Exec(_ context.Context, sql string, args ...any) (pgconn.C
 
 func (r *recordingTx) QueryRow(context.Context, string, ...any) pgx.Row { panic("not used") }
 
-func (r *recordingTx) Query(context.Context, string, ...any) (pgx.Rows, error) { panic("not used") }
+func (r *recordingTx) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	r.sql, r.args = append(r.sql, sql), append(r.args, args)
+	return &valueRows{vals: r.found}, nil
+}
+
+// valueRows is a query answer of one single-column row per value. It
+// implements what pgx.CollectRows calls; any other method panics.
+type valueRows struct {
+	pgx.Rows
+	vals []any
+	i    int
+}
+
+func (v *valueRows) Close()     {}
+func (v *valueRows) Err() error { return nil }
+func (v *valueRows) Next() bool { v.i++; return v.i <= len(v.vals) }
+func (v *valueRows) Scan(dest ...any) error {
+	*dest[0].(*any) = v.vals[v.i-1]
+	return nil
+}
 
 func (r *recordingTx) CopyFrom(_ context.Context, _ pgx.Identifier, _ []string, src pgx.CopyFromSource) (int64, error) {
 	var n int64
@@ -96,17 +117,36 @@ func TestInsertMissingReadsStoredRowsPerType(t *testing.T) {
 func TestUpdateStoredJoinsOnTypeAndGuardsOnCapture(t *testing.T) {
 	sc := scope{tenant: uuid.New(), user: uuid.New(), provider: "dev", captured: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)}
 	at := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
-	tx := &recordingTx{}
+	tx := &recordingTx{found: []any{at}}
 	_, _, err := NewWriter(WriterConfig{}).writeQuantitySamples(context.Background(), tx, sc, []model.QuantitySample{
 		{QuantityType: "step_count", StartDate: at, ContentHash: "d", Value: 1, Replaceable: true},
 	})
 	require.NoError(t, err)
-	sql, _ := tx.find(t, "UPDATE ohs_data.quantity_samples")
+	find, _ := tx.find(t, "SELECT DISTINCT")
+	assert.Contains(t, find, `t."quantity_type" = s."quantity_type"`)
+	assert.Contains(t, find, "s.captured_at >= t.captured_at")
+	sql, args := tx.find(t, "UPDATE ohs_data.quantity_samples")
 	assert.Contains(t, sql, `t."quantity_type" = s."quantity_type"`)
 	assert.Contains(t, sql, "s.captured_at >= t.captured_at")
 	assert.Contains(t, sql, "captured_at = s.captured_at")
+	assert.Contains(t, sql, `t."start_date" = $3`, "one stored time per UPDATE, not the window")
+	assert.Equal(t, at, args[2])
 	require.Len(t, tx.copied, 1)
 	assert.Equal(t, sc.captured, tx.copied[0][len(quantitySampleColumns)-1], "the staged row carries the capture time")
+}
+
+// A batch that changes nothing stored runs no UPDATE: on a compressed chunk
+// even an UPDATE that changes no row decompresses every batch its bounds meet.
+func TestUpdateStoredRunsNoUpdateWhenNothingChanges(t *testing.T) {
+	sc := scope{tenant: uuid.New(), user: uuid.New(), provider: "dev"}
+	tx := &recordingTx{}
+	_, _, err := NewWriter(WriterConfig{}).writeQuantitySamples(context.Background(), tx, sc, []model.QuantitySample{
+		{QuantityType: "step_count", StartDate: time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC), ContentHash: "d", Value: 1, Replaceable: true},
+	})
+	require.NoError(t, err)
+	for _, sql := range tx.sql {
+		assert.NotContains(t, sql, "UPDATE ohs_data.quantity_samples")
+	}
 }
 
 func TestLatestWinsGuardsOnCapture(t *testing.T) {
