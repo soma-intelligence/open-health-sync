@@ -281,6 +281,9 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Fitbit: a data type Google answers with HTTP 400 `UNSUPPORTED_DATA_TYPE_ACTION` (`floors` for some users) is
+  skipped with a warning, like a 403 or 404, instead of failing every pull and leaving the connection `failing`
+  ([#295](https://github.com/soma-intelligence/open-health-sync/issues/295)).
 - A retried or replayed job for an older raw object no longer overwrites a provider's newer
   revision of a sleep session, workout, nutrition log or daily summary.
 - The duplicate check of an upload reads only the stored samples of the types the upload carries.
