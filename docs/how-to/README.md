@@ -22,6 +22,7 @@ answer, then the commands, run against an Open Health Sync instance you start wi
 | [Get Oura data as FHIR R4](oura-fhir.md) | your ring's sleep, heart rate and daily scores as FHIR Observations |
 | [Export WHOOP data to CSV or Parquet](whoop-export.md) | recovery, strain, sleep and workouts in files you can open anywhere |
 | [Export Withings weight and blood pressure to CSV or SQL](withings-export.md) | every weigh-in and blood pressure reading in a database you query, and in files |
+| [Export Withings sleep data to CSV or SQL](withings-sleep-export.md) | every night from a Sleep Analyzer or ScanWatch: stages, sleep score, heart rate, snoring, in a database and in files |
 | [Export Garmin Connect activities to PostgreSQL or CSV](garmin-export.md) | every activity of your Garmin account with its route and heart rate, in tables and files |
 | [Get Fitbit data through the Google Health API and export it](fitbit-export.md) | steps, heart rate, HRV, sleep, workouts and body measurements from a Google Account |
 | [Export Polar data to CSV or PostgreSQL](polar-export.md) | exercises, sleep, Nightly Recharge and daily activity from Polar AccessLink |
