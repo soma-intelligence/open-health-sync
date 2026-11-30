@@ -131,6 +131,31 @@ func TestFetchForbiddenTypeSkipped(t *testing.T) {
 	require.ErrorIs(t, err, connector.ErrMissingScope, "the connection must be authorized again")
 }
 
+// TestFetchUnsupportedTypeSkipped: Google answers floors for some users with
+// 400 UNSUPPORTED_DATA_TYPE_ACTION (#295). That type is skipped and the pull
+// succeeds; any other 400 still fails it.
+func TestFetchUnsupportedTypeSkipped(t *testing.T) {
+	f := newFake(t)
+	f.Unsupported[DataTypeFloors] = true
+	sink := &recordingSink{}
+	require.NoError(t, newConnector(f).Fetch(context.Background(), testConn(), pullFrom, pullTo, sink))
+	assert.Empty(t, sink.byType(DataTypeFloors))
+	assert.Len(t, f.Calls("/v4/users/me/dataTypes/floors/dataPoints"), 1, "not retried")
+	assert.NotEmpty(t, sink.byType(DataTypeSteps))
+	assert.NotEmpty(t, sink.byType(DataTypeSleep), "the types after it are still pulled")
+
+	f = newFake(t)
+	f.Status = func(dt string) int {
+		if dt == DataTypeFloors {
+			return http.StatusBadRequest
+		}
+		return 0
+	}
+	err := newConnector(f).Fetch(context.Background(), testConn(), pullFrom, pullTo, &recordingSink{})
+	require.Error(t, err, "a 400 with another reason still fails the pull")
+	require.NotErrorIs(t, err, errUnsupported)
+}
+
 func TestFetchRateLimited(t *testing.T) {
 	for _, code := range []int{http.StatusTooManyRequests, http.StatusGatewayTimeout} {
 		f := newFake(t)
