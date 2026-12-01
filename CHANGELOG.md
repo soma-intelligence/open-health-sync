@@ -281,6 +281,9 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Bluetooth glucose readings name the two range bits of the Sensor Status Annunciation as the
+  Glucose Measurement characteristic defines them: bit 5 is `result_higher_than_device_range` and
+  bit 6 `result_lower_than_device_range`. They were the other way round.
 - A retried or replayed job for an older raw object no longer overwrites a provider's newer
   revision of a sleep session, workout, nutrition log or daily summary.
 - The duplicate check of an upload reads only the stored samples of the types the upload carries.
