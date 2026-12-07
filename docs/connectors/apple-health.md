@@ -206,6 +206,11 @@ ohs import apple-health export.zip --dry-run                      # convert and 
 OHS_TOKEN=ohs_ut_... ohs import apple-health export.zip --url https://ohs.example.org
 ```
 
+Without the command, a browser or an app can upload `export.zip` itself in resumable chunks and
+let the server run the same conversion: see
+[Import an Apple Health export from a browser or an app](../how-to/import-apple-health-export-from-a-browser.md).
+Both ways derive the same batch id, so the same export sent both ways is stored once.
+
 | Flag | |
 |---|---|
 | `--url` | Base URL of the instance (default `OHS_URL`). https, unless the host is localhost or `--allow-http` is given |

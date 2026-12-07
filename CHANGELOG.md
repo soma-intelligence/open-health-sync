@@ -9,6 +9,15 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- Resumable upload and server-side import of an Apple Health `export.zip`
+  ([how-to](docs/how-to/import-apple-health-export-from-a-browser.md)): `POST /v1/users/{id}/uploads`,
+  `PUT`, `HEAD`, `GET` and `DELETE /v1/uploads/{upload_id}`, `POST /v1/uploads/{upload_id}/complete` and
+  `GET /v1/imports/{import_id}`. Chunks are sealed in the raw store (filesystem or S3), the SHA-256 is checked on
+  complete, and an import worker in the `api` role converts the zip as it streams, with the batch id
+  `ohs import apple-health` derives, so a re-import stores nothing twice. A tenant key or a user token with the
+  `upload` scope (its own user only); one upload or import per user at a time. New settings
+  `OHS_UPLOAD_MAX_MIB` (8192) and `OHS_UPLOAD_EXPIRY_HOURS` (24). Migration `0060` adds `ohs_sync.uploads`,
+  `ohs_sync.upload_chunks` and `ohs_sync.imports`. Erasing a user erases their chunks.
 - `GET /v1/pipeline` answers `data`: the records the tenant has stored, the users and the providers with
   records, and when the last one landed, whatever the way in (a connection, an app upload, a demo seed). Each
   source has `records`, and a provider with records but no connection is listed for them.
