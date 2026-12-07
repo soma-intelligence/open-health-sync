@@ -35,7 +35,9 @@ var ecgT0 = time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
 func ecgVolt(i int) float64 { return float64(i%50)*1.5 - 20 }
 
 // seedECG inserts one invented recording of n samples at hz, stored as the
-// writer stores them (sample time = start + offset), and returns its id.
+// writer stored them before the vault (sample time = start + offset), and
+// returns its id. It needs a newClearEnv; seal then moves the samples into
+// the recording's sealed series.
 func (e *env) seedECG(tn, u uuid.UUID, provider string, start time.Time, class, symptoms int, hz float64, n int) int64 {
 	e.t.Helper()
 	ctx := context.Background()
@@ -72,7 +74,7 @@ type ecgJSON struct {
 }
 
 func TestECGRead(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	first := e.seedECG(e.tenantA, u, "apple_health", ecgT0, 1, 1, 512, 300)
 	second := e.seedECG(e.tenantA, u, "apple_health", ecgT0.Add(24*time.Hour), 9, 2, 512, 40)
@@ -82,6 +84,7 @@ func TestECGRead(t *testing.T) {
 	theirs := e.seedECG(e.tenantA, sibling, "apple_health", ecgT0, 2, 0, 512, 10)
 	ub := e.user(e.tenantB, "b-1")
 	e.seedECG(e.tenantB, ub, "apple_health", ecgT0, 2, 0, 512, 10)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/ecg"
 
 	// The list: metadata only, by start date.
@@ -196,12 +199,13 @@ func TestECGRead(t *testing.T) {
 }
 
 func TestECGFHIR(t *testing.T) {
-	e := newEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
+	e := newClearEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
 	u := e.user(e.tenantA, "a-1")
-	e.seed(e.tenantA, u)
+	e.seedClear(e.tenantA, u)
 	// Between the 08:00 samples and the 09:00 ones, and on the second day.
 	early := e.seedECG(e.tenantA, u, "apple_health", ecgT0.Add(30*time.Minute), 1, 1, 512, 64)
 	late := e.seedECG(e.tenantA, u, "withings", ecgT0.Add(26*time.Hour), 2, 0, 300, 30)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/fhir"
 	obs := base + "/Observation"
 	q := url.QueryEscape
@@ -304,11 +308,12 @@ func TestECGFHIR(t *testing.T) {
 }
 
 func TestECGExportAndArchive(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
-	e.seed(e.tenantA, u)
+	e.seedClear(e.tenantA, u)
 	first := e.seedECG(e.tenantA, u, "apple_health", ecgT0, 1, 1, 512, 20)
 	e.seedECG(e.tenantA, u, "withings", ecgT0.Add(24*time.Hour), 0, 0, 300, 10)
+	e.seal()
 	base := "/v1/users/" + u.String()
 
 	// The export: the list's members, no samples.

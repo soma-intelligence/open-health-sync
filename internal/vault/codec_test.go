@@ -246,8 +246,8 @@ func TestSchemaTagsGolden(t *testing.T) {
 var (
 	createTable = regexp.MustCompile(`(?m)^CREATE TABLE ohs_data\.([a-z_]+) \(`)
 	alterTable  = regexp.MustCompile(`(?is)ALTER TABLE (?:ONLY )?ohs_data\.([a-z_]+)\s+(.*?);`)
-	addColumn   = regexp.MustCompile(`(?i)ADD COLUMN (?:IF NOT EXISTS )?"?([a-z_]+)"?`)
-	dropColumn  = regexp.MustCompile(`(?i)DROP COLUMN (?:IF EXISTS )?"?([a-z_]+)"?`)
+	addColumn   = regexp.MustCompile(`(?i)ADD COLUMN (?:IF NOT EXISTS )?"?([a-z0-9_]+)"?`)
+	dropColumn  = regexp.MustCompile(`(?i)DROP COLUMN (?:IF EXISTS )?"?([a-z0-9_]+)"?`)
 	colLine     = regexp.MustCompile(`^\s+"?([a-z0-9_]+)"?\s+[a-z]`)
 )
 
@@ -348,9 +348,13 @@ func TestSchemaCoversEveryColumn(t *testing.T) {
 			}
 		}
 		for c, where := range place {
-			// The statistics of quantity_hourly_sealed exist only inside the
-			// sealed blob: no column ever held them.
-			if name == "quantity_hourly_sealed" && where == "Sealed" {
+			// A sealed value exists only inside the sealed column: migration
+			// 0061 dropped the clear columns, so a column of that name
+			// would be a place to write it clear.
+			if where == "Sealed" {
+				if slices.Contains(cols, c) {
+					t.Errorf("%s.%s is sealed but the table still has a column of that name", name, c)
+				}
 				continue
 			}
 			if !slices.Contains(cols, c) {

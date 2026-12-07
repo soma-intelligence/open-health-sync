@@ -7,7 +7,9 @@
 --   psql "$OHS_DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/how-to/fitbit-relayed-points.sql
 --
 -- It is idempotent: a second run changes nothing. It touches provider fitbit
--- rows of ohs_data.quantity_samples only.
+-- rows of ohs_data.quantity_samples only, and only rows still stored clear:
+-- from migration 0061 on, the columns it reads are gone and it stops on its
+-- first statement.
 
 BEGIN;
 

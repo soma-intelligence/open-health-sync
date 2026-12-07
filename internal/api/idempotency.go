@@ -101,7 +101,8 @@ var errNotStored = errors.New("api: response not stored")
 // and the same request gets the stored response back. Without the header next
 // runs as is. It must sit behind the auth middleware (the key is per tenant).
 //
-// Never wrap a route whose response holds a secret: the stored body is plain.
+// Never wrap a route whose response holds a secret: the stored body is sealed
+// under the tenant key, so the instance itself can still read it.
 func (s *server) idempotent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get(HeaderIdempotencyKey)

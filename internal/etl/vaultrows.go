@@ -383,13 +383,20 @@ func newShape(table string, base, promoted []string, derive func(scope, func(str
 // columns is the column list of a write row for sc.
 func (s *shape) columns(sc scope) []string { return s.columnsFor(sc.uv != nil) }
 
-// columnsFor is the column list of a clear (sealed false) or sealed row.
+// columnsFor is the column list of a clear (sealed false) or sealed row. A
+// sealed row has no sensitive column: the table has none since migration
+// 0061, their values are inside sealed.
 func (s *shape) columnsFor(sealed bool) []string {
-	out := append(append([]string{}, s.base...), s.promoted...)
 	if !sealed {
-		return out
+		return append(append([]string{}, s.base...), s.promoted...)
 	}
-	out = append(out, "sealed")
+	out := make([]string, 0, len(s.base)+len(s.promoted)+2)
+	for _, c := range s.base {
+		if !s.sealed[c] {
+			out = append(out, c)
+		}
+	}
+	out = append(append(out, s.promoted...), "sealed")
 	if s.t.MAC {
 		out = append(out, "content_mac")
 	}
@@ -406,12 +413,20 @@ func (s *shape) finish(sc scope, base []any) ([]any, error) {
 		return nil
 	}
 	row := make([]any, 0, len(base)+len(s.promoted)+2)
-	row = append(row, base...)
+	if sc.uv == nil {
+		row = append(row, base...)
+		if s.derive != nil {
+			row = append(row, s.derive(sc, get)...)
+		}
+		return row, nil
+	}
+	for i, c := range s.base {
+		if !s.sealed[c] {
+			row = append(row, base[i])
+		}
+	}
 	if s.derive != nil {
 		row = append(row, s.derive(sc, get)...)
-	}
-	if sc.uv == nil {
-		return row, nil
 	}
 	vals := make([]any, len(s.t.Sealed))
 	for i, c := range s.t.Sealed {
@@ -424,7 +439,6 @@ func (s *shape) finish(sc scope, base []any) ([]any, error) {
 			return nil, fmt.Errorf("etl: %s.%s: %w", s.t.Name, c.Name, err)
 		}
 		vals[i] = v
-		row[p] = nil
 	}
 	id, err := rowIdentity(s.t, get)
 	if err != nil {
@@ -482,9 +496,8 @@ func (s *shape) mergeStored(base []any, stored Row, figures []string) ([]any, bo
 
 // sealedSet is the SET list a sealed upsert writes: the sealed value and its
 // MAC, the capture time of the object the new copy came from (on the tables
-// that keep one), the clear figures and the promoted columns from src
-// ("EXCLUDED" or a staging alias), and NULL in every sensitive column, so a
-// stored clear row is converted too.
+// that keep one), and the clear figures and the promoted columns from src
+// ("EXCLUDED" or a staging alias).
 func (s *shape) sealedSet(src string, figures []string) []string {
 	set := []string{"sealed = " + src + ".sealed"}
 	if s.t.MAC {
@@ -498,9 +511,6 @@ func (s *shape) sealedSet(src string, figures []string) []string {
 	}
 	for _, p := range s.promoted {
 		set = append(set, p+" = "+src+"."+p)
-	}
-	for _, c := range s.t.Sealed {
-		set = append(set, c.Name+" = NULL")
 	}
 	return set
 }
@@ -632,9 +642,6 @@ func rewriteRow(ctx context.Context, tx TxLike, sc scope, table string, r Row) e
 		if t.MAC {
 			args = append(args, sc.uv.ContentMAC(t, vals))
 			set = append(set, fmt.Sprintf("content_mac = $%d", len(args)))
-		}
-		for _, c := range t.Sealed {
-			set = append(set, c.Name+" = NULL")
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE `+qualified(table)+` SET `+strings.Join(set, ", ")+`

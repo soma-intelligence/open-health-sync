@@ -47,14 +47,17 @@ func TestBaselineUpDown(t *testing.T) {
 	assertBaseline(t, ctx, pool)
 
 	// Data in hypertables creates chunks; down must remove them too.
+	// The rows are sealed (the clear value columns are gone), and deleted
+	// before the down: migration 0050 reverts to clear columns that cannot
+	// be NULL, which a sealed row leaves NULL. Their chunks stay.
 	if _, err := pool.Exec(ctx, `INSERT INTO ohs_data.quantity_samples
-		(tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
-		VALUES (gen_random_uuid(), gen_random_uuid(), 'test', 'heart_rate', 60, now(), 'h1')`); err != nil {
+		(tenant_id, user_id, provider, quantity_type, start_date, content_hash, sealed)
+		VALUES (gen_random_uuid(), gen_random_uuid(), 'test', 'heart_rate', now(), 'h1', '\x02'::bytea)`); err != nil {
 		t.Fatalf("insert quantity sample: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO ohs_data.daily_summaries
-		(tenant_id, user_id, provider, summary_date, content_hash)
-		VALUES (gen_random_uuid(), gen_random_uuid(), 'test', DATE '2026-03-08', 'd1')`); err != nil {
+		(tenant_id, user_id, provider, summary_date, content_hash, sealed)
+		VALUES (gen_random_uuid(), gen_random_uuid(), 'test', DATE '2026-03-08', 'd1', '\x02'::bytea)`); err != nil {
 		t.Fatalf("insert daily summary: %v", err)
 	}
 	var chunks int
@@ -64,6 +67,9 @@ func TestBaselineUpDown(t *testing.T) {
 	}
 	if chunks < 2 {
 		t.Fatalf("expected chunks after inserts, got %d", chunks)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM ohs_data.quantity_samples; DELETE FROM ohs_data.daily_summaries`); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := Migrate(url, "down"); err != nil {

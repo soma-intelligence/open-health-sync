@@ -22,7 +22,7 @@ func TestFitbitRelayedRepairScript(t *testing.T) {
 	script, err := os.ReadFile("../../docs/how-to/fitbit-relayed-points.sql")
 	require.NoError(t, err)
 
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t)) // the script reads the clear columns
 	at := time.Date(2026, 1, 9, 2, 0, 0, 0, time.UTC)
 	day := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
 	ins := func(hash, qt string, v float64, start time.Time, md string) {

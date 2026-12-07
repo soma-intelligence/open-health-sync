@@ -5,7 +5,6 @@
 package mcp_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 
 func TestGetTags(t *testing.T) {
 	e := newEnv(t)
-	ctx := context.Background()
+	ctx := e.ctx()
 	pa, err := e.store.LookupKey(ctx, auth.Hash(e.keyA))
 	require.NoError(t, err)
 	pb, err := e.store.LookupKey(ctx, auth.Hash(e.keyB))

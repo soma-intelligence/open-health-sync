@@ -48,11 +48,39 @@ type env struct {
 	reg    *connector.Registry
 	now    func() time.Time // validation clock; nil means time.Now
 	clear  bool             // writeAt writes clear rows, as a job without keys does
+	url    string           // the test database
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	pool, err := db.Open(context.Background(), db.TestDB(t))
+	return newEnvAt(t, 0)
+}
+
+// beforeDrop is the schema version before migration 0061 dropped the clear
+// value columns: where a writer without keys can still store a clear row,
+// as an instance did before the vault.
+func beforeDrop(t *testing.T) uint {
+	t.Helper()
+	v, err := db.VersionBefore(db.VaultDropClear)
+	require.NoError(t, err)
+	return v
+}
+
+// newClearEnv is newEnv on the schema before migration 0061, with writes
+// clear: the rows an instance stored before the vault, for the tests of
+// what converts them.
+func newClearEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnvAt(t, beforeDrop(t))
+	e.clear = true
+	return e
+}
+
+// newEnvAt is newEnv on a database migrated to version (0: the latest).
+func newEnvAt(t *testing.T, version uint) *env {
+	t.Helper()
+	url := db.TestDBAt(t, version)
+	pool, err := db.Open(context.Background(), url)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	rs, err := rawstore.Open("file://" + t.TempDir())
@@ -60,6 +88,7 @@ func newEnv(t *testing.T) *env {
 	p, err := vault.OpenProvider(context.Background(), config.Vault{Provider: "local", RootKey: bytes.Repeat([]byte{7}, 32)})
 	require.NoError(t, err)
 	e := &env{t: t, pool: pool, rs: rs, reg: connector.NewRegistry(), v: vault.New(pool, p, vault.Options{CanOpen: true})}
+	e.url = url
 	e.tenant = e.newTenant()
 	e.user = e.newUser(e.tenant)
 	return e
@@ -141,6 +170,13 @@ func (e *env) unseal(ctx context.Context, tx pgx.Tx, table string) error {
 	if _, err := tx.Exec(ctx, `CREATE TEMPORARY TABLE _open_`+table+` ON COMMIT DROP AS SELECT * FROM `+qualified(table)); err != nil {
 		return err
 	}
+	// The table has no clear value columns (migration 0061): the copy gets
+	// them back, for the tests to read.
+	for _, c := range t.Sealed {
+		if _, err := tx.Exec(ctx, `ALTER TABLE _open_`+table+` ADD COLUMN IF NOT EXISTS `+pgx.Identifier{c.Name}.Sanitize()+` `+sqlType(c.Kind)); err != nil {
+			return err
+		}
+	}
 	owners, err := pgx.CollectRows(must(tx.Query(ctx, `SELECT DISTINCT tenant_id, user_id FROM _open_`+table+` WHERE sealed IS NOT NULL`)),
 		func(r pgx.CollectableRow) ([2]uuid.UUID, error) {
 			var o [2]uuid.UUID
@@ -172,8 +208,11 @@ func (e *env) unseal(ctx context.Context, tx pgx.Tx, table string) error {
 			rows = append(rows, row)
 		}
 	}
-	temp, _, err := stage(ctx, tx, table, cols, pgx.CopyFromRows(rows))
-	if err != nil {
+	temp := pgx.Identifier{"_opened_" + table}.Sanitize()
+	if _, err := tx.Exec(ctx, `CREATE TEMPORARY TABLE `+temp+` ON COMMIT DROP AS SELECT `+quoteCols(cols)+` FROM _open_`+table+` WITH NO DATA`); err != nil {
+		return err
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"_opened_" + table}, cols, pgx.CopyFromRows(rows)); err != nil {
 		return err
 	}
 	set := make([]string, 0, len(t.Sealed))
@@ -187,6 +226,26 @@ func (e *env) unseal(ctx context.Context, tx pgx.Tx, table string) error {
 	}
 	_, err = tx.Exec(ctx, `UPDATE _open_`+table+` r SET `+strings.Join(set, ", ")+` FROM `+temp+` o WHERE `+strings.Join(match, " AND "))
 	return err
+}
+
+// sqlType is the column type of a sealed value of kind k, as the clear
+// column had it.
+func sqlType(k vault.Kind) string {
+	switch k {
+	case vault.KindFloat64:
+		return "double precision"
+	case vault.KindInt64:
+		return "integer"
+	case vault.KindBool:
+		return "boolean"
+	case vault.KindText:
+		return "text"
+	case vault.KindTime:
+		return "timestamptz"
+	case vault.KindJSON:
+		return "jsonb"
+	}
+	return "bytea"
 }
 
 func must[T any](v T, err error) T {
@@ -312,7 +371,15 @@ func (e *env) blobPointsOf(tenant, user uuid.UUID, k series.Kind) map[string][]s
 	e.t.Helper()
 	ctx := context.Background()
 	sel := vault.Select(tSeries, `provider, parent, points`)
-	rows, err := e.pool.Query(ctx, `SELECT `+sel.List("")+` FROM ohs_data.series_blobs
+	// Before migration 0061 a blob may still be stored clear.
+	var hasClear bool
+	require.NoError(e.t, e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_schema = 'ohs_data' AND table_name = 'series_blobs' AND column_name = 'points')`).Scan(&hasClear))
+	clearCol := ""
+	if hasClear {
+		clearCol = ", points"
+	}
+	rows, err := e.pool.Query(ctx, `SELECT `+sel.List("")+clearCol+` FROM ohs_data.series_blobs
 		WHERE tenant_id = $1 AND user_id = $2 AND kind = $3`, tenant, user, int16(k))
 	require.NoError(e.t, err)
 	defer rows.Close()
@@ -320,8 +387,15 @@ func (e *env) blobPointsOf(tenant, user uuid.UUID, k series.Kind) map[string][]s
 	out := map[string][]series.Point{}
 	for rows.Next() {
 		var provider, parent string
-		var blob []byte
-		require.NoError(e.t, sel.Scan(ctx, rd, rows, []any{&provider, &parent, &blob}))
+		var blob, clearBlob []byte
+		var extra []any
+		if hasClear {
+			extra = append(extra, &clearBlob)
+		}
+		require.NoError(e.t, sel.Scan(ctx, rd, rows, []any{&provider, &parent, &blob}, extra...))
+		if blob == nil {
+			blob = clearBlob
+		}
 		pts, err := series.Decode(k, blob)
 		require.NoError(e.t, err)
 		key := parent

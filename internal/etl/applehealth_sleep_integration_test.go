@@ -254,10 +254,10 @@ func TestAppleHealthSleep_RepairRecipe(t *testing.T) {
 		jobs = append(jobs, e.upload(e.tenant, e.user, applehealth.Slug, "mixed", p...))
 		e.process(jobs[len(jobs)-1])
 	}
-	// What 0.1.0 stored: the first night's stages under the second one.
+	// Close to what 0.1.0 stored: the first night's stages under the second
+	// one (the stage is sealed, so in bed moves too).
 	e.exec(`UPDATE ohs_data.sleep_phases SET session_id = (SELECT max(id) FROM ohs_data.sleep_sessions WHERE tenant_id = $1)
-		WHERE tenant_id = $1 AND phase <> 'in_bed' AND start_date < '2026-01-11T12:00:00Z'`, e.tenant)
-	e.exec(`UPDATE ohs_data.sleep_sessions SET total_sleep_seconds = NULL WHERE tenant_id = $1`, e.tenant)
+		WHERE tenant_id = $1 AND start_date < '2026-01-11T12:00:00Z'`, e.tenant)
 
 	e.exec(repairSleepPhasesSQL, e.tenant, e.user)
 	e.exec(repairSleepSessionsSQL, e.tenant, e.user)

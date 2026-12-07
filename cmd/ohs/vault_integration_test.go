@@ -22,8 +22,10 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
-// vaultCLI is an instance as a release without the vault left it, upgraded:
-// a user without keys, clear rows and a raw object in plain gzip.
+// vaultCLI is an instance as a release without the vault left it, upgraded
+// to the last schema that still has the clear value columns (the one before
+// migration 0061): a user without keys, clear rows and a raw object in plain
+// gzip.
 type vaultCLI struct {
 	t            *testing.T
 	pool         *pgxpool.Pool
@@ -35,7 +37,11 @@ type vaultCLI struct {
 func newVaultCLI(t *testing.T, encKey []byte) *vaultCLI {
 	t.Helper()
 	ctx := context.Background()
-	url := db.TestDB(t)
+	before, err := db.VersionBefore(db.VaultDropClear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := db.TestDBAt(t, before)
 	rawURL := "file://" + t.TempDir()
 	t.Setenv("OHS_DATABASE_URL", url)
 	t.Setenv("OHS_RAW_STORE", rawURL)
@@ -125,7 +131,22 @@ func TestVaultCommands(t *testing.T) {
 	wants(t, out, "5 rows and 1 raw objects are still stored clear", "quantity_samples", "ohs vault seal")
 	wants(t, c.mustOHS("vault", "status"), "5 rows and 1 raw objects")
 	wants(t, c.mustOHS("vault", "seal", "--dry-run"), "5 rows and 1 raw objects to seal")
+	if out, err := c.ohs("vault", "compact"); err == nil || !strings.Contains(err.Error(), "ohs vault seal") {
+		t.Fatalf("compact before seal: %v\n%s", err, out)
+	}
 	wants(t, c.mustOHS("doctor"), "ok    vault key provider (local)", "warn  vault: 5 rows and 1 raw objects are still stored clear")
+	// Migration 0061 drops the clear columns: refused while they hold values,
+	// and the schema stays as it was.
+	out, err = c.ohs("migrate", "up")
+	if err == nil || !strings.Contains(err.Error(), "ohs vault seal") || !strings.Contains(err.Error(), "quantity_samples 5") {
+		t.Fatalf("migrate up before seal: %v\n%s", err, out)
+	}
+	var cols int
+	c.scan(&cols, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'ohs_data' AND table_name = 'quantity_samples' AND column_name = 'value'`)
+	if cols != 1 {
+		t.Fatal("the refused migration changed the schema")
+	}
 
 	out = c.mustOHS("vault", "seal", "--batch", "2")
 	wants(t, out, "seal: 1 users, 5 rows, 1 raw objects", "quantity_samples", "vault: nothing is stored clear")
@@ -134,12 +155,32 @@ func TestVaultCommands(t *testing.T) {
 	}
 	wants(t, c.mustOHS("vault", "status", "--check"), "nothing is stored clear")
 	wants(t, c.mustOHS("vault", "seal"), "seal: 0 users, 0 rows, 0 raw objects")
+
+	// The old row versions seal left behind are rewritten away.
+	out = c.mustOHS("vault", "compact", "--dry-run", "--table", "quantity_samples")
+	wants(t, out, "compact --dry-run:", "chunk", "dead rows")
+	out = c.mustOHS("vault", "compact", "--lock-timeout", "5s")
+	wants(t, out, "compact: [1/", "tables and chunks rewritten", `"ohs_core"."idempotency_keys"`)
+	if _, err := c.ohs("vault", "compact", "--table", "ohs_core.tenants"); err == nil {
+		t.Fatal("compact accepts a table it does not rewrite")
+	}
 	var clearValues, buckets int
 	c.scan(&clearValues, `SELECT count(*) FROM ohs_data.quantity_samples WHERE value IS NOT NULL OR source_name IS NOT NULL OR sealed IS NULL`)
 	c.scan(&buckets, `SELECT count(*) FROM ohs_data.quantity_hourly_sealed WHERE user_id = $1`, c.user)
 	if clearValues != 0 || buckets != 1 {
 		t.Fatalf("%d clear values, %d hourly buckets", clearValues, buckets)
 	}
+
+	// Now the clear columns go, then compact rewrites the tables without them.
+	c.mustOHS("migrate", "up")
+	c.pool.Reset() // the statements prepared on the old schema
+	c.scan(&cols, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'ohs_data' AND table_name = 'quantity_samples' AND column_name IN ('value', 'source_name')`)
+	if cols != 0 {
+		t.Fatalf("%d clear columns left after migrate up", cols)
+	}
+	wants(t, c.mustOHS("vault", "compact"), "tables and chunks rewritten")
+	wants(t, c.mustOHS("vault", "status", "--check"), "nothing is stored clear")
 	if _, err := c.raw.Get(ctx, c.rawKey); err == nil {
 		t.Fatal("the plain raw object is still in the store")
 	}

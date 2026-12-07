@@ -9,12 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/consent"
-	"github.com/soma-intelligence/open-health-sync/internal/db"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
 // Revoking labs purges the user's lab results of that source, whatever the
@@ -22,10 +21,7 @@ import (
 // glucose leaves them.
 func TestPurgeLabs(t *testing.T) {
 	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
-	require.NoError(t, err)
-	defer pool.Close()
-	ten, user := uuid.New(), uuid.New()
+	url, pool, v, ten, user := beforeSeal(t)
 	at := time.Date(2026, 3, 4, 8, 30, 0, 0, time.UTC)
 	insert := func(provider, code, hash string) {
 		_, err := pool.Exec(ctx, `INSERT INTO ohs_data.observations (tenant_id, user_id, provider, ts, canonical_code,
@@ -36,29 +32,21 @@ func TestPurgeLabs(t *testing.T) {
 	insert("labs", "lab:loinc:2345-7", "glucose")
 	insert("labs", "lab:local:K", "potassium")
 	insert("other_ehr", "lab:loinc:2345-7", "other-glucose")
+	vaulttest.Seal(t, url, pool, v, nil)
 	labs := func(provider string) int {
 		return count(t, pool, `SELECT count(*) FROM ohs_data.observations
 			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND canonical_code LIKE 'lab:%'`, ten, user, provider)
 	}
-	drain := func() {
-		purger := consent.NewPurger(pool)
-		for {
-			did, err := purger.Once(ctx)
-			require.NoError(t, err)
-			if !did {
-				return
-			}
-		}
-	}
+	purger := consent.NewPurger(pool).WithVault(v)
 
 	set(t, pool, ten, user, "labs", consent.Labs, consent.Glucose)
-	drain()
+	drain(t, purger)
 	set(t, pool, ten, user, "labs", consent.Labs)
-	drain()
+	drain(t, purger)
 	assert.Equal(t, 2, labs("labs"), "revoking glucose leaves the lab results")
 
 	set(t, pool, ten, user, "labs", consent.Glucose)
-	drain()
+	drain(t, purger)
 	assert.Zero(t, labs("labs"), "labs revoked")
 	assert.Equal(t, 1, labs("other_ehr"), "another source is untouched")
 	var deleted int64

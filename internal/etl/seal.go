@@ -35,18 +35,21 @@ const (
 	tTracks   = "workout_tracks"
 )
 
-// sealOrder is the order tables are converted in: the samples, then the
-// parents (each takes its clear children along, a workout or an ECG
+// sealOrder is the order tables are converted in: first the series blobs a
+// process without keys stored clear, so a blob the per-point rows are later
+// merged into is sealed already (the sealed write leaves the clear column of
+// a blob alone: the release that drops it has none); then the samples, then
+// the parents (each takes its clear children along, a workout or an ECG
 // recording its series into a blob), then what is left of the child tables,
-// then the tables sealed under their id, then the series blobs a process
-// without keys stored clear. The per-point tables (heartbeat_samples,
-// route_points, ecg_samples) are moved into series blobs whether their rows
-// are sealed or not (convertPerPoint).
+// then the tables sealed under their id. The per-point tables
+// (heartbeat_samples, route_points, ecg_samples) are moved into series blobs
+// whether their rows are sealed or not (convertPerPoint).
 var sealOrder = []string{
+	tSeries,
 	tQuantity, tCategory, tHeartbeat, tNutrition, tObservation, tDaily,
 	tSleep, tWorkouts, tECG,
 	tPhases, tRoutes, tECGSamples,
-	tFailed, tTimeTags, tTracks, tSeries,
+	tFailed, tTimeTags, tTracks,
 }
 
 // sealParent names, for a child table, its parent and the column that links

@@ -30,7 +30,8 @@ func TestAuditLogRecordsAuthenticatedRequests(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
 	r = e.do("GET", base+"/exports/samples", e.keyA, nil)
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
-	r = e.do("GET", "/v1/users/"+e.user(e.tenantB, "b-1").String(), e.keyA, nil)
+	ub := e.user(e.tenantB, "b-1")
+	r = e.do("GET", "/v1/users/"+ub.String(), e.keyA, nil)
 	require.Equal(t, http.StatusNotFound, r.code, "another tenant's user")
 	e.do("GET", base+"/samples", "", nil) // unauthenticated: not recorded
 	e.do("GET", "/healthz", "", nil)      // no credential: not recorded
@@ -45,8 +46,15 @@ func TestAuditLogRecordsAuthenticatedRequests(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
 	var page auditPage
 	r.json(t, &page)
-	require.Len(t, page.Data, 4, "%+v", page.Data)
+	require.Len(t, page.Data, 6, "%+v", page.Data)
 	assert.Nil(t, page.NextCursor)
+	// The vault made the tenant's key, then the user's, when the user was
+	// created.
+	for i, key := range map[int]string{4: "user", 5: "tenant"} {
+		assert.Equal(t, audit.VaultKeyCreated, page.Data[i].Action, key)
+		assert.Equal(t, key, page.Data[i].Detail["key"], key)
+	}
+	assert.Equal(t, u, *page.Data[4].UserID)
 
 	mcp := page.Data[0]
 	assert.Equal(t, audit.DataRead, mcp.Action)
@@ -90,11 +98,18 @@ func TestAuditLogRecordsAuthenticatedRequests(t *testing.T) {
 	r.json(t, &page)
 	assert.Len(t, page.Data, 3, "the three listings before this one")
 
-	// Another tenant sees none of it; a user token cannot read the log.
+	// Another tenant sees none of it, only the keys of its own tenant and
+	// user; a user token cannot read the log.
 	r = e.do("GET", "/v1/audit", e.keyB, nil)
 	page = auditPage{}
 	r.json(t, &page)
-	assert.Len(t, page.Data, 0)
+	require.Len(t, page.Data, 2, "%+v", page.Data)
+	for _, ev := range page.Data {
+		assert.Equal(t, audit.VaultKeyCreated, ev.Action)
+		if ev.UserID != nil {
+			assert.Equal(t, ub, *ev.UserID)
+		}
+	}
 	assert.Equal(t, http.StatusForbidden, e.do("GET", "/v1/audit", tok, nil).code)
 
 	for _, q := range []string{"user_id=nope", "since=yesterday", "cursor=abc", "cursor=0", "limit=0"} {

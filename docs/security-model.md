@@ -68,6 +68,20 @@ Every health value at rest is sealed under keys that belong to one user
 sealed; rows and raw objects stored by an earlier version stay in clear until `ohs vault seal`
 converts them, and `ohs vault status --check` exits non-zero while anything is left.
 
+Two values outside `ohs_data` are sealed too: the response an `Idempotency-Key` request
+stores for 24 hours (it can carry a time tag's note or label), under a key derived from the
+tenant key, and the label of a share link, under the user's data key. Rows written before
+are read clear until `ohs vault seal` converts them.
+
+Since migration 0061 the clear value columns are gone from `ohs_data`, and so is the
+continuous aggregate `quantity_hourly` that held clear hourly sums: a row is its index
+columns and its sealed value, and the database refuses a row without one. The migration
+refuses to run while `ohs vault status` still counts anything clear. Dropping a column and
+sealing a row both leave the old bytes in the table files until the table is rewritten:
+`ohs vault compact` rewrites them ([self-hosting](self-hosting.md#remove-the-clear-values-from-disk)).
+WAL archives, replicas' history and backups taken before keep the clear values until they
+expire.
+
 | Attacker holds | What it reads |
 |---|---|
 | A database dump or replica | Index columns only (ids, types, times, units, providers); values sealed |
@@ -351,7 +365,9 @@ A share link is a way out of the instance for one user's data, readable by whoev
 - **The vault hides values, not the shape of the data.** Who has data, of which type, from which
   provider and at which times stays readable in the database, and so do the keyed hashes,
   units and record ids. Rows and raw objects stored before 0.3.0 are in clear until
-  `ohs vault seal` has run. Disk or volume encryption, and server-side encryption on the bucket
+  `ohs vault seal` has run, and their old bytes stay on disk until `ohs vault compact`, and
+  in WAL archives and backups until those expire. The `external_ref` of a user (the id the
+  tenant gave them) is stored clear. Disk or volume encryption, and server-side encryption on the bucket
   (`sse=` in `OHS_RAW_STORE`), still cover what the vault leaves readable. Raw files are created
   with mode 0600 and folders 0750 by the filesystem driver.
 - **One secret guards both by default.** With no `OHS_VAULT_ROOT_KEY` and the `local` provider,

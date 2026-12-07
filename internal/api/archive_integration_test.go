@@ -62,10 +62,10 @@ func ndjsonLines(t *testing.T, b []byte) []map[string]any {
 
 func TestUserArchive(t *testing.T) {
 	var raw rawstore.Store
-	e := newEnv(t, func(d *api.Deps) { raw = d.Raw; d.Version = "9.9.9-test" })
+	e := newClearEnv(t, func(d *api.Deps) { raw = d.Raw; d.Version = "9.9.9-test" })
 	ctx := context.Background()
 	u := e.user(e.tenantA, "a-1")
-	e.seed(e.tenantA, u)
+	e.seedClear(e.tenantA, u)
 	// A connection with sealed tokens that must never leave the store.
 	e.exec(`INSERT INTO ohs_sync.connections
 		(tenant_id, user_id, provider, status, provider_user_id, access_token_enc, refresh_token_enc, token_type, scopes, last_sync_at)
@@ -269,7 +269,7 @@ func TestUserArchiveEmptyUser(t *testing.T) {
 }
 
 func TestUserArchiveAccess(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	ctx := context.Background()
 	u := e.user(e.tenantA, "a-1")
 	e.seed(e.tenantA, u)
@@ -320,7 +320,7 @@ func (f failingRaw) Get(context.Context, string) (io.ReadCloser, error) {
 // cuts the response instead of finishing a zip that looks complete.
 func TestUserArchiveAbortsMidStream(t *testing.T) {
 	var raw rawstore.Store
-	e := newEnv(t, func(d *api.Deps) {
+	e := newClearEnv(t, func(d *api.Deps) {
 		raw = d.Raw
 		d.Raw = failingRaw{d.Raw}
 	})

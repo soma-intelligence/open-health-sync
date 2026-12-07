@@ -111,9 +111,12 @@ func TestUserZoneAttributesTheDay(t *testing.T) {
 		name  string
 		clear bool
 		chunk int
-	}{{"sealed", false, 0}, {"clear", true, 0}, {"sealed chunked", false, 1}, {"clear chunked", true, 1}} {
+	}{{"sealed", false, 0}, {"sealed chunked", false, 1}} {
 		t.Run(mode.name, func(t *testing.T) {
 			e := newEnv(t)
+			if mode.clear {
+				e = newClearEnv(t)
+			}
 			e.now = func() time.Time { return evening.AddDate(0, 0, 30) }
 			e.register("mix", mixMap)
 			run := func(lines ...string) {

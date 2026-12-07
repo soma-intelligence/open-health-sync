@@ -158,10 +158,9 @@ func (s *hourStats) fold(v float64, ok bool) {
 
 // hourSamples reads the samples of the hours ($3 types, $4 buckets, one
 // element per hour) of a user, bounded by $5 and $6 so a hypertable reads
-// only those chunks. It selects the identity, the sealed value and the clear
-// columns a row not converted yet holds.
-const hourSamples = `SELECT q.content_hash, q.start_date, q.sealed, q.quantity_type, q.provider, q.source_slug, q.unit,
-		q.value, q.source_name, q.source_bundle_id, q.device_id, q.device_model, q.product_type
+// only those chunks. It selects the identity and the sealed value, opened
+// in Go (openRows).
+const hourSamples = `SELECT q.content_hash, q.start_date, q.sealed, q.quantity_type, q.provider, q.source_slug, q.unit
 	FROM unnest($3::text[], $4::timestamptz[]) AS h(quantity_type, bucket)
 	JOIN ohs_data.quantity_samples q
 	  ON q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = h.quantity_type

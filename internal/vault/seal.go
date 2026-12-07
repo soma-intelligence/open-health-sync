@@ -127,6 +127,9 @@ type SealReport struct {
 	// RawObjects is the raw objects rewritten sealed; RawMissing the
 	// registered ones the raw store no longer holds, left as they are.
 	RawObjects, RawMissing int
+	// ShareLabels and IdempotentResponses are the share labels and the
+	// stored Idempotency-Key responses sealed.
+	ShareLabels, IdempotentResponses int
 	// Hours is the hourly buckets hours rebuilt.
 	Hours int
 	// KeysRetired is the old user key versions Reseal retired.
@@ -162,6 +165,10 @@ type StatusReport struct {
 	// RawObjects is the raw objects registered before their user had keys
 	// and not rewritten sealed yet.
 	RawObjects int64
+	// ShareLabels is the share labels stored clear (made before labels
+	// were sealed), IdempotentResponses the stored Idempotency-Key
+	// responses stored clear.
+	ShareLabels, IdempotentResponses int64
 }
 
 // ClearRows is the clear rows of every table.
@@ -174,7 +181,9 @@ func (s StatusReport) ClearRows() int64 {
 }
 
 // Sealed reports whether nothing is left in clear.
-func (s StatusReport) Sealed() bool { return s.ClearRows() == 0 && s.RawObjects == 0 }
+func (s StatusReport) Sealed() bool {
+	return s.ClearRows() == 0 && s.RawObjects == 0 && s.ShareLabels == 0 && s.IdempotentResponses == 0
+}
 
 // statusTables are the tables Status counts: every sealed table that can
 // hold a clear row. The hourly table cannot, its sealed column is NOT NULL.
@@ -196,10 +205,22 @@ const unsealedRaw = `r.key !~ '/v[0-9]+\.[^/]*$'
 	AND r.created_at < coalesce((SELECT min(k.created_at) FROM ohs_core.vault_keys k
 	    WHERE k.tenant_id = r.tenant_id AND k.user_id = r.user_id), 'infinity')`
 
+// clearLabel selects the share labels stored clear, over ohs_sync.shares.
+// It is the test of the guard of migration 0061.
+const clearLabel = `label <> '' AND left(label, 14) <> chr(1) || 'ohs.vault.v1:'`
+
+// clearResponse selects the stored Idempotency-Key responses that are clear
+// (a request still running stores none: status_code 0, an empty body), over
+// ohs_core.idempotency_keys. It is the test of the guard of migration 0061.
+const clearResponse = `status_code <> 0 AND length(response_body) > 0
+	AND NOT (get_byte(response_body, 0) = 2 AND length(response_body) >= 45)`
+
 // Status counts what is still stored clear: the rows of each sealed table
 // with no sealed value, every row of the per-point tables (PerPoint), which
-// the seal command moves into series blobs, and the raw objects not sealed. It reads only; any
-// process may run it.
+// the seal command moves into series blobs, the raw objects not sealed, the
+// share labels and the stored Idempotency-Key responses still clear. It
+// reads only; any process may run it. Migration 0061 refuses to run until
+// it reports nothing.
 func Status(ctx context.Context, pool *pgxpool.Pool) (StatusReport, error) {
 	s := StatusReport{Tables: map[string]int64{}}
 	for _, table := range statusTables() {
@@ -217,6 +238,12 @@ func Status(ctx context.Context, pool *pgxpool.Pool) (StatusReport, error) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ohs_sync.raw_objects r WHERE `+unsealedRaw).Scan(&s.RawObjects); err != nil {
 		return StatusReport{}, fmt.Errorf("vault: status of the raw objects: %w", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ohs_sync.shares WHERE `+clearLabel).Scan(&s.ShareLabels); err != nil {
+		return StatusReport{}, fmt.Errorf("vault: status of the share labels: %w", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ohs_core.idempotency_keys WHERE `+clearResponse).Scan(&s.IdempotentResponses); err != nil {
+		return StatusReport{}, fmt.Errorf("vault: status of the idempotent responses: %w", err)
 	}
 	return s, nil
 }
@@ -402,6 +429,8 @@ func Seal(ctx context.Context, v *Vault, pool *pgxpool.Pool, raw rawstore.Store,
 			}
 		}
 		s.report.RawObjects = int(st.RawObjects)
+		s.report.ShareLabels = int(st.ShareLabels)
+		s.report.IdempotentResponses = int(st.IdempotentResponses)
 		return s.report, nil
 	}
 	users, err := sealUsers(ctx, pool, o.Users, "")
@@ -414,6 +443,12 @@ func Seal(ctx context.Context, v *Vault, pool *pgxpool.Pool, raw rawstore.Store,
 			continue
 		}
 		if err != nil {
+			return s.report, err
+		}
+	}
+	if len(o.Users) == 0 {
+		// Tenant values: only a run over every user takes them.
+		if err := s.sealResponses(ctx); err != nil {
 			return s.report, err
 		}
 	}
@@ -448,7 +483,94 @@ func (s *sealRun) sealUser(ctx context.Context, u sealUser) error {
 			return err
 		}
 	}
+	if err := s.sealLabels(ctx, u, uv); err != nil {
+		return err
+	}
 	return s.hours(ctx, u, uv, p)
+}
+
+// sealLabels seals the share labels of u stored clear.
+func (s *sealRun) sealLabels(ctx context.Context, u sealUser, uv *UserVault) error {
+	rows, err := s.pool.Query(ctx, `SELECT id, label FROM ohs_sync.shares
+		WHERE tenant_id = $1 AND user_id = $2 AND `+clearLabel, u.tenant, u.user)
+	if err != nil {
+		return fmt.Errorf("vault: list share labels: %w", err)
+	}
+	type label struct {
+		id   uuid.UUID
+		text string
+	}
+	labels, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (label, error) {
+		var l label
+		return l, r.Scan(&l.id, &l.text)
+	})
+	if err != nil {
+		return fmt.Errorf("vault: list share labels: %w", err)
+	}
+	for _, l := range labels {
+		sealed, err := uv.SealLabel(l.id, l.text)
+		if err != nil {
+			return err
+		}
+		// Only the label read: one an owner changed since stays theirs.
+		tag, err := s.pool.Exec(ctx, `UPDATE ohs_sync.shares SET label = $3
+			WHERE tenant_id = $1 AND id = $2 AND label = $4`, u.tenant, l.id, sealed, l.text)
+		if err != nil {
+			return fmt.Errorf("vault: seal share label: %w", err)
+		}
+		s.report.ShareLabels += int(tag.RowsAffected())
+	}
+	if len(labels) > 0 {
+		s.progress()
+	}
+	return nil
+}
+
+// sealResponses seals the stored Idempotency-Key responses stored clear,
+// under the key of their tenant, batch after batch.
+func (s *sealRun) sealResponses(ctx context.Context) error {
+	type response struct {
+		tenant    uuid.UUID
+		key, hash string
+		body      []byte
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, err := s.pool.Query(ctx, `SELECT tenant_id, key, request_hash, response_body FROM ohs_core.idempotency_keys
+			WHERE `+clearResponse+` ORDER BY tenant_id, key LIMIT $1`, s.o.Batch)
+		if err != nil {
+			return fmt.Errorf("vault: list idempotent responses: %w", err)
+		}
+		batch, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (response, error) {
+			var x response
+			return x, r.Scan(&x.tenant, &x.key, &x.hash, &x.body)
+		})
+		if err != nil {
+			return fmt.Errorf("vault: list idempotent responses: %w", err)
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		done := 0
+		for _, x := range batch {
+			sealed, err := s.v.SealTenantValue(ctx, x.tenant, PurposeIdempotency, IdempotencyIdentity(x.key, x.hash), x.body)
+			if err != nil {
+				return err
+			}
+			tag, err := s.pool.Exec(ctx, `UPDATE ohs_core.idempotency_keys SET response_body = $4
+				WHERE tenant_id = $1 AND key = $2 AND request_hash = $3 AND response_body = $5`,
+				x.tenant, x.key, x.hash, sealed, x.body)
+			if err != nil {
+				return fmt.Errorf("vault: seal idempotent response: %w", err)
+			}
+			done += int(tag.RowsAffected())
+		}
+		// A row changed under the run is read again as it is now.
+		s.report.IdempotentResponses += done
+		s.progress()
+	}
 }
 
 // hours rebuilds the buckets of the hours of u that have none.

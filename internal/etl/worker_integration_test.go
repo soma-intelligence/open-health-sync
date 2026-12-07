@@ -68,7 +68,7 @@ func TestWorker_ProcessesCompletesAndFails(t *testing.T) {
 
 	var mu sync.Mutex
 	rows := map[string]int{}
-	w := NewWorkerWith(e.pool, e.rs, queue.NewETL(e.pool), queue.TierStandard, 2, WithLookup(e.reg.Get),
+	w := NewWorkerWith(e.pool, e.rs, queue.NewETL(e.pool), queue.TierStandard, 2, WithVault(e.v), WithLookup(e.reg.Get),
 		WithRowsWritten(func(table string, n int) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -108,7 +108,7 @@ func TestWorker_OneUsersBacklogDoesNotWaitIdle(t *testing.T) {
 	for i := range n {
 		e.enqueue(e.upload(e.tenant, e.user, "apple_health", "heart_rate", q("heart_rate", 60+float64(i), "bpm", at.Add(time.Duration(i)*time.Minute))))
 	}
-	w := NewWorkerWith(e.pool, e.rs, queue.NewETL(e.pool), queue.TierStandard, 4, WithLookup(e.reg.Get))
+	w := NewWorkerWith(e.pool, e.rs, queue.NewETL(e.pool), queue.TierStandard, 4, WithVault(e.v), WithLookup(e.reg.Get))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -134,7 +134,7 @@ func TestWorker_WaitsForInFlightJobsOnCancel(t *testing.T) {
 	})
 	e.enqueue(e.upload(e.tenant, e.user, "slow", "x", `{"a":1}`))
 
-	w := NewWorkerWith(e.pool, e.rs, queue.NewETL(e.pool), queue.TierStandard, 1, WithLookup(e.reg.Get))
+	w := NewWorkerWith(e.pool, e.rs, queue.NewETL(e.pool), queue.TierStandard, 1, WithVault(e.v), WithLookup(e.reg.Get))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- w.Run(ctx) }()

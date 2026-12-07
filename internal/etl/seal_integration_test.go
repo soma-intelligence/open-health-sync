@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
@@ -118,7 +119,15 @@ func (e *env) openedTags() string {
 	ctx := context.Background()
 	uv := e.keys(e.tenant, e.user)
 	t := vault.Schema[tTimeTags]
-	rows, err := e.pool.Query(ctx, `SELECT id, start_at, sealed, kind, label, timezone, note, source FROM ohs_data.time_tags
+	// From migration 0061 on the clear columns are gone.
+	cols := `kind, label, timezone, note, source`
+	var hasClear bool
+	require.NoError(e.t, e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_schema = 'ohs_data' AND table_name = 'time_tags' AND column_name = 'kind')`).Scan(&hasClear))
+	if !hasClear {
+		cols = `NULL::text, NULL::text, NULL::text, NULL::text, NULL::text`
+	}
+	rows, err := e.pool.Query(ctx, `SELECT id, start_at, sealed, `+cols+` FROM ohs_data.time_tags
 		WHERE tenant_id = $1 AND user_id = $2 ORDER BY id`, e.tenant, e.user)
 	require.NoError(e.t, err)
 	defer rows.Close()
@@ -161,9 +170,18 @@ func (e *env) clearLeft() map[string]int {
 	e.t.Helper()
 	out := map[string]int{}
 	for _, table := range sealTables {
+		// A sealed row written on this schema leaves a column with a default
+		// (metadata '{}') at its default: only another value is clear.
 		cond := []string{"sealed IS NULL"}
 		for _, c := range vault.Schema[table].Sealed {
-			cond = append(cond, c.Name+" IS NOT NULL")
+			var def *string
+			require.NoError(e.t, e.pool.QueryRow(context.Background(), `SELECT column_default FROM information_schema.columns
+				WHERE table_schema = 'ohs_data' AND table_name = $1 AND column_name = $2`, table, c.Name).Scan(&def))
+			if def != nil {
+				cond = append(cond, "("+c.Name+" IS NOT NULL AND "+c.Name+" IS DISTINCT FROM "+*def+")")
+			} else {
+				cond = append(cond, c.Name+" IS NOT NULL")
+			}
 		}
 		n := e.stored(`SELECT count(*) FROM ohs_data.`+table+` WHERE tenant_id = $1 AND user_id = $2 AND (`+
 			strings.Join(cond, " OR ")+`)`, e.tenant, e.user)
@@ -239,7 +257,7 @@ func (e *env) legacyData(at time.Time) queue.ETLJob {
 // the writer would have stored (writing them again adds nothing), the hourly
 // buckets are there and the raw object is sealed and still processed.
 func TestSealConvertsWhatWasStoredClear(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Hour)
 	e.register("prov", quantityMap)
@@ -325,12 +343,19 @@ func TestSealConvertsWhatWasStoredClear(t *testing.T) {
 	again, err := e.seal(ctx, vault.SealOptions{})
 	require.NoError(t, err)
 	assert.Zero(t, again.TotalRows()+again.RawObjects+again.Hours+again.Users, "a second run finds nothing to do")
+
+	// Nothing is left clear: migration 0061 runs, and the rows read the same
+	// without their clear columns.
+	sealed := e.opened()
+	require.NoError(t, db.Migrate(e.url, "up"))
+	e.pool.Reset() // the statements prepared on the old schema
+	assert.Equal(t, sealed, e.opened(), "what the user has, read after the columns are dropped")
 }
 
 // The command stopped at random points and started again ends where an
 // uninterrupted run ends.
 func TestSealStoppedAndRestartedConverges(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	at := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Hour)
 	for run := range 20 {
 		e.user = e.newUser(e.tenant)
@@ -363,7 +388,7 @@ func TestSealStoppedAndRestartedConverges(t *testing.T) {
 // A clear row whose keyed hash an older sealed row already carries is the
 // same record stored twice: the newer copy goes, and the report says so.
 func TestSealRemovesARecordStoredTwice(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
 	sample := model.QuantitySample{Provider: "dev", QuantityType: "heart_rate", Value: 61, Unit: "bpm", StartDate: at, EndDate: at, ContentHash: "twice"}
@@ -411,7 +436,7 @@ func (e *env) oldVersionRows(newest uint32) map[string]int {
 // again is still recognized, and Reseal leaves only the new version and
 // retires the old one (plan review focus 2, below the read layer).
 func TestRotateUserThenReseal(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Hour)
 	e.register("prov", quantityMap)

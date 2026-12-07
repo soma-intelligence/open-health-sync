@@ -221,21 +221,21 @@ func TestRetentionDeletesOldDataAndFilesPerUser(t *testing.T) {
 	e.job(oldKey, "done")
 	e.job(newKey, "done")
 	insertSample := func(tenant, user any, ts time.Time, h string) {
-		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
-			VALUES ($1, $2, 'withings', 'heart_rate', 60, $3, $4)`, tenant, user, ts, h)
+		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, sealed, start_date, content_hash)
+			VALUES ($1, $2, 'withings', 'heart_rate', '\x02'::bytea, $3, $4)`, tenant, user, ts, h)
 	}
 	insertSample(e.tenant, e.user, now.AddDate(0, 0, -200), "old")
 	insertSample(e.tenant, e.user, now.AddDate(0, 0, -1), "new")
-	e.exec(`INSERT INTO ohs_data.daily_summaries (tenant_id, user_id, provider, summary_date, content_hash)
-		VALUES ($1, $2, 'withings', '2026-01-01', 'd-old'), ($1, $2, 'withings', '2026-10-09', 'd-new')`, e.tenant, e.user)
+	e.exec(`INSERT INTO ohs_data.daily_summaries (tenant_id, user_id, provider, summary_date, content_hash, sealed)
+		VALUES ($1, $2, 'withings', '2026-01-01', 'd-old', '\x02'), ($1, $2, 'withings', '2026-10-09', 'd-new', '\x02')`, e.tenant, e.user)
 
-	e.exec(`INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, length_m, point_count, started_at, ended_at)
-		VALUES ($1, $2, 1, 1, 1, $3, $3), ($1, $2, 2, 1, 1, $4, $4)`,
+	e.exec(`INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, started_at, ended_at, sealed)
+		VALUES ($1, $2, 1, $3, $3, '\x02'), ($1, $2, 2, $4, $4, '\x02')`,
 		e.tenant, e.user, now.AddDate(0, 0, -200), now.AddDate(0, 0, -1))
 	// Series blobs: one whose last point is past the cutoff goes whole; one
 	// that started before the cutoff and ends after it stays whole.
-	e.exec(`INSERT INTO ohs_data.series_blobs (tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, points)
-		VALUES ($1, $2, 3, 'withings', 'old', 1, $3, $3, 1, '\x01'), ($1, $2, 3, 'withings', 'across', 1, $3, $4, 2, '\x01')`,
+	e.exec(`INSERT INTO ohs_data.series_blobs (tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, sealed)
+		VALUES ($1, $2, 3, 'withings', 'old', 1, $3, $3, 1, '\x02'), ($1, $2, 3, 'withings', 'across', 1, $3, $4, 2, '\x02')`,
 		e.tenant, e.user, now.AddDate(0, 0, -200), now.AddDate(0, 0, -1))
 
 	// A second user (other tenant): old data and old files go, recent data and files stay.
@@ -316,8 +316,8 @@ func TestRetentionDeletesRowsInBatches(t *testing.T) {
 
 	// A plain table: five old rows go in three batches.
 	for i, days := range []int{-300, -250, -200, -150, -100, -1} {
-		e.exec(`INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, length_m, point_count, started_at, ended_at)
-			VALUES ($1, $2, $3, 1, 1, $4, $4)`, e.tenant, e.user, i+1, now.AddDate(0, 0, days))
+		e.exec(`INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, started_at, ended_at, sealed)
+			VALUES ($1, $2, $3, $4, $4, '\x02')`, e.tenant, e.user, i+1, now.AddDate(0, 0, days))
 	}
 	n, err := pruneTable(ctx, e.pool, "workout_tracks", "started_at", false, bound, false)
 	require.NoError(t, err)
@@ -326,8 +326,8 @@ func TestRetentionDeletesRowsInBatches(t *testing.T) {
 
 	// A hypertable: three old chunks, and the delete of the newest of them fails.
 	for hash, days := range map[string]int{"a": -300, "b": -200, "boom": -100, "new": -1} {
-		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
-			VALUES ($1, $2, 'withings', 'heart_rate', 60, $3, $4)`, e.tenant, e.user, now.AddDate(0, 0, days), hash)
+		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, sealed, start_date, content_hash)
+			VALUES ($1, $2, 'withings', 'heart_rate', '\x02'::bytea, $3, $4)`, e.tenant, e.user, now.AddDate(0, 0, days), hash)
 	}
 	e.exec(`CREATE FUNCTION ohs_data.test_refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
 	e.exec(`CREATE TRIGGER test_refuse BEFORE DELETE ON ohs_data.quantity_samples
@@ -344,9 +344,9 @@ func TestRetentionDeletesRowsInBatches(t *testing.T) {
 	require.Equal(t, 1, e.scalar(`SELECT count(*) FROM ohs_data.quantity_samples WHERE content_hash = 'new'`))
 
 	// A date column: whole days before the cutoff day, chunk by chunk.
-	e.exec(`INSERT INTO ohs_data.daily_summaries (tenant_id, user_id, provider, summary_date, content_hash)
-		VALUES ($1, $2, 'withings', '2026-01-01', 'd1'), ($1, $2, 'withings', '2026-07-11', 'd2'),
-		       ($1, $2, 'withings', '2026-07-12', 'd3')`, e.tenant, e.user)
+	e.exec(`INSERT INTO ohs_data.daily_summaries (tenant_id, user_id, provider, summary_date, content_hash, sealed)
+		VALUES ($1, $2, 'withings', '2026-01-01', 'd1', '\x02'), ($1, $2, 'withings', '2026-07-11', 'd2', '\x02'),
+		       ($1, $2, 'withings', '2026-07-12', 'd3', '\x02')`, e.tenant, e.user)
 	n, err = pruneTable(ctx, e.pool, "daily_summaries", "summary_date", true, time.Date(2026, 7, 12, 0, 0, 0, 0, time.UTC), true)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, n)
@@ -364,8 +364,8 @@ func TestRetentionPrunesRecordAliases(t *testing.T) {
 		id string
 		at time.Time
 	}{{"OLD-UUID", now.AddDate(0, 0, -200)}, {"NEW-UUID", now.AddDate(0, 0, -1)}} {
-		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash, external_id)
-			VALUES ($1, $2, 'apple_health', 'heart_rate', 60, $3, $4, $4)`, e.tenant, e.user, a.at, a.id)
+		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, sealed, start_date, content_hash, external_id)
+			VALUES ($1, $2, 'apple_health', 'heart_rate', '\x02'::bytea, $3, $4, $4)`, e.tenant, e.user, a.at, a.id)
 		e.exec(`INSERT INTO ohs_data.record_aliases (tenant_id, user_id, provider, external_id, record_table, content_hash, start_time)
 			VALUES ($1, $2, 'apple_health', $3, 'quantity_samples', $3, $4)`, e.tenant, e.user, a.id, a.at)
 	}
@@ -388,8 +388,8 @@ func TestRetentionPrunesHourlyBuckets(t *testing.T) {
 			VALUES ($1, $2, 'heart_rate', 'withings', '\x01', 'withings', false, 'bpm', $3, '\x02')`, e.tenant, e.user, at)
 		// One sample at the end of each hour, after the cutoff minute of
 		// the day.
-		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
-			VALUES ($1, $2, 'withings', 'heart_rate', 60, $3, $4)`, e.tenant, e.user, at.Add(50*time.Minute), fmt.Sprintf("h%d", i))
+		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, sealed, start_date, content_hash)
+			VALUES ($1, $2, 'withings', 'heart_rate', '\x02'::bytea, $3, $4)`, e.tenant, e.user, at.Add(50*time.Minute), fmt.Sprintf("h%d", i))
 	}
 	_, err := (&Retention{Pool: e.pool, Store: e.rs, Days: 90, Now: func() time.Time { return now }}).Run(ctx)
 	require.NoError(t, err)

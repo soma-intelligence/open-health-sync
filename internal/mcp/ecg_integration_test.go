@@ -15,20 +15,23 @@ import (
 )
 
 func TestGetECGRecordings(t *testing.T) {
-	e := newEnv(t)
 	start := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	var id int64
-	require.NoError(t, e.pool.QueryRow(context.Background(), `INSERT INTO ohs_data.ecg_recordings
-		(tenant_id, user_id, provider, source_slug, start_date, end_date, classification, symptoms_status,
-		 average_heart_rate, sampling_frequency, number_of_measurements, content_hash)
-		SELECT tenant_id, id, 'apple_health', 'apple_health', $2, $3, 1, 1, 62, 512, 4, 'ecg-1'
-		FROM ohs_core.end_users WHERE id = $1 RETURNING id`, e.userA, start, start.Add(30*time.Second)).Scan(&id))
-	for i, v := range []float64{-12.5, 40, 310.25, 8} {
-		e.exec(`INSERT INTO ohs_data.ecg_samples
-			(tenant_id, user_id, ecg_id, ts, time_since_sample_start, voltage_uv, content_hash)
-			SELECT tenant_id, id, $2::bigint, $3::timestamptz + make_interval(secs => $4::float8), $4::float8, $5, 'ecg-1-' || $6::int::text
-			FROM ohs_core.end_users WHERE id = $1`, e.userA, id, start, float64(i)/512, v, i)
-	}
+	// A recording and its per-sample rows of a release before: sealing moves
+	// the samples into a series blob.
+	e := newEnv(t, func(e *env) {
+		require.NoError(e.t, e.pool.QueryRow(context.Background(), `INSERT INTO ohs_data.ecg_recordings
+			(tenant_id, user_id, provider, source_slug, start_date, end_date, classification, symptoms_status,
+			 average_heart_rate, sampling_frequency, number_of_measurements, content_hash)
+			SELECT tenant_id, id, 'apple_health', 'apple_health', $2, $3, 1, 1, 62, 512, 4, 'ecg-1'
+			FROM ohs_core.end_users WHERE id = $1 RETURNING id`, e.userA, start, start.Add(30*time.Second)).Scan(&id))
+		for i, v := range []float64{-12.5, 40, 310.25, 8} {
+			e.exec(`INSERT INTO ohs_data.ecg_samples
+				(tenant_id, user_id, ecg_id, ts, time_since_sample_start, voltage_uv, content_hash)
+				SELECT tenant_id, id, $2::bigint, $3::timestamptz + make_interval(secs => $4::float8), $4::float8, $5, 'ecg-1-' || $6::int::text
+				FROM ohs_core.end_users WHERE id = $1`, e.userA, id, start, float64(i)/512, v, i)
+		}
+	})
 	cs := Connect(t, e.srv.URL+"/mcp", e.keyA)
 	u := e.userA.String()
 

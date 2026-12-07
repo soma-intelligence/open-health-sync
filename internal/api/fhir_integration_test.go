@@ -85,12 +85,13 @@ func idPrefixes(obs []fhir.Observation) []string {
 }
 
 func TestFHIRObservations(t *testing.T) {
-	e := newEnv(t, func(d *api.Deps) { d.PublicURL = publicURL + "/" })
+	e := newClearEnv(t, func(d *api.Deps) { d.PublicURL = publicURL + "/" })
 	u := e.user(e.tenantA, "a-1")
-	sleepID, workoutID := e.seed(e.tenantA, u)
+	sleepID, workoutID := e.seedClear(e.tenantA, u)
 	e.exec(`INSERT INTO ohs_data.quantity_samples
 		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
 		VALUES ($1, $2, 'withings', 'blood_pressure_systolic', 118, 'mmHg', '2026-03-01T07:00:00Z', 'bp-1')`, e.tenantA, u)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/fhir/Observation"
 
 	// One page of heart rate, then the rest through the next links.
@@ -232,7 +233,8 @@ func TestFHIRObservations(t *testing.T) {
 	}
 }
 
-// bpSample inserts one blood pressure half and returns its id.
+// bpSample inserts one blood pressure half, clear (on a newClearEnv, before
+// seal), and returns its id.
 func (e *env) bpSample(tn, u uuid.UUID, provider, typ string, v float64, start time.Time, end *time.Time, source, device *string) int64 {
 	e.t.Helper()
 	var id int64
@@ -244,7 +246,7 @@ func (e *env) bpSample(tn, u uuid.UUID, provider, typ string, v float64, start t
 }
 
 func TestFHIRBloodPressurePanels(t *testing.T) {
-	e := newEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
+	e := newClearEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
 	u := e.user(e.tenantA, "a-1")
 	const sys, dia = "blood_pressure_systolic", "blood_pressure_diastolic"
 	t0 := time.Date(2026, 3, 5, 7, 0, 0, 0, time.UTC)
@@ -271,6 +273,7 @@ func TestFHIRBloodPressurePanels(t *testing.T) {
 	// Tenant B's user with the same times: never paired with tenant A's.
 	ub := e.user(e.tenantB, "b-1")
 	e.bpSample(e.tenantB, ub, "withings", dia, 60, at(4), nil, nil, nil)
+	e.seal()
 
 	base := "/v1/users/" + u.String() + "/fhir/Observation"
 	panelID := "bp-" + strconv.FormatInt(pairSys, 10)
@@ -331,7 +334,7 @@ func TestFHIRBloodPressurePanels(t *testing.T) {
 }
 
 func TestFHIRTenantIsolation(t *testing.T) {
-	e := newEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
+	e := newClearEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
 	u := e.user(e.tenantA, "a-1")
 	sleepID, _ := e.seed(e.tenantA, u)
 	base := "/v1/users/" + u.String() + "/fhir/Observation"

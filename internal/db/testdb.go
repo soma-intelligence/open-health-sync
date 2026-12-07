@@ -37,6 +37,14 @@ var (
 // instead of a container (a machine without Docker); its user needs CREATEDB.
 func TestDB(t *testing.T) string {
 	t.Helper()
+	return TestDBAt(t, 0)
+}
+
+// TestDBAt is TestDB migrated to version instead of the latest one (0): a
+// database at the schema of an older release, for a test of what an upgrade
+// meets. MigrateUp takes it the rest of the way.
+func TestDBAt(t *testing.T, version uint) string {
+	t.Helper()
 	ctx := context.Background()
 
 	containerOnce.Do(func() {
@@ -72,6 +80,19 @@ func TestDB(t *testing.T) string {
 		t.Fatalf("test db: create database: %v", err)
 	}
 
+	if os.Getenv("OHS_TEST_DATABASE_URL") != "" {
+		// A server shared by many runs keeps every database a test made
+		// unless it is dropped: a whole suite fills its disk.
+		t.Cleanup(func() {
+			c, err := pgx.Connect(context.Background(), containerURL)
+			if err != nil {
+				return
+			}
+			defer c.Close(context.Background())
+			_, _ = c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+		})
+	}
+
 	u, err := url.Parse(containerURL)
 	if err != nil {
 		t.Fatalf("test db: parse url: %v", err)
@@ -79,7 +100,12 @@ func TestDB(t *testing.T) string {
 	u.Path = "/" + name
 	dbURL := u.String()
 
-	if err := Migrate(dbURL, "up"); err != nil {
+	if version == 0 {
+		err = Migrate(dbURL, "up")
+	} else {
+		err = MigrateTo(dbURL, version)
+	}
+	if err != nil {
 		t.Fatalf("test db: %v", err)
 	}
 	return dbURL

@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -62,10 +61,9 @@ func deref(p *string) string {
 // chunks): bounded, it is cheap; unbounded, on years of minute-level samples,
 // it is the one read of this package that costs a scan of the user's rows.
 //
-// The device fields are sealed on a sealed row, so SQL can only tell the
-// devices of the rows still clear apart: the sealed rows of the window are
-// opened one by one and their devices added, then the whole list is put in
-// the database's order.
+// The device fields are sealed, so SQL cannot tell the devices apart: the
+// rows of the window are opened one by one and their devices collected,
+// then the list is put in the database's order.
 func Devices(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query) ([]Device, error) {
 	q.Cursor, q.Limit = "", 0
 	n, err := q.normalize(false)
@@ -90,47 +88,14 @@ func Devices(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Quer
 		}
 		return w
 	}
-	branches := []string{
-		`SELECT provider, coalesce(source_slug, ''), coalesce(device_id, ''), coalesce(device_model, ''),
-			coalesce(product_type, '')
-		FROM ohs_data.quantity_samples WHERE tenant_id = $1 AND user_id = $2 AND sealed IS NULL
-			AND (device_id <> '' OR device_model <> '' OR product_type <> '')` + window("start_date"),
-	}
-	for _, t := range deviceParents {
-		branches = append(branches, `SELECT provider, coalesce(source_slug, ''), device_id, '', ''
-		FROM ohs_data.`+t.table+` WHERE tenant_id = $1 AND user_id = $2 AND sealed IS NULL AND device_id <> ''`+window(t.timeCol))
-	}
-	// UNION, not UNION ALL: each device once.
-	rows, err := db.Query(ctx, strings.Join(branches, " UNION ")+" ORDER BY 1, 2, 3, 4, 5", args...)
-	if err != nil {
-		return nil, fmt.Errorf("read: devices: %w", err)
-	}
-	out := []Device{}
-	for rows.Next() {
-		var d Device
-		if err := rows.Scan(&d.Provider, &d.Source, &d.DeviceID, &d.DeviceModel, &d.ProductType); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("read: devices: scan: %w", err)
-		}
-		out = append(out, d)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read: devices: %w", err)
-	}
-
-	seen := make(map[Device]bool, len(out))
-	for _, d := range out {
-		seen[d] = true
-	}
-	known := len(seen)
+	seen := map[Device]bool{}
 	keys := keysFor(ctx, tenantID, userID)
 	// sealed adds the devices of the sealed rows of one table; full reads
 	// the model and the product type too.
 	sealed := func(sel *vault.Columns, timeCol string, full bool) error {
 		args = args[:2]
 		rows, err := db.Query(ctx, `SELECT `+sel.List("")+` FROM ohs_data.`+sel.Table().Name+`
-			WHERE tenant_id = $1 AND user_id = $2 AND sealed IS NOT NULL`+window(timeCol), args...)
+			WHERE tenant_id = $1 AND user_id = $2`+window(timeCol), args...)
 		if err != nil {
 			return fmt.Errorf("read: devices: %w", err)
 		}
@@ -163,8 +128,8 @@ func Devices(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Quer
 			return nil, err
 		}
 	}
-	if len(seen) == known {
-		return out, nil
+	if len(seen) == 0 {
+		return []Device{}, nil
 	}
 	return sortDevices(ctx, db, seen)
 }

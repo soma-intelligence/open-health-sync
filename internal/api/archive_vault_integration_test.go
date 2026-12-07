@@ -18,8 +18,8 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/api"
 	"github.com/soma-intelligence/open-health-sync/internal/collect"
-	"github.com/soma-intelligence/open-health-sync/internal/config"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
+	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
@@ -32,16 +32,13 @@ func TestUserArchiveOpensSealedRaw(t *testing.T) {
 		v   *vault.Vault
 	)
 	e := newEnv(t, func(d *api.Deps) {
-		p, err := vault.OpenProvider(ctx, config.Vault{Provider: "local", RootKey: bytes.Repeat([]byte{5}, 32)})
-		require.NoError(t, err)
-		v = vault.New(d.Pool, p, vault.Options{CanOpen: true})
-		d.Vault = v
+		v = d.Vault
 		raw = d.Raw
 	})
 	u := e.user(e.tenantA, "a-1")
 	tx, err := e.pool.Begin(ctx)
 	require.NoError(t, err)
-	require.NoError(t, v.EnsureUser(ctx, tx, e.tenantA, u))
+	require.NoError(t, v.EnsureUser(ctx, tx, e.tenantA, u), "the user has keys already")
 	require.NoError(t, tx.Commit(ctx))
 
 	lines, err := os.ReadFile("../../connectors/applehealth/testdata/ios_upload_lines.ndjson")
@@ -78,8 +75,10 @@ func TestUserArchiveOpensSealedRaw(t *testing.T) {
 	}
 
 	// Without keys: a 500, not an archive the user cannot read.
-	bare := e.user(e.tenantA, "a-2")
-	r = e.do("GET", "/v1/users/"+bare.String()+"/archive", e.keyA, nil)
+	// A store without the vault creates a user with none.
+	bare, err := tenant.New(e.pool).CreateUser(ctx, e.tenantA, "a-2")
+	require.NoError(t, err)
+	r = e.do("GET", "/v1/users/"+bare.ID.String()+"/archive", e.keyA, nil)
 	assert.Equal(t, http.StatusInternalServerError, r.code)
 	assert.Equal(t, "application/problem+json", r.header.Get("Content-Type"))
 }

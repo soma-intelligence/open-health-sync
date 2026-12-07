@@ -5,13 +5,11 @@ package read
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
-	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 // Stats intervals.
@@ -90,25 +88,15 @@ type StatsBucket struct {
 	valued bool
 }
 
-// statsSource is the source of a sample, as the ETL's daily sums and the
-// quantity_hourly aggregate name it.
-const statsSource = `COALESCE(NULLIF(source_bundle_id, ''), NULLIF(source_name, ''), NULLIF(device_id, ''), '')`
-
-// statsWorn is 0 for a sample a watch recorded and 1 otherwise, as the
-// merged view ranks streams and quantity_hourly stores it.
-const statsWorn = `CASE WHEN (coalesce(product_type, '') || ' ' || coalesce(device_model, '') || ' ' ||
-	coalesce(source_name, '')) ILIKE '%watch%' THEN 0 ELSE 1 END`
-
 // SampleStats returns count, sum, mean, min and max of a quantity type per
 // hour or per local day. It reads hourly statistics when the database has
 // them and every interval is a whole number of hours in UTC (zones with a
 // whole-hour offset), and the samples otherwise.
 //
-// Under a vault (WithVault) the values are sealed and the statistics are
-// computed in Go (sealedStats): from the sealed hourly buckets, and from the
-// quantity_hourly continuous aggregate for the hours that hold only rows
-// not converted yet. Without one SQL computes them, as before the vault,
-// from the continuous aggregate or the samples.
+// The values are sealed, so the statistics are computed in Go
+// (sealedStats), from the sealed hourly buckets or the samples, opened with
+// the keys of the read's vault (WithVault). Without one a sealed row fails
+// to open (vault.ErrNoVault).
 func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q StatsQuery) (Stats, error) {
 	loc := q.Location
 	if loc == nil {
@@ -146,90 +134,7 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 		return Stats{}, err
 	}
 
-	if vault.FromContext(ctx) != nil {
-		return sealedStats(ctx, db, tenantID, userID, q, start, end, step, loc)
-	}
-
-	useAggregate := false
-	if wholeHourOffsets(start, end, loc) {
-		if err := db.QueryRow(ctx, `SELECT to_regclass('ohs_data.quantity_hourly') IS NOT NULL`).Scan(&useAggregate); err != nil {
-			return Stats{}, fmt.Errorf("read: stats: %w", err)
-		}
-	}
-	// $6 is the interval width, $7 the zone: time_bucket with a zone puts day
-	// boundaries at local midnight, also across a daylight saving change.
-	args := []any{tenantID, userID, q.Type, start, end, "1 " + q.Interval, loc.String()}
-	where := "tenant_id = $1 AND user_id = $2 AND quantity_type = $3"
-	if q.Provider != "" {
-		args = append(args, q.Provider)
-		where += " AND provider = $" + strconv.Itoa(len(args))
-	}
-	// g holds one row per interval and stream (provider and source), with
-	// the stream's rank keys in the merged view.
-	var g string
-	if useAggregate {
-		g = `SELECT time_bucket($6::interval, bucket, $7) AS b, provider, source, slug, worn, unit,
-				sum(n)::bigint AS n, sum(total) AS total, min(low) AS low, max(high) AS high
-			FROM ohs_data.quantity_hourly
-			WHERE ` + where + ` AND bucket >= $4 AND bucket < $5`
-	} else {
-		g = `SELECT time_bucket($6::interval, start_date, $7) AS b, provider, ` + statsSource + ` AS source,
-				coalesce(source_slug, provider) AS slug, ` + statsWorn + ` AS worn, unit,
-				count(*) AS n, sum(value) AS total, min(value) AS low, max(value) AS high
-			FROM ohs_data.quantity_samples
-			WHERE ` + where + ` AND start_date >= $4 AND start_date < $5`
-	}
-	g += ` GROUP BY 1, 2, 3, 4, 5, 6`
-	var sql string
-	if q.View == ViewAll {
-		sql = `SELECT b, provider, source, unit, sum(n)::bigint, sum(total), min(low), max(high)
-			FROM (` + g + `) g GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4`
-	} else {
-		// The merged view keeps, per interval, the stream the merged reads
-		// rank first: by the user's order of sources for this type, then
-		// worn on the body, then by stream key.
-		p, err := policy(ctx, db, tenantID, userID, Query{Policy: q.Policy})
-		if err != nil {
-			return Stats{}, err
-		}
-		args = append(args, p.Order(q.Type))
-		sql = `SELECT DISTINCT ON (b) b, provider, source, unit, n, total, low, high
-			FROM (` + g + `) g
-			ORDER BY b, coalesce(array_position($` + strconv.Itoa(len(args)) + `::text[], slug), 1000000), worn,
-				provider || '|' || source`
-	}
-	sql += ` LIMIT ` + strconv.Itoa(MaxStatsRows+1)
-
-	rows, err := db.Query(ctx, sql, args...)
-	if err != nil {
-		return Stats{}, fmt.Errorf("read: stats: %w", err)
-	}
-	defer rows.Close()
-	view := ViewMerged
-	if q.View == ViewAll {
-		view = ViewAll
-	}
-	s := Stats{Type: q.Type, Interval: q.Interval, TimeZone: loc.String(), View: view,
-		Start: start, End: end, Buckets: []StatsBucket{}}
-	for rows.Next() {
-		if len(s.Buckets) == MaxStatsRows {
-			s.Truncated = true
-			break
-		}
-		var b StatsBucket
-		if err := rows.Scan(&b.Start, &b.Provider, &b.Source, &b.Unit, &b.Count, &b.Sum, &b.Min, &b.Max); err != nil {
-			return Stats{}, fmt.Errorf("read: stats: scan: %w", err)
-		}
-		b.Start = b.Start.In(loc)
-		if b.Count > 0 {
-			b.Avg = b.Sum / float64(b.Count)
-		}
-		s.Buckets = append(s.Buckets, b)
-	}
-	if err := rows.Err(); err != nil {
-		return Stats{}, fmt.Errorf("read: stats: %w", err)
-	}
-	return s, nil
+	return sealedStats(ctx, db, tenantID, userID, q, start, end, step, loc)
 }
 
 // floorInterval returns the start of the interval holding t in loc.

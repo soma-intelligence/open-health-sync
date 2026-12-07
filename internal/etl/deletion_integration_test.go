@@ -188,8 +188,9 @@ func TestDeletion_RemovesRecordAndChildren(t *testing.T) {
 		rec("sleep", "s-1", deletionBase), rec("sleep", "s-2", deletionBase.Add(24*time.Hour)),
 		rec("workout", "w-1", deletionBase.Add(-6*time.Hour)), rec("mindful", "m-1", deletionBase.Add(-2*time.Hour))))
 	// A workout track summary, as the track builder leaves for a traced workout.
-	e.exec(`INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, length_m, point_count, started_at, ended_at)
-		SELECT tenant_id, user_id, id, 100, 2, start_date, end_date FROM ohs_data.workouts WHERE tenant_id = $1 AND user_id = $2`,
+	// Its figures are sealed; this test never opens them.
+	e.exec(`INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, started_at, ended_at, sealed)
+		SELECT tenant_id, user_id, id, start_date, end_date, '\x02'::bytea FROM ohs_data.workouts WHERE tenant_id = $1 AND user_id = $2`,
 		e.tenant, e.user)
 	require.Equal(t, map[string]int{
 		"sleep_sessions": 2, "sleep_phases": 4, "workouts": 1, "route_points": 2, "quantity_samples": 2, "category_samples": 1,
@@ -482,12 +483,13 @@ func TestDeletion_OtherUsersAndProvidersUntouched(t *testing.T) {
 // few rows every index costs the same and the plan is a coin toss.
 func (e *env) crowd() {
 	e.t.Helper()
-	e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, start_date, content_hash, external_id)
+	// The crowd's values are never opened: a placeholder fills sealed.
+	e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, start_date, content_hash, external_id, sealed)
 		SELECT $1, $2, 'prov', 'crowd', coalesce((SELECT max(start_date) FROM ohs_data.quantity_samples), now()) - i * interval '1 second',
-		       'crowd-' || i, 'zz-' || i FROM generate_series(1, 2000) i`, e.tenant, e.user)
-	e.exec(`INSERT INTO ohs_data.category_samples (tenant_id, user_id, provider, category_type, start_date, content_hash, external_id)
+		       'crowd-' || i, 'zz-' || i, '\x02'::bytea FROM generate_series(1, 2000) i`, e.tenant, e.user)
+	e.exec(`INSERT INTO ohs_data.category_samples (tenant_id, user_id, provider, category_type, start_date, content_hash, external_id, sealed)
 		SELECT $1, $2, 'prov', 'crowd', coalesce((SELECT max(start_date) FROM ohs_data.category_samples), now()) - i * interval '1 second',
-		       'crowd-' || i, 'zz-' || i FROM generate_series(1, 2000) i`, e.tenant, e.user)
+		       'crowd-' || i, 'zz-' || i, '\x02'::bytea FROM generate_series(1, 2000) i`, e.tenant, e.user)
 	e.exec(`ANALYZE ohs_data.quantity_samples`)
 	e.exec(`ANALYZE ohs_data.category_samples`)
 }

@@ -101,13 +101,18 @@ func TestPurgeFiguresOfSealedRows(t *testing.T) {
 	require.Equal(t, 1, before.sessions)
 	require.Equal(t, 140.0, *before.avgHR)
 	require.Equal(t, 80.0, *before.daySleepScore)
+	// Since migration 0061 the tables have no clear figure column: a figure
+	// written clear would have to be a row without its sealed value, or a
+	// figure column back in the table.
 	sealedOnly := func() int {
-		return count(t, pool, `SELECT (SELECT count(*) FROM ohs_data.workouts WHERE user_id = $1 AND (sealed IS NULL
-				OR avg_heart_rate IS NOT NULL OR max_heart_rate IS NOT NULL OR vo2_max IS NOT NULL OR duration_s IS NOT NULL))
-			+ (SELECT count(*) FROM ohs_data.daily_summaries WHERE user_id = $1 AND (sealed IS NULL
-				OR resting_hr IS NOT NULL OR hrv_avg_ms IS NOT NULL OR sleep_score IS NOT NULL OR step_count IS NOT NULL))`, user)
+		return count(t, pool, `SELECT (SELECT count(*) FROM ohs_data.workouts WHERE tenant_id = $1 AND user_id = $2 AND sealed IS NULL)
+			+ (SELECT count(*) FROM ohs_data.daily_summaries WHERE tenant_id = $1 AND user_id = $2 AND sealed IS NULL)
+			+ (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'ohs_data'
+				AND table_name IN ('workouts', 'daily_summaries')
+				AND column_name IN ('avg_heart_rate', 'max_heart_rate', 'vo2_max', 'duration_s',
+					'resting_hr', 'hrv_avg_ms', 'sleep_score', 'step_count'))`, ten, user)
 	}
-	require.Zero(t, sealedOnly(), "the rows are sealed, their columns NULL")
+	require.Zero(t, sealedOnly(), "the rows are sealed, with no clear figure column")
 	macs := func() (workout, day []byte) {
 		require.NoError(t, pool.QueryRow(ctx, `SELECT (SELECT content_mac FROM ohs_data.workouts WHERE user_id = $1 AND provider = 'oura'),
 			(SELECT content_mac FROM ohs_data.daily_summaries WHERE user_id = $1 AND provider = 'oura')`, user).Scan(&workout, &day))
