@@ -10,6 +10,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* one icon set (lucide) at one weight, the stroke of the console's own icons */
+svg.lucide {
+  stroke-width: 1.6;
+}
+
 :focus-visible {
   outline: 2px solid var(--op-focus);
   outline-offset: 2px;
@@ -949,15 +954,11 @@ details[open] > summary .ohs-caret {
 a.ohs-tile:hover {
   box-shadow: 0 0 0 2px var(--op-accent);
 }
+/* a plain icon above the title: no tinted square */
 .ohs-tile-icon {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: var(--op-s2);
-  border-radius: var(--op-r-control);
-  background: var(--op-accent-wash);
-  color: var(--op-accent-text);
+  display: flex;
+  margin-bottom: var(--op-s1);
+  color: var(--op-fg-2);
 }
 .ohs-tile-icon svg {
   width: 20px;

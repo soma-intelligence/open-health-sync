@@ -1,4 +1,4 @@
-import { Bot, Database, FileArchive, Globe, Smartphone, Watch, Workflow } from "lucide-react";
+import { ArrowDown, ArrowRight, Bot, Database, FileArchive, Globe, Smartphone, Watch, Workflow } from "lucide-react";
 import type { ReactNode } from "react";
 
 function Box({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
@@ -16,8 +16,8 @@ function Box({ icon, title, children }: { icon: ReactNode; title: string; childr
 function Arrow() {
   return (
     <div aria-hidden="true" className="flex items-center justify-center text-fd-muted-foreground">
-      <span className="hidden md:inline">→</span>
-      <span className="md:hidden">↓</span>
+      <ArrowRight className="hidden size-4 md:block" />
+      <ArrowDown className="size-4 md:hidden" />
     </div>
   );
 }
