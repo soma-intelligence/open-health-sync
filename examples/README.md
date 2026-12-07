@@ -18,4 +18,5 @@ on an Android emulator, the iOS app on an iOS simulator, each against a server b
 commit. The app uploads through its own screens and [`test/e2e/apps.sh`](../test/e2e/apps.sh) reads
 the samples back with the tenant key. Run it yourself with `test/e2e/apps.sh android|react-native|ios`
 (each app's README says what it needs).
-Licence: AGPL-3.0-only, like the rest of the repository.
+Licence: the [ios](ios) app is Apache-2.0 like the SDKs ([LICENSE](ios/LICENSE)), so you can start
+your own app from it. The other example apps are AGPL-3.0-only, like the rest of the repository.
