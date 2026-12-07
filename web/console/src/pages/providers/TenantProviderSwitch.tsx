@@ -59,7 +59,14 @@ export function TenantProviderSwitch({ provider }: { provider: AdminProvider }) 
           danger={!asking}
           onConfirm={async () => {
             await update.mutateAsync({ enabled: asking });
-            toast(`${provider.name} is ${asking ? "on" : "off"} for ${name}.`);
+            const was = !asking;
+            toast(`${provider.name} is ${asking ? "on" : "off"} for ${name}.`, "ok", {
+              action: {
+                label: "Undo",
+                run: () => update.mutateAsync({ enabled: was }),
+                done: `${provider.name} is ${was ? "on" : "off"} for ${name} again.`,
+              },
+            });
           }}
           onClose={() => {
             setAsking(null);
