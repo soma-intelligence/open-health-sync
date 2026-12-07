@@ -14,6 +14,7 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 // hourMap maps one line to one quantity sample with its attribution (source,
@@ -227,14 +228,16 @@ func TestHourlyBucketsFollowDeletions(t *testing.T) {
 }
 
 // An import of last year fills last year's hours, rows written before the
-// user had keys included.
+// user had keys included once the seal command converted them.
 func TestHourlyBucketsOfAnImportedYear(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	e.register("dev", hourMap)
 	last := time.Date(2025, 3, 14, 22, 0, 0, 0, time.UTC)
 	// A clear row of that hour, as an instance not sealed yet stored it.
 	e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, source_name, quantity_type, value, unit, start_date, content_hash)
 		VALUES ($1, $2, 'dev', 'iPhone', 'heart_rate', 50, 'bpm', $3, 'legacy-1')`, e.tenant, e.user, last.Add(time.Minute))
+	_, err := e.seal(context.Background(), vault.SealOptions{Rows: Sealer{}})
+	require.NoError(t, err)
 	var lines []string
 	for d := range 3 {
 		lines = append(lines, hs("heart_rate", float64(60+d), "bpm", last.AddDate(0, 0, d).Add(10*time.Minute), "source", "iPhone"))
@@ -246,10 +249,10 @@ func TestHourlyBucketsOfAnImportedYear(t *testing.T) {
 	assert.Equal(t, bucketStats{2, 110, 50, 60}, got[bucket{"heart_rate", "dev", "iPhone", "dev", false, "bpm", last}])
 }
 
-// Without a vault nothing is written: the continuous aggregate serves the
-// users who are not sealed.
+// Without a vault nothing is written: before migration 0061 the continuous
+// aggregate served the users who were not sealed.
 func TestHourlyBucketsNeedKeys(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	e.register("dev", hourMap)
 	job := e.upload(e.tenant, e.user, "dev", "x", hs("heart_rate", 60, "bpm", time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)))
 	_, err := ProcessWith(context.Background(), e.pool, e.rs, job, e.clearOpts())

@@ -35,13 +35,18 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/timetag"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
 func ptr[T any](v T) *T { return &v }
 
+// env is an instance as production runs it: with a vault, so users get
+// keys when they are created and the ETL seals what it writes.
 type env struct {
 	pool   *pgxpool.Pool
 	raw    rawstore.Store
+	vault  *vault.Vault
 	store  *tenant.Store
 	tenant tenant.Tenant
 	key    string
@@ -57,16 +62,17 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(pool.Close)
 	raw, err := rawstore.Open("file://" + t.TempDir())
 	require.NoError(t, err)
-	st := tenant.New(pool)
+	v := vaulttest.New(t, pool)
+	st := tenant.New(pool).WithVault(v)
 	ten, key, err := st.CreateTenant(ctx, "Acme")
 	require.NoError(t, err)
 
 	up := auth.Middleware(st.LookupKey, auth.UserUpload)(collect.NewUploadHandler(collect.UploadDeps{
-		Pool: pool, Raw: raw, Device: applehealth.New(),
+		Pool: pool, Raw: raw, Device: applehealth.New(), Vault: v,
 	}))
 	mux := http.NewServeMux()
 	mux.Handle("DELETE /v1/users/{id}", auth.Middleware(st.LookupKey, auth.TenantKey)(deletion.NewDeleteHandler(deletion.Deps{Pool: pool})))
-	return &env{pool: pool, raw: raw, store: st, tenant: ten, key: key, upload: up, del: mux}
+	return &env{pool: pool, raw: raw, vault: v, store: st, tenant: ten, key: key, upload: up, del: mux}
 }
 
 type user struct {
@@ -128,7 +134,7 @@ func (e *env) process(t *testing.T, userID uuid.UUID) etl.Counts {
 	for _, k := range keys {
 		c, err := etl.ProcessWith(context.Background(), e.pool, e.raw, queue.ETLJob{
 			TenantID: e.tenant.ID, UserID: userID, Provider: applehealth.Slug, Key: k, Tier: queue.TierHighFreq,
-		}, etl.Options{Lookup: func(slug string) (connector.Connector, bool) {
+		}, etl.Options{Vault: e.vault, Lookup: func(slug string) (connector.Connector, bool) {
 			return applehealth.New(), slug == applehealth.Slug
 		}})
 		require.NoError(t, err)
@@ -219,24 +225,21 @@ func TestDeleteRemovesEverythingOfTheUserOnly(t *testing.T) {
 	_, err := e.pool.Exec(ctx, `INSERT INTO ohs_sync.connections (tenant_id, user_id, provider) VALUES ($1, $2, 'withings')`, e.tenant.ID, a.id)
 	require.NoError(t, err)
 	for _, u := range []user{a, b} {
-		_, err = timetag.Create(ctx, e.pool, e.tenant.ID, u.id, timetag.Fields{Kind: "illness",
+		_, err = timetag.Create(vault.NewContext(ctx, e.vault), e.pool, e.tenant.ID, u.id, timetag.Fields{Kind: "illness",
 			StartAt: time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC), Note: ptr("invented note")})
 		require.NoError(t, err)
 	}
 
-	// The vault keys of a user are not in ohs_sync or ohs_data: the foreign key
-	// of ohs_core.vault_keys removes them with the user.
-	for _, u := range []user{a, b} {
-		_, err = e.pool.Exec(ctx, `INSERT INTO ohs_core.vault_keys (tenant_id, user_id, version, wrapped, parent_version, kem_public)
-			VALUES ($1, $2, 1, '\x01', '1', '\x02')`, e.tenant.ID, u.id)
-		require.NoError(t, err)
-	}
+	// The vault keys of a user, made when the user was, are not in ohs_sync
+	// or ohs_data: the foreign key of ohs_core.vault_keys removes them with
+	// the user (this worker has no vault, so nothing shreds them first).
 	vaultKeys := func(u user) (n int) {
 		require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FROM ohs_core.vault_keys WHERE tenant_id = $1 AND user_id = $2`,
 			e.tenant.ID, u.id).Scan(&n))
 		return n
 	}
 
+	require.Equal(t, 1, vaultKeys(a))
 	beforeA, beforeB := e.rowsFor(t, a.id), e.rowsFor(t, b.id)
 	require.Equal(t, 1, beforeA["ohs_data.time_tags"], "time tags are user rows")
 	require.NotEmpty(t, beforeA["ohs_data.quantity_samples"])

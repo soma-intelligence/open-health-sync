@@ -205,10 +205,13 @@ func TestStreamedWriteMatchesBatch(t *testing.T) {
 	for _, mode := range []struct {
 		name  string
 		clear bool
-	}{{"sealed", false}, {"clear", true}} {
+	}{{"sealed", false}} {
 		for _, dataType := range []string{"plain", "aliased"} {
 			t.Run(mode.name+"/"+dataType, func(t *testing.T) {
 				e := newEnv(t)
+				if mode.clear {
+					e = newClearEnv(t)
+				}
 				e.now = func() time.Time { return day.AddDate(0, 0, 3) }
 				e.register("mix", mixMap)
 				whole, chunked := e.user, e.newUser(e.tenant)

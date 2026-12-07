@@ -42,23 +42,17 @@ func sealedSetup(t *testing.T) (context.Context, *pgxpool.Pool, *vault.Vault, uu
 	return vault.NewContext(ctx, v), pool, v, ten.ID, u.ID
 }
 
-// stored is what the row of a tag holds in the database.
-type stored struct {
-	kind, label, timezone, note, source *string
-	sealed                              []byte
-}
-
-func storedTag(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) stored {
+// storedTag is the sealed value of a tag's row: since migration 0061 the
+// row has no other place for its kind, label, timezone, note and source.
+func storedTag(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) []byte {
 	t.Helper()
-	var s stored
-	require.NoError(t, pool.QueryRow(context.Background(), `SELECT kind, label, timezone, note, source, sealed
-		FROM ohs_data.time_tags WHERE id = $1`, id).Scan(&s.kind, &s.label, &s.timezone, &s.note, &s.source, &s.sealed))
-	return s
+	var sealed []byte
+	require.NoError(t, pool.QueryRow(context.Background(), `SELECT sealed FROM ohs_data.time_tags WHERE id = $1`, id).Scan(&sealed))
+	return sealed
 }
 
-// Under a vault a tag is stored sealed: its kind, label, timezone, note and
-// source are in the sealed value and their columns are NULL, and every read
-// and write gives the tag back as a clear one does.
+// A tag is stored sealed: its kind, label, timezone, note and source are in
+// the sealed value, and every read and write gives the tag back whole.
 func TestSealedTagsCreateGetUpdateDelete(t *testing.T) {
 	ctx, pool, _, ten, user := sealedSetup(t)
 
@@ -72,10 +66,9 @@ func TestSealedTagsCreateGetUpdateDelete(t *testing.T) {
 	assert.Equal(t, timetag.DefaultSource, tag.Source)
 
 	row := storedTag(t, pool, tag.ID)
-	assert.Equal(t, stored{sealed: row.sealed}, row, "every sensitive column is NULL")
-	require.NotEmpty(t, row.sealed)
+	require.NotEmpty(t, row)
 	for _, text := range []string{"illness", "flu", "fever at night", "Europe/Paris"} {
-		assert.NotContains(t, string(row.sealed), text, "the sealed value does not show its content")
+		assert.NotContains(t, string(row), text, "the sealed value does not show its content")
 	}
 
 	got, err := timetag.Get(ctx, pool, ten, user, tag.ID)
@@ -98,8 +91,7 @@ func TestSealedTagsCreateGetUpdateDelete(t *testing.T) {
 	require.NotNil(t, upd.EndAt)
 	assert.True(t, upd.EndAt.Equal(end))
 	after := storedTag(t, pool, tag.ID)
-	assert.Equal(t, stored{sealed: after.sealed}, after)
-	assert.NotEqual(t, row.sealed, after.sealed)
+	assert.NotEqual(t, row, after)
 	got, err = timetag.Get(ctx, pool, ten, user, tag.ID)
 	require.NoError(t, err)
 	assert.Equal(t, upd, got)
@@ -108,7 +100,7 @@ func TestSealedTagsCreateGetUpdateDelete(t *testing.T) {
 	// does not return the other tag's content.
 	other, err := timetag.Create(ctx, pool, ten, user, timetag.Fields{Kind: "travel", StartAt: day(9, 8)})
 	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `UPDATE ohs_data.time_tags SET sealed = $2 WHERE id = $1`, other.ID, after.sealed)
+	_, err = pool.Exec(ctx, `UPDATE ohs_data.time_tags SET sealed = $2 WHERE id = $1`, other.ID, after)
 	require.NoError(t, err)
 	_, err = timetag.Get(ctx, pool, ten, user, other.ID)
 	assert.ErrorIs(t, err, vault.ErrOpen)
@@ -127,8 +119,7 @@ func TestSealedTagsCreateGetUpdateDelete(t *testing.T) {
 
 // The kind of a sealed tag is sealed, so the kind filter runs on the opened
 // tags: a page is still full, in order, and followed by its cursor, with
-// sealed tags of other kinds between the matches and a tag written before
-// the vault (clear) among them.
+// tags of other kinds between the matches.
 func TestSealedTagsListByKind(t *testing.T) {
 	ctx, pool, _, ten, user := sealedSetup(t)
 	var want []uuid.UUID
@@ -137,12 +128,7 @@ func TestSealedTagsListByKind(t *testing.T) {
 		if i%4 == 0 {
 			kind = "illness"
 		}
-		c := ctx
-		if i == 8 {
-			// Written by a release without the vault.
-			c = context.Background()
-		}
-		tag, err := timetag.Create(c, pool, ten, user, timetag.Fields{Kind: kind, Label: ptr(fmt.Sprint(i)),
+		tag, err := timetag.Create(ctx, pool, ten, user, timetag.Fields{Kind: kind, Label: ptr(fmt.Sprint(i)),
 			StartAt: day(1, 0).Add(time.Duration(i) * time.Hour)})
 		require.NoError(t, err)
 		if kind == "illness" {
@@ -150,9 +136,6 @@ func TestSealedTagsListByKind(t *testing.T) {
 		}
 	}
 	require.Len(t, want, 6)
-	clear := storedTag(t, pool, want[2])
-	require.Nil(t, clear.sealed)
-	require.Equal(t, "illness", *clear.kind)
 
 	var got []uuid.UUID
 	q := timetag.Query{Kind: "illness", Limit: 2}
@@ -180,18 +163,6 @@ func TestSealedTagsListByKind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none.Records)
 	assert.Empty(t, none.NextCursor)
-
-	// The first update of the clear tag seals it.
-	_, err = timetag.Update(ctx, pool, ten, user, want[2], timetag.Patch{Note: timetag.Change[string]{Set: true, Value: ptr("worse")}})
-	require.NoError(t, err)
-	converted := storedTag(t, pool, want[2])
-	assert.Equal(t, stored{sealed: converted.sealed}, converted)
-	require.NotEmpty(t, converted.sealed)
-	tag, err := timetag.Get(ctx, pool, ten, user, want[2])
-	require.NoError(t, err)
-	assert.Equal(t, "illness", tag.Kind)
-	assert.Equal(t, "8", *tag.Label)
-	assert.Equal(t, "worse", *tag.Note)
 }
 
 // A user whose keys are gone reads and writes as an absent user.

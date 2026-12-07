@@ -35,21 +35,12 @@ func (e *env) writeAt(captured time.Time, acc *model.MapResult) Counts {
 	return c
 }
 
-// eachMode runs a writer test twice: with the rows sealed under the user's
-// keys, and with clear rows (no vault configured). The capture guard holds
-// either way: in the conflict clauses for clear rows, in the Go merge and the
-// sealed conflict clauses for sealed ones.
+// eachMode runs a writer test with the rows sealed under the user's keys.
+// It also ran them clear until migration 0061 dropped the clear columns:
+// a job always holds keys now, and the clear writes left only build what an
+// instance stored before the vault, for the seal tests.
 func eachMode(t *testing.T, fn func(t *testing.T, e *env)) {
-	for _, m := range []struct {
-		name  string
-		clear bool
-	}{{"sealed", false}, {"clear", true}} {
-		t.Run(m.name, func(t *testing.T) {
-			e := newEnv(t)
-			e.clear = m.clear
-			fn(t, e)
-		})
-	}
+	t.Run("sealed", func(t *testing.T) { fn(t, newEnv(t)) })
 }
 
 // uploadedAt is upload with the raw object's created_at set.

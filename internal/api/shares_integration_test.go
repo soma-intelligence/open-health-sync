@@ -36,7 +36,8 @@ func shareWindow() (string, string) {
 // providers the test binary registers: three heart rate samples and one
 // step count (apple_health, in the window), one heart rate sample a month
 // earlier, a blood pressure pair and a sleep session (health_connect), and a
-// workout (apple_health).
+// workout (apple_health). They are written clear, on a newClearEnv: the
+// test seals them before it reads.
 func (e *env) seedShare(tn, u uuid.UUID) {
 	e.t.Helper()
 	for i := range 3 {
@@ -197,13 +198,14 @@ func (e *env) subscribeShares() {
 }
 
 func TestShareCreateOpenRevoke(t *testing.T) {
-	e := webhookEnv(t, false)
+	e := newClearEnv(t, webhookDeps(t, false))
 	e.subscribeShares()
 	ctx := context.Background()
 	u := e.user(e.tenantA, "invented-ref-1")
 	e.seedShare(e.tenantA, u)
 	other := e.user(e.tenantA, "invented-ref-2")
 	e.seedShare(e.tenantA, other)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/shares"
 
 	c, p := e.createShare(u, map[string]any{"categories": []string{"heart", "blood_pressure"}, "label": "For my coach"})
@@ -392,10 +394,11 @@ func TestShareCreateOpenRevoke(t *testing.T) {
 }
 
 func TestSharePasscode(t *testing.T) {
-	e := webhookEnv(t, false)
+	e := newClearEnv(t, webhookDeps(t, false))
 	e.subscribeShares()
 	u := e.user(e.tenantA, "a-1")
 	e.seedShare(e.tenantA, u)
+	e.seal()
 
 	start, end := shareWindow()
 	exp := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
@@ -469,10 +472,11 @@ func TestSharePasscode(t *testing.T) {
 }
 
 func TestShareRequestRulesAndExpiry(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	ctx := context.Background()
 	u := e.user(e.tenantA, "a-1")
 	e.seedShare(e.tenantA, u)
+	e.seal()
 	path := "/v1/users/" + u.String() + "/shares"
 	start, end := shareWindow()
 	now := time.Now().UTC()
@@ -556,10 +560,11 @@ func TestShareRequestRulesAndExpiry(t *testing.T) {
 }
 
 func TestShareRevokedByConsent(t *testing.T) {
-	e := webhookEnv(t, false)
+	e := newClearEnv(t, webhookDeps(t, false))
 	e.subscribeShares()
 	u := e.user(e.tenantA, "a-1")
 	e.seedShare(e.tenantA, u)
+	e.seal()
 	heart, _ := e.createShare(u, map[string]any{"categories": []string{"heart"}})
 	sleep, sleepLink := e.createShare(u, map[string]any{"categories": []string{"sleep"}})
 	consents := "/v1/users/" + u.String() + "/consents/"
@@ -593,10 +598,7 @@ func TestShareRevokedByConsent(t *testing.T) {
 
 	// A new heart share leaves out what the consent refuses (its purge is
 	// pending here): no record of apple_health's heart rate.
-	e.exec(`INSERT INTO ohs_data.quantity_samples
-		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
-		VALUES ($1, $2, 'health_connect', 'heart_rate', 55, 'count/min', $3, 'share-hr-hc')`,
-		e.tenantA, u, shareBase.Add(-20*time.Hour))
+	e.writeSample(e.tenantA, u, "health_connect", "heart_rate", "", 55, shareBase.Add(-20*time.Hour).Format(time.RFC3339))
 	again, p := e.createShare(u, map[string]any{"categories": []string{"heart"}})
 	assert.Equal(t, 1, again.Observations)
 	r = e.openShare(p, map[string]any{"recipient": "x"})
@@ -611,10 +613,11 @@ func TestShareRevokedByConsent(t *testing.T) {
 }
 
 func TestShareRevokedByProviderErasure(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	ctx := context.Background()
 	u := e.user(e.tenantA, "a-1")
 	e.seedShare(e.tenantA, u)
+	e.seal()
 	bp, bpLink := e.createShare(u, map[string]any{"categories": []string{"blood_pressure"}})
 	_, heartLink := e.createShare(u, map[string]any{"categories": []string{"heart"}})
 
@@ -660,10 +663,11 @@ func TestShareRevokedByProviderErasure(t *testing.T) {
 }
 
 func TestShareGoesWithTheUser(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	ctx := context.Background()
 	u := e.user(e.tenantA, "a-1")
 	e.seedShare(e.tenantA, u)
+	e.seal()
 	c, p := e.createShare(u, map[string]any{"categories": []string{"heart"}})
 	require.Equal(t, http.StatusOK, e.openShare(p, map[string]any{"recipient": "Coach"}).code)
 
@@ -694,13 +698,14 @@ func TestShareGoesWithTheUser(t *testing.T) {
 // categories: each one is shared, consented to and revoked as its own
 // category.
 func TestShareFiguresFollowTheirCategory(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	e.exec(`INSERT INTO ohs_data.sleep_sessions
 		(tenant_id, user_id, provider, source_slug, bedtime_start, bedtime_end, total_sleep_seconds,
 		 resting_hr, hrv_avg_ms, spo2_avg, content_hash)
 		VALUES ($1, $2, 'health_connect', 'invented', $3, $4, 25200, 51.5, 77.25, 96.5, 'share-sleep-figures')`,
 		e.tenantA, u, shareBase.Add(-8*time.Hour), shareBase)
+	e.seal()
 	consents := "/v1/users/" + u.String() + "/consents/health_connect"
 	r := e.do("PUT", consents, e.keyA, map[string]any{"granted": []string{"sleep", "respiratory"}})
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
@@ -747,10 +752,11 @@ func TestShareFiguresFollowTheirCategory(t *testing.T) {
 // an erasure or a consent change waits for it. A provider queued for
 // erasure is left out.
 func TestShareLocksAndPendingErasure(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	ctx := context.Background()
 	u := e.user(e.tenantA, "a-1")
 	e.seedShare(e.tenantA, u)
+	e.seal()
 
 	tx, err := shl.Begin(ctx, e.pool, e.tenantA, u)
 	require.NoError(t, err)
@@ -786,10 +792,11 @@ func TestShareLocksAndPendingErasure(t *testing.T) {
 // A link whose user is locked past shl.LockTimeout answers 503, and a link
 // that no longer works fills its access history once a day at most.
 func TestShareBusyAndInactiveHistory(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	ctx := context.Background()
 	u := e.user(e.tenantA, "a-1")
 	e.seedShare(e.tenantA, u)
+	e.seal()
 	c, p := e.createShare(u, map[string]any{"categories": []string{"heart"}})
 
 	tx, err := e.pool.Begin(ctx)

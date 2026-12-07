@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
 // recorder keeps the statements an Observations call sends.
@@ -60,7 +60,8 @@ func planChunks(t *testing.T, pool *pgxpool.Pool, st recorded) map[string]bool {
 // and planning them all cost more than the read itself).
 func TestObservationsReadOnlyThePagesChunks(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, db.TestDB(t))
+	url := vaulttest.DB(t)
+	pool, err := pgxpool.New(ctx, url)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	store := tenant.New(pool)
@@ -84,6 +85,11 @@ func TestObservationsReadOnlyThePagesChunks(t *testing.T) {
 		insert(Diastolic, "mmHg", 80, at)
 		insert("heart_rate", "bpm", 60, at.Add(time.Hour))
 	}
+	// The samples are written clear on the schema before migration 0061,
+	// then sealed as an upgraded instance's are; the reads open them.
+	v := vaulttest.New(t, pool)
+	vaulttest.Seal(t, url, pool, v, nil)
+	ctx = WithVault(ctx, v)
 	var all int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM show_chunks('ohs_data.quantity_samples')`).Scan(&all))
 	require.GreaterOrEqual(t, all, 12)
@@ -163,7 +169,8 @@ func TestObservationsReadOnlyThePagesChunks(t *testing.T) {
 // view keeps, once.
 func TestMergedReadsAreWindowed(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, db.TestDB(t))
+	url := vaulttest.DB(t)
+	pool, err := pgxpool.New(ctx, url)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	store := tenant.New(pool)
@@ -189,6 +196,11 @@ func TestMergedReadsAreWindowed(t *testing.T) {
 		insert("apple_health", "heart_rate", "bpm", 60, at.Add(time.Hour))
 		insert("withings", "heart_rate", "bpm", 61, at.Add(time.Hour+time.Minute))
 	}
+	// The samples are written clear on the schema before migration 0061,
+	// then sealed as an upgraded instance's are; the reads open them.
+	v := vaulttest.New(t, pool)
+	vaulttest.Seal(t, url, pool, v, nil)
+	ctx = WithVault(ctx, v)
 	var all int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM show_chunks('ohs_data.quantity_samples')`).Scan(&all))
 	require.GreaterOrEqual(t, all, 12)

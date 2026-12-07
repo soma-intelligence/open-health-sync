@@ -14,9 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
 // EachSample decides the merged view in one pass; the paged SQL read is the
@@ -28,7 +28,8 @@ import (
 // record for record, for every type and for a range.
 func TestEachSampleMatchesThePagedRead(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, db.TestDB(t))
+	url := vaulttest.DB(t)
+	pool, err := pgxpool.New(ctx, url)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	store := tenant.New(pool)
@@ -46,9 +47,13 @@ func TestEachSampleMatchesThePagedRead(t *testing.T) {
 	devices := []string{"", "dev-1", "Dev-2"}
 	t0 := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 
-	for seed := range uint64(4) {
+	// Every user's records are written clear on the schema before migration
+	// 0061, then sealed as an upgraded instance's are; the reads open them.
+	users := make([]tenant.User, 4)
+	for seed := range uint64(len(users)) {
 		u, err := store.CreateUser(ctx, tn.ID, uuid.NewString())
 		require.NoError(t, err)
+		users[seed] = u
 		r := rand.New(rand.NewPCG(seed, 7))
 		pick := func(xs []string) *string {
 			s := xs[r.IntN(len(xs))]
@@ -98,6 +103,12 @@ func TestEachSampleMatchesThePagedRead(t *testing.T) {
 				"heart_rate": {"withings", "garmin"}, "zz_custom": {"zz_unranked"},
 			}))
 		}
+	}
+	v := vaulttest.New(t, pool)
+	vaulttest.Seal(t, url, pool, v, nil)
+	ctx = WithVault(ctx, v)
+
+	for seed, u := range users {
 		queries := []Query{{}, {Start: t0.Add(2 * time.Hour), End: t0.Add(30 * time.Hour)}, {Start: t0.Add(3 * time.Hour)}}
 		for _, typ := range types {
 			queries = append(queries, Query{Type: typ})

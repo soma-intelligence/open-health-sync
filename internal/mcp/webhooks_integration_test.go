@@ -26,7 +26,7 @@ func TestListWebhooks(t *testing.T) {
 	box, err := crypto.NewBox(bytes.Repeat([]byte{5}, 32))
 	require.NoError(t, err)
 	ws := webhook.NewStore(e.pool, box)
-	srv := httptest.NewServer(api.NewRouter(api.Deps{Pool: e.pool, Store: e.store, Webhooks: ws}))
+	srv := httptest.NewServer(api.NewRouter(api.Deps{Pool: e.pool, Store: e.store, Vault: e.v, Webhooks: ws}))
 	t.Cleanup(srv.Close)
 	pa, err := e.store.LookupKey(ctx, auth.Hash(e.keyA))
 	require.NoError(t, err)

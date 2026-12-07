@@ -7,7 +7,6 @@ package etl
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +65,7 @@ var etlWritten = []string{
 }
 
 // Every row the ETL writes for a user with keys is sealed: the sealed value is
-// set, every sensitive column is NULL, and content_hash is the keyed hash, not
+// set, no sensitive column exists beside it (migration 0061), and content_hash is the keyed hash, not
 // the plain one.
 func TestWriterSealsEveryTable(t *testing.T) {
 	e := newEnv(t)
@@ -81,15 +80,17 @@ func TestWriterSealsEveryTable(t *testing.T) {
 	for _, table := range etlWritten {
 		require.Positive(t, e.count(table), table)
 		sc := vault.Schema[table]
-		nulls := make([]string, 0, len(sc.Sealed))
+		names := make([]string, 0, len(sc.Sealed))
 		for _, c := range sc.Sealed {
-			nulls = append(nulls, c.Name+" IS NOT NULL")
+			names = append(names, c.Name)
 		}
-		var clear int
+		var columns, clear int
+		require.NoError(t, e.pool.QueryRow(context.Background(), `SELECT count(*) FROM information_schema.columns
+			WHERE table_schema = 'ohs_data' AND table_name = $1 AND column_name = ANY($2)`, table, names).Scan(&columns))
+		assert.Zero(t, columns, "%s: a sensitive column is still a column of its own", table)
 		require.NoError(t, e.pool.QueryRow(context.Background(), fmt.Sprintf(
-			`SELECT count(*) FROM ohs_data.%s WHERE tenant_id = $1 AND (sealed IS NULL OR %s)`, table, strings.Join(nulls, " OR ")),
-			e.tenant).Scan(&clear))
-		assert.Zero(t, clear, "%s: a row with a clear value or no sealed value", table)
+			`SELECT count(*) FROM ohs_data.%s WHERE tenant_id = $1 AND sealed IS NULL`, table), e.tenant).Scan(&clear))
+		assert.Zero(t, clear, "%s: a row with no sealed value", table)
 		if sc.MAC {
 			var noMAC int
 			require.NoError(t, e.pool.QueryRow(context.Background(),
@@ -145,10 +146,12 @@ func TestWriterSealsEveryTable(t *testing.T) {
 	assert.Equal(t, []daySteps{{"2026-10-31", 10}, {"2026-11-01", 500}, {"2026-11-02", 40}}, e.dailySteps("apple_health"))
 }
 
-// Without a vault the writer writes clear rows, as before: no sealed value,
-// the values in their columns, the plain hash.
+// Without a vault the writer writes clear rows, as before the vault: no
+// sealed value, the values in their columns, the plain hash. Only the schema
+// before migration 0061 has those columns; the seal tests build what an
+// instance stored before the vault with it.
 func TestWriterClearWithoutVault(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
 	ctx := context.Background()
 	tx, err := e.pool.Begin(ctx)
@@ -236,7 +239,7 @@ func (e *env) derive(day time.Time) (int, int) {
 // A Replaceable copy of a row stored in clear (before the vault, with the
 // plain hash) converts it in place and merges with it.
 func TestUpsertConvertsAClearRow(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	day := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	e.exec(`INSERT INTO ohs_data.daily_summaries (tenant_id, user_id, provider, source_slug, summary_date, resting_hr, step_count, content_hash, metadata)
 		VALUES ($1, $2, 'dev', 'dev', $3, 50, 7000, 'd-clear', '{}')`, e.tenant, e.user, day)
@@ -260,7 +263,7 @@ func TestUpsertConvertsAClearRow(t *testing.T) {
 // An additive sample stored clear and delivered again with the vault on is
 // converted, not stored twice: one row, and the day sums it once.
 func TestLegacySampleRedeliveredCountsOnce(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	at := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
 	e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, source_slug, source_name, external_id,
 		quantity_type, value, unit, start_date, end_date, content_hash, metadata)
@@ -287,7 +290,7 @@ func TestLegacySampleRedeliveredCountsOnce(t *testing.T) {
 // A recording and its samples stored clear, delivered again with the vault
 // on: the parent is converted with its children, so nothing lands twice.
 func TestLegacyParentConvertsItsChildren(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvAt(t, beforeDrop(t))
 	at := time.Date(2026, 9, 2, 6, 0, 0, 0, time.UTC)
 	samples := []model.ECGVoltageSample{
 		{TimeSinceSampleStart: 0, VoltageUV: 10, ParentContentHash: "ecg"},

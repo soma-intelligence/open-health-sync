@@ -23,10 +23,12 @@ func TestLabResultsGoWithTheirSourceAndTheUser(t *testing.T) {
 	ctx := context.Background()
 	a := e.newUser(t, "a")
 	at := time.Date(2026, 3, 4, 8, 30, 0, 0, time.UTC)
+	// The erasures never open a row: a placeholder stands for the sealed
+	// value.
 	lab := func(user uuid.UUID, provider, code, ext string) {
 		e.exec(t, `INSERT INTO ohs_data.observations (tenant_id, user_id, provider, source_slug, ts, canonical_code,
-				value_num, unit_ucum, type_concept, content_hash, external_id, report_id, captured_at)
-			VALUES ($1, $2, $3, $3, $4, $5, 6.3, 'mmol/L', 'ehr', $6, $6, 'report-1', now())`,
+				unit_ucum, content_hash, external_id, report_id, captured_at, sealed)
+			VALUES ($1, $2, $3, $3, $4, $5, 'mmol/L', $6, $6, 'report-1', now(), '\x02')`,
 			e.tenant.ID, user, provider, at, code, ext)
 	}
 	lab(a.id, "labs", "lab:loinc:2093-3", "chol-1")

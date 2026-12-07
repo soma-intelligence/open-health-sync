@@ -28,7 +28,8 @@ func at(h, m int) time.Time {
 }
 
 // sample inserts one quantity sample and returns its id. stream is the
-// source_name inside the provider (a phone or a watch).
+// source_name inside the provider (a phone or a watch). It and the helpers
+// below write clear, on a newClearEnv: the test seals before it reads.
 func (e *env) sample(u uuid.UUID, provider, slug, stream, qt string, v float64, start, end time.Time) int64 {
 	e.t.Helper()
 	var id int64
@@ -114,7 +115,7 @@ func (e *env) mergedDaily(u uuid.UUID) mergedDay {
 }
 
 func TestMergedSamplesRankOverlappingSources(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "m-1")
 	base := "/v1/users/" + u.String()
 
@@ -123,12 +124,6 @@ func TestMergedSamplesRankOverlappingSources(t *testing.T) {
 	phoneSame := e.sample(u, "apple_health", "apple_health", "iPhone", "step_count", 480, at(9, 2), at(9, 12))
 	phoneAlone := e.sample(u, "apple_health", "apple_health", "iPhone", "step_count", 300, at(12, 0), at(12, 10))
 	ringDay := e.sample(u, "oura", "oura", "", "step_count", 9000, mergeDay, mergeDay.Add(24*time.Hour))
-
-	all := e.ids(base + "/samples?type=step_count&view=all")
-	assert.ElementsMatch(t, []int64{watch, phoneSame, phoneAlone, ringDay}, all)
-	assert.Equal(t, []int64{watch, phoneAlone}, e.ids(base+"/samples?type=step_count"),
-		"the phone's copy of the walk and the ring's day total are left out; the phone alone stays")
-
 	// Heart rate: a reading of the better source within 5 minutes covers one of a worse source.
 	hrWatch := e.sample(u, "apple_health", "apple_health", "Apple Watch", "heart_rate", 62, at(10, 0), at(10, 0))
 	e.sample(u, "oura", "oura", "", "heart_rate", 61, at(10, 3), at(10, 3))
@@ -136,6 +131,13 @@ func TestMergedSamplesRankOverlappingSources(t *testing.T) {
 	// The same sample arriving directly and through an aggregator is one:
 	// same source, so the tie goes to the provider name.
 	hrRing := e.sample(u, "aggregator", "oura", "", "heart_rate", 58, at(3, 0), at(3, 0))
+	e.seal()
+
+	all := e.ids(base + "/samples?type=step_count&view=all")
+	assert.ElementsMatch(t, []int64{watch, phoneSame, phoneAlone, ringDay}, all)
+	assert.Equal(t, []int64{watch, phoneAlone}, e.ids(base+"/samples?type=step_count"),
+		"the phone's copy of the walk and the ring's day total are left out; the phone alone stays")
+
 	assert.Equal(t, []int64{hrRing, hrWatch}, e.ids(base+"/samples?type=heart_rate"))
 	assert.Len(t, e.ids(base+"/samples?type=heart_rate&view=all"), 4)
 
@@ -150,16 +152,12 @@ func TestMergedSamplesRankOverlappingSources(t *testing.T) {
 }
 
 func TestMergedSleepAndWorkouts(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "m-2")
 	base := "/v1/users/" + u.String()
-
 	ring := e.sleepSession(u, "oura", at(-1, 0), at(7, 0))
 	e.sleepSession(u, "apple_health", at(-1, 30), at(6, 30))
 	nap := e.sleepSession(u, "apple_health", at(14, 0), at(14, 30))
-	assert.Equal(t, []int64{ring, nap}, e.ids(base+"/sleep"), "the watch's night is the ring's; its nap stays")
-	assert.Len(t, e.ids(base+"/sleep?view=all"), 3)
-
 	// Two apps behind Apple Health recorded the same night: the watch's
 	// session stays, the phone's is covered. Each app's own nap stays.
 	u2 := e.user(e.tenantA, "m-2b")
@@ -168,17 +166,20 @@ func TestMergedSleepAndWorkouts(t *testing.T) {
 	phone := e.sleepSession(u2, "apple_health", at(-1, 15), at(6, 45))
 	e.exec(`UPDATE ohs_data.sleep_sessions SET metadata = '{"sourceName":"My Apple Watch"}' WHERE id = $1`, watch)
 	e.exec(`UPDATE ohs_data.sleep_sessions SET metadata = '{"sourceName":"My iPhone"}' WHERE id = $1`, phone)
-	assert.Equal(t, []int64{watch}, e.ids(base2+"/sleep"), "one night, two apps")
-	assert.Len(t, e.ids(base2+"/sleep?view=all"), 2)
-
 	run := e.workout(u, "polar", at(8, 0), at(9, 0))
 	e.workout(u, "strava", at(8, 1), at(9, 2))
 	walk := e.workout(u, "strava", at(18, 0), at(18, 40))
+	e.seal()
+
+	assert.Equal(t, []int64{ring, nap}, e.ids(base+"/sleep"), "the watch's night is the ring's; its nap stays")
+	assert.Len(t, e.ids(base+"/sleep?view=all"), 3)
+	assert.Equal(t, []int64{watch}, e.ids(base2+"/sleep"), "one night, two apps")
+	assert.Len(t, e.ids(base2+"/sleep?view=all"), 2)
 	assert.Equal(t, []int64{run, walk}, e.ids(base+"/workouts"))
 }
 
 func TestMergedDailyTakesEachFigureFromItsBestSource(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "m-3")
 	base := "/v1/users/" + u.String()
 
@@ -186,6 +187,7 @@ func TestMergedDailyTakesEachFigureFromItsBestSource(t *testing.T) {
 	oura := e.daily(u, "oura", map[string]any{"step_count": 8000, "readiness_score": 80})
 	whoop := e.daily(u, "whoop", map[string]any{"strain_score": 12.5, "resting_hr": 50})
 	withings := e.daily(u, "withings", map[string]any{"step_count": 9000})
+	e.seal()
 
 	d := e.mergedDaily(u)
 	assert.Equal(t, mergeDay.Format(time.DateOnly), d.Date)
@@ -311,11 +313,12 @@ func (s staticScorer) SourceScores(context.Context, uuid.UUID, uuid.UUID) (map[s
 
 func TestScorerRanksUnorderedMetrics(t *testing.T) {
 	scorer := &staticScorer{scores: map[string]map[string]float64{"heart_rate": {"oura": 0.9, "apple_health": 0.2}}}
-	e := newEnv(t, func(d *api.Deps) { d.Scorer = scorer })
+	e := newClearEnv(t, func(d *api.Deps) { d.Scorer = scorer })
 	u := e.user(e.tenantA, "m-5")
 	base := "/v1/users/" + u.String()
 	e.sample(u, "apple_health", "apple_health", "Apple Watch", "heart_rate", 62, at(10, 0), at(10, 0))
 	ring := e.sample(u, "oura", "oura", "", "heart_rate", 61, at(10, 3), at(10, 3))
+	e.seal()
 	assert.Equal(t, []int64{ring}, e.ids(base+"/samples?type=heart_rate"), "the scores put the ring first")
 
 	scorer.err = errors.New("down")

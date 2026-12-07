@@ -36,12 +36,10 @@ func (e *env) newVault(t *testing.T) *vault.Vault {
 	return vault.New(e.pool, p, vault.Options{CanOpen: true})
 }
 
-// newVaultEnv is newEnv whose users are created with keys.
+// newVaultEnv is newEnv and its vault.
 func newVaultEnv(t *testing.T) (*env, *vault.Vault) {
 	e := newEnv(t)
-	v := e.newVault(t)
-	e.store = e.store.WithVault(v)
-	return e, v
+	return e, e.vault
 }
 
 func (e *env) vaultWorker(raw rawstore.Store, v *vault.Vault) *deletion.Worker {

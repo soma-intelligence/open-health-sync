@@ -58,11 +58,16 @@ func webhookBox(t *testing.T) *crypto.Box {
 }
 
 func webhookEnv(t *testing.T, allowPrivate bool) *env {
+	return newEnv(t, webhookDeps(t, allowPrivate))
+}
+
+// webhookDeps gives an env the webhook store of webhookEnv.
+func webhookDeps(t *testing.T, allowPrivate bool) func(*api.Deps) {
 	box := webhookBox(t)
-	return newEnv(t, func(d *api.Deps) {
+	return func(d *api.Deps) {
 		d.Webhooks = webhook.NewStore(d.Pool, box)
 		d.WebhookAllowPrivate = allowPrivate
-	})
+	}
 }
 
 func TestWebhookEndpointsCRUD(t *testing.T) {

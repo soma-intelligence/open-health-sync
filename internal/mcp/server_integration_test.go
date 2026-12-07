@@ -24,25 +24,35 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/mcp"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
-// env serves the real API router, /mcp included, on a migrated database.
+// env serves the real API router, /mcp included, on a migrated database
+// whose rows are sealed, as every instance's are.
 type env struct {
 	t            *testing.T
 	pool         *pgxpool.Pool
+	v            *vault.Vault
 	store        *tenant.Store
 	srv          *httptest.Server
 	keyA, keyB   string
 	userA, userB uuid.UUID // userA in tenant A, userB in tenant B
 }
 
-func newEnv(t *testing.T) *env {
+// newEnv seeds both users, then runs fixtures, on the schema before
+// migration 0061, where a fixture can still be written clear. It then seals
+// every row and migrates to the latest schema (vaulttest.Seal), and serves
+// the router with the vault, so the reads open the sealed rows.
+func newEnv(t *testing.T, fixtures ...func(e *env)) *env {
 	t.Helper()
 	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
+	url := vaulttest.DB(t)
+	pool, err := db.Open(ctx, url)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	st := tenant.New(pool)
+	v := vaulttest.New(t, pool)
+	st := tenant.New(pool).WithVault(v)
 	a, keyA, err := st.CreateTenant(ctx, "Acme")
 	require.NoError(t, err)
 	b, keyB, err := st.CreateTenant(ctx, "Other")
@@ -51,12 +61,22 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	ub, err := st.CreateUser(ctx, b.ID, "b-1")
 	require.NoError(t, err)
-	srv := httptest.NewServer(api.NewRouter(api.Deps{Pool: pool, Store: st}))
-	t.Cleanup(srv.Close)
-	e := &env{t: t, pool: pool, store: st, srv: srv, keyA: keyA, keyB: keyB, userA: ua.ID, userB: ub.ID}
+	e := &env{t: t, pool: pool, v: v, store: st, keyA: keyA, keyB: keyB, userA: ua.ID, userB: ub.ID}
 	e.seed(a.ID, ua.ID, 60)
 	e.seed(b.ID, ub.ID, 90)
+	for _, f := range fixtures {
+		f(e)
+	}
+	vaulttest.Seal(t, url, pool, v, nil)
+	e.srv = httptest.NewServer(api.NewRouter(api.Deps{Pool: pool, Store: st, Vault: v}))
+	t.Cleanup(e.srv.Close)
 	return e
+}
+
+// ctx is a context that carries the vault, for the stores that seal what
+// they write.
+func (e *env) ctx() context.Context {
+	return vault.NewContext(context.Background(), e.v)
 }
 
 func (e *env) exec(sql string, args ...any) {
@@ -345,14 +365,15 @@ func TestDeletingUserIsNotFound(t *testing.T) {
 // get_menstrual_cycles answers what GET /v1/users/{id}/menstrual-cycles
 // answers, page by page.
 func TestGetMenstrualCyclesMatchesREST(t *testing.T) {
-	e := newEnv(t)
-	for i, d := range []string{"2026-01-02", "2026-01-03", "2026-01-30", "2026-02-27"} {
-		at, _ := time.Parse(time.DateOnly, d)
-		e.exec(`INSERT INTO ohs_data.category_samples
-			(tenant_id, user_id, provider, category_type, value_label, start_date, content_hash)
-			SELECT tenant_id, id, 'apple_health', 'menstrual_flow', 'light', $2, $3
-			FROM ohs_core.end_users WHERE id = $1`, e.userA, at.Add(12*time.Hour), "mf-"+strconv.Itoa(i))
-	}
+	e := newEnv(t, func(e *env) {
+		for i, d := range []string{"2026-01-02", "2026-01-03", "2026-01-30", "2026-02-27"} {
+			at, _ := time.Parse(time.DateOnly, d)
+			e.exec(`INSERT INTO ohs_data.category_samples
+				(tenant_id, user_id, provider, category_type, value_label, start_date, content_hash)
+				SELECT tenant_id, id, 'apple_health', 'menstrual_flow', 'light', $2, $3
+				FROM ohs_core.end_users WHERE id = $1`, e.userA, at.Add(12*time.Hour), "mf-"+strconv.Itoa(i))
+		}
+	})
 	cs := Connect(t, e.srv.URL+"/mcp", e.keyA)
 	u := e.userA.String()
 	r := get(t, cs, "get_menstrual_cycles", map[string]any{"user_id": u})

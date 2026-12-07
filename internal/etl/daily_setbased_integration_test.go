@@ -106,7 +106,7 @@ func perDaySums(ctx context.Context, tx TxLike, sc scope, provider string, lo, h
 	type group struct{ qt, source string }
 	totals := map[group]*big.Rat{}
 	for r, err := range openRows(ctx, tx, sc.uv, tQuantity, `
-		SELECT quantity_type, content_hash, start_date, sealed, value, source_bundle_id, source_name, device_id
+		SELECT quantity_type, content_hash, start_date, sealed
 		FROM ohs_data.quantity_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND quantity_type = ANY($4)
 		  AND start_date >= $5 AND start_date < $6`,

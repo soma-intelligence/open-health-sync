@@ -176,9 +176,12 @@ func TestLargePartPeakHeap(t *testing.T) {
 	for _, mode := range []struct {
 		name  string
 		clear bool
-	}{{"sealed", false}, {"clear", true}} {
+	}{{"sealed", false}} {
 		t.Run(mode.name, func(t *testing.T) {
 			e := newEnv(t)
+			if mode.clear {
+				e = newClearEnv(t)
+			}
 			e.reg.Register(applehealth.New())
 			job, lines := e.uploadLargePart(mib << 20)
 			opts := e.opts()

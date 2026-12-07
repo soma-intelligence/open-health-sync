@@ -22,8 +22,10 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
-// vaultCLI is an instance as a release without the vault left it, upgraded:
-// a user without keys, clear rows and a raw object in plain gzip.
+// vaultCLI is an instance as a release without the vault left it, upgraded
+// to the last schema that still has the clear value columns (the one before
+// migration 0061): a user without keys, clear rows and a raw object in plain
+// gzip.
 type vaultCLI struct {
 	t            *testing.T
 	pool         *pgxpool.Pool
@@ -35,7 +37,11 @@ type vaultCLI struct {
 func newVaultCLI(t *testing.T, encKey []byte) *vaultCLI {
 	t.Helper()
 	ctx := context.Background()
-	url := db.TestDB(t)
+	before, err := db.VersionBefore(db.VaultDropClear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := db.TestDBAt(t, before)
 	rawURL := "file://" + t.TempDir()
 	t.Setenv("OHS_DATABASE_URL", url)
 	t.Setenv("OHS_RAW_STORE", rawURL)
@@ -129,6 +135,18 @@ func TestVaultCommands(t *testing.T) {
 		t.Fatalf("compact before seal: %v\n%s", err, out)
 	}
 	wants(t, c.mustOHS("doctor"), "ok    vault key provider (local)", "warn  vault: 5 rows and 1 raw objects are still stored clear")
+	// Migration 0061 drops the clear columns: refused while they hold values,
+	// and the schema stays as it was.
+	out, err = c.ohs("migrate", "up")
+	if err == nil || !strings.Contains(err.Error(), "ohs vault seal") || !strings.Contains(err.Error(), "quantity_samples 5") {
+		t.Fatalf("migrate up before seal: %v\n%s", err, out)
+	}
+	var cols int
+	c.scan(&cols, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'ohs_data' AND table_name = 'quantity_samples' AND column_name = 'value'`)
+	if cols != 1 {
+		t.Fatal("the refused migration changed the schema")
+	}
 
 	out = c.mustOHS("vault", "seal", "--batch", "2")
 	wants(t, out, "seal: 1 users, 5 rows, 1 raw objects", "quantity_samples", "vault: nothing is stored clear")
@@ -152,6 +170,17 @@ func TestVaultCommands(t *testing.T) {
 	if clearValues != 0 || buckets != 1 {
 		t.Fatalf("%d clear values, %d hourly buckets", clearValues, buckets)
 	}
+
+	// Now the clear columns go, then compact rewrites the tables without them.
+	c.mustOHS("migrate", "up")
+	c.pool.Reset() // the statements prepared on the old schema
+	c.scan(&cols, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'ohs_data' AND table_name = 'quantity_samples' AND column_name IN ('value', 'source_name')`)
+	if cols != 0 {
+		t.Fatalf("%d clear columns left after migrate up", cols)
+	}
+	wants(t, c.mustOHS("vault", "compact"), "tables and chunks rewritten")
+	wants(t, c.mustOHS("vault", "status", "--check"), "nothing is stored clear")
 	if _, err := c.raw.Get(ctx, c.rawKey); err == nil {
 		t.Fatal("the plain raw object is still in the store")
 	}

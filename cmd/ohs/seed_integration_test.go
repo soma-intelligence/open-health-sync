@@ -7,6 +7,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -16,12 +19,13 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
 func TestSeedDemo(t *testing.T) {
 	url := db.TestDB(t)
 	t.Setenv("OHS_DATABASE_URL", url)
-	t.Setenv("OHS_ENCRYPTION_KEY", "")
+	t.Setenv("OHS_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32)))
 	t.Setenv("OHS_URL", "")
 	ctx := context.Background()
 	pool, err := db.Open(ctx, url)
@@ -68,19 +72,31 @@ func TestSeedDemo(t *testing.T) {
 			t.Errorf("%s: no rows", table)
 		}
 	}
-	var providers, unmarked int
-	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT provider),
-		count(*) FILTER (WHERE NOT coalesce((metadata->>'synthetic')::boolean, false))
-		FROM ohs_data.quantity_samples WHERE tenant_id = $1 AND user_id = $2`, tenantID, userID).Scan(&providers, &unmarked); err != nil {
-		t.Fatal(err)
+	// The rows are sealed: read them through the instance's vault.
+	v, err := seedVault(ctx, pool)
+	if err != nil || v == nil {
+		t.Fatalf("vault: %v", err)
 	}
-	if providers != 6 || unmarked != 0 {
-		t.Fatalf("%d providers, %d samples not marked synthetic", providers, unmarked)
+	tid, uid := uuid.MustParse(tenantID), uuid.MustParse(userID)
+	providers, unmarked := map[any]bool{}, 0
+	for _, r := range vaulttest.Rows(t, pool, v, tid, uid, "quantity_samples", "provider, metadata", "") {
+		providers[r["provider"]] = true
+		var md map[string]any
+		if raw, ok := r["metadata"].(json.RawMessage); ok {
+			_ = json.Unmarshal(raw, &md)
+		}
+		if md["synthetic"] != true {
+			unmarked++
+		}
 	}
-	var derived int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.daily_summaries
-		WHERE tenant_id = $1 AND user_id = $2 AND provider = 'fitbit' AND step_count > 0`, tenantID, userID).Scan(&derived); err != nil {
-		t.Fatal(err)
+	if len(providers) != 6 || unmarked != 0 {
+		t.Fatalf("%d providers, %d samples not marked synthetic", len(providers), unmarked)
+	}
+	derived := 0
+	for _, r := range vaulttest.Rows(t, pool, v, tid, uid, "daily_summaries", "step_count", "r.provider = 'fitbit'") {
+		if n, ok := r["step_count"].(int64); ok && n > 0 {
+			derived++
+		}
 	}
 	if derived < 13 {
 		t.Fatalf("%d derived fitbit days, want 14", derived)
@@ -166,5 +182,18 @@ func TestSeedDemoRefusesClearWritesOnceKeysExist(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s: %d, want nothing written", q, n)
 		}
+	}
+}
+
+// Without a key provider configured, even an instance that holds no vault key
+// yet refuses a demo seed: the tables hold sealed values only.
+func TestSeedDemoNeedsAKeyProvider(t *testing.T) {
+	url := db.TestDB(t)
+	t.Setenv("OHS_DATABASE_URL", url)
+	t.Setenv("OHS_ENCRYPTION_KEY", "")
+	t.Setenv("OHS_URL", "")
+	var buf bytes.Buffer
+	if err := run([]string{"seed", "--demo", "--days", "2"}, &buf); !errors.Is(err, errSeedNeedsKey) {
+		t.Fatalf("seed = %v, want errSeedNeedsKey", err)
 	}
 }

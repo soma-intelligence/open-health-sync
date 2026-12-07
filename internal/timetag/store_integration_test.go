@@ -5,16 +5,13 @@
 package timetag_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/timetag"
 )
@@ -23,24 +20,8 @@ func ptr[T any](v T) *T { return &v }
 
 func day(d int, h int) time.Time { return time.Date(2026, 4, d, h, 0, 0, 0, time.UTC) }
 
-// setup returns a pool on a fresh database, a tenant and one of its users.
-func setup(t *testing.T) (*pgxpool.Pool, uuid.UUID, uuid.UUID) {
-	t.Helper()
-	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	ts := tenant.New(pool)
-	ten, _, err := ts.CreateTenant(ctx, "tags")
-	require.NoError(t, err)
-	u, err := ts.CreateUser(ctx, ten.ID, "tag-user")
-	require.NoError(t, err)
-	return pool, ten.ID, u.ID
-}
-
 func TestStoreCreateGetUpdateDelete(t *testing.T) {
-	ctx := context.Background()
-	pool, ten, user := setup(t)
+	ctx, pool, _, ten, user := sealedSetup(t)
 
 	tag, err := timetag.Create(ctx, pool, ten, user, timetag.Fields{
 		Kind: "illness", Label: ptr("flu"), StartAt: day(3, 8).Add(1500 * time.Nanosecond),
@@ -92,8 +73,7 @@ func TestStoreCreateGetUpdateDelete(t *testing.T) {
 }
 
 func TestStoreScopesToTheUser(t *testing.T) {
-	ctx := context.Background()
-	pool, ten, user := setup(t)
+	ctx, pool, _, ten, user := sealedSetup(t)
 	other, err := tenant.New(pool).CreateUser(ctx, ten, "other-user")
 	require.NoError(t, err)
 	tag, err := timetag.Create(ctx, pool, ten, user, timetag.Fields{Kind: "travel", StartAt: day(1, 0)})
@@ -121,8 +101,7 @@ func TestStoreScopesToTheUser(t *testing.T) {
 }
 
 func TestStoreListWindowKindAndPages(t *testing.T) {
-	ctx := context.Background()
-	pool, ten, user := setup(t)
+	ctx, pool, _, ten, user := sealedSetup(t)
 	mk := func(kind string, start time.Time, end *time.Time) uuid.UUID {
 		tag, err := timetag.Create(ctx, pool, ten, user, timetag.Fields{Kind: kind, StartAt: start, EndAt: end})
 		require.NoError(t, err)
@@ -181,8 +160,7 @@ func TestStoreListWindowKindAndPages(t *testing.T) {
 }
 
 func TestStoreQueuesWebhookEvents(t *testing.T) {
-	ctx := context.Background()
-	pool, ten, user := setup(t)
+	ctx, pool, _, ten, user := sealedSetup(t)
 	_, err := pool.Exec(ctx, `INSERT INTO ohs_core.webhook_endpoints (id, tenant_id, url, secret_sealed, event_types)
 		VALUES ($1, $2, 'https://hooks.example.com/tags', '\x00', '{}')`, uuid.New(), ten)
 	require.NoError(t, err)

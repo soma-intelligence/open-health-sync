@@ -22,10 +22,12 @@ import (
 // is replaced only by a copy captured later, a point it does not hold is
 // added whatever the capture, and a copy of unknown capture never replaces.
 func TestSeriesMergesPartsUnderTheCaptureGuard(t *testing.T) {
-	for _, clear := range []bool{false, true} {
+	for _, clear := range []bool{false} {
 		t.Run(map[bool]string{false: "sealed", true: "clear"}[clear], func(t *testing.T) {
 			e := newEnv(t)
-			e.clear = clear
+			if clear {
+				e = newClearEnv(t)
+			}
 			start := time.Date(2026, 9, 4, 7, 0, 0, 0, time.UTC)
 			t1, t2, t3 := start.Add(time.Hour), start.Add(2*time.Hour), start.Add(3*time.Hour)
 			point := func(k int, speed float64) model.RoutePoint {

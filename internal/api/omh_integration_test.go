@@ -60,9 +60,9 @@ func schemaNames(ds []omh.DataPoint) []string {
 }
 
 func TestOMHDataPoints(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
-	sleepID, workoutID := e.seed(e.tenantA, u)
+	sleepID, workoutID := e.seedClear(e.tenantA, u)
 	// A blood pressure pair at 07:00, and an HRV sample (no Open mHealth
 	// schema) at 07:30.
 	t7 := time.Date(2026, 3, 1, 7, 0, 0, 0, time.UTC)
@@ -71,6 +71,7 @@ func TestOMHDataPoints(t *testing.T) {
 	e.exec(`INSERT INTO ohs_data.quantity_samples
 		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
 		VALUES ($1, $2, 'oura', 'hrv_sdnn', 42, 'ms', $3, 'hrv-1')`, e.tenantA, u, t7.Add(30*time.Minute))
+	e.seal()
 	base := "/v1/users/" + u.String() + "/omh/data-points"
 
 	// In time order: the sleep session, the blood pressure pair, the 08:00
@@ -142,7 +143,7 @@ func TestOMHDataPoints(t *testing.T) {
 }
 
 func TestExports(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	e.seed(e.tenantA, u)
 	base := "/v1/users/" + u.String() + "/exports/"
@@ -221,13 +222,14 @@ func TestExports(t *testing.T) {
 
 // TestExportManyPages: an export reads past the largest page.
 func TestExportManyPages(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	e.exec(`INSERT INTO ohs_data.quantity_samples
 		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
 		SELECT $1, $2, 'apple_health', 'heart_rate', 60, 'bpm',
 			'2026-03-01T00:00:00Z'::timestamptz + make_interval(secs => g), 'hr-' || g
 		FROM generate_series(1, 2500) g`, e.tenantA, u)
+	e.seal()
 	r := e.do("GET", "/v1/users/"+u.String()+"/exports/samples?format=csv", e.keyA, nil)
 	require.Equal(t, http.StatusOK, r.code)
 	rows, err := csv.NewReader(bytes.NewReader(r.body)).ReadAll()

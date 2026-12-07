@@ -81,6 +81,8 @@ func (e *env) id(t *testing.T, sql string, args ...any) int64 {
 // seed writes one row of every user-scoped table for the user and provider
 // (invented values), plus a raw file under the provider's prefix, and returns
 // the tables it wrote to. connStatus is the status of the connection row.
+// An erasure deletes rows and never opens them: a placeholder stands for the
+// sealed value of each ohs_data row.
 func (e *env) seed(t *testing.T, user uuid.UUID, provider, connStatus string) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -107,41 +109,40 @@ func (e *env) seed(t *testing.T, user uuid.UUID, provider, connStatus string) []
 	e.exec(t, `INSERT INTO ohs_sync.etl_jobs (tenant_id, user_id, provider, key, status)
 		VALUES ($1, $2, $3, $4, 'done')`, ten, user, provider, key)
 
-	e.exec(t, `INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
-		VALUES ($1, $2, $3, 'heart_rate', 61, $4, $5)`, ten, user, provider, at, h("qs"))
+	e.exec(t, `INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, start_date, content_hash, sealed)
+		VALUES ($1, $2, $3, 'heart_rate', $4, $5, '\x02')`, ten, user, provider, at, h("qs"))
 	e.exec(t, `INSERT INTO ohs_data.quantity_hourly_sealed (tenant_id, user_id, quantity_type, provider, source_key, slug, worn, unit, bucket, sealed)
 		VALUES ($1, $2, 'heart_rate', $3, '\x01', $3, true, 'bpm', $4, '\x02')`, ten, user, provider, at)
-	e.exec(t, `INSERT INTO ohs_data.category_samples (tenant_id, user_id, provider, category_type, value_int, start_date, content_hash)
-		VALUES ($1, $2, $3, 'mindful_session', 0, $4, $5)`, ten, user, provider, at, h("cs"))
-	sleep := e.id(t, `INSERT INTO ohs_data.sleep_sessions (tenant_id, user_id, provider, bedtime_start, content_hash)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`, ten, user, provider, at, h("sleep"))
-	e.exec(t, `INSERT INTO ohs_data.sleep_phases (tenant_id, user_id, session_id, phase, start_date, duration_s, content_hash)
-		VALUES ($1, $2, $3, 'deep', $4, 600, $5)`, ten, user, sleep, at, h("phase"))
-	workout := e.id(t, `INSERT INTO ohs_data.workouts (tenant_id, user_id, provider, activity_type, start_date, content_hash)
-		VALUES ($1, $2, $3, 'running', $4, $5) RETURNING id`, ten, user, provider, at, h("workout"))
-	e.exec(t, `INSERT INTO ohs_data.route_points (tenant_id, user_id, workout_id, "timestamp", latitude, longitude, content_hash)
-		VALUES ($1, $2, $3, $4, 10.5, 20.5, $5)`, ten, user, workout, at, h("route"))
-	e.exec(t, `INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, length_m, point_count, started_at, ended_at)
-		VALUES ($1, $2, $3, 100, 1, $4, $4)`, ten, user, workout, at)
-	e.exec(t, `INSERT INTO ohs_data.nutrition_logs (tenant_id, user_id, provider, start_date, energy_kcal, content_hash)
-		VALUES ($1, $2, $3, $4, 300, $5)`, ten, user, provider, at, h("meal"))
-	ecg := e.id(t, `INSERT INTO ohs_data.ecg_recordings (tenant_id, user_id, provider, start_date, classification,
-			symptoms_status, sampling_frequency, number_of_measurements, content_hash)
-		VALUES ($1, $2, $3, $4, 1, 1, 512, 1, $5) RETURNING id`, ten, user, provider, at, h("ecg"))
-	e.exec(t, `INSERT INTO ohs_data.ecg_samples (tenant_id, user_id, ecg_id, ts, time_since_sample_start, voltage_uv, content_hash)
-		VALUES ($1, $2, $3, $4, 0, 12.5, $5)`, ten, user, ecg, at, h("volt"))
-	e.exec(t, `INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", rr_ms, content_hash)
-		VALUES ($1, $2, $3, 'series', $4, 900, $5)`, ten, user, provider, at, h("beat"))
+	e.exec(t, `INSERT INTO ohs_data.category_samples (tenant_id, user_id, provider, category_type, start_date, content_hash, sealed)
+		VALUES ($1, $2, $3, 'mindful_session', $4, $5, '\x02')`, ten, user, provider, at, h("cs"))
+	sleep := e.id(t, `INSERT INTO ohs_data.sleep_sessions (tenant_id, user_id, provider, bedtime_start, content_hash, sealed)
+		VALUES ($1, $2, $3, $4, $5, '\x02') RETURNING id`, ten, user, provider, at, h("sleep"))
+	e.exec(t, `INSERT INTO ohs_data.sleep_phases (tenant_id, user_id, session_id, start_date, content_hash, sealed)
+		VALUES ($1, $2, $3, $4, $5, '\x02')`, ten, user, sleep, at, h("phase"))
+	workout := e.id(t, `INSERT INTO ohs_data.workouts (tenant_id, user_id, provider, activity_type, start_date, content_hash, sealed)
+		VALUES ($1, $2, $3, 'running', $4, $5, '\x02') RETURNING id`, ten, user, provider, at, h("workout"))
+	e.exec(t, `INSERT INTO ohs_data.route_points (tenant_id, user_id, workout_id, "timestamp", content_hash, sealed)
+		VALUES ($1, $2, $3, $4, $5, '\x02')`, ten, user, workout, at, h("route"))
+	e.exec(t, `INSERT INTO ohs_data.workout_tracks (tenant_id, user_id, workout_id, started_at, ended_at, sealed)
+		VALUES ($1, $2, $3, $4, $4, '\x02')`, ten, user, workout, at)
+	e.exec(t, `INSERT INTO ohs_data.nutrition_logs (tenant_id, user_id, provider, start_date, content_hash, sealed)
+		VALUES ($1, $2, $3, $4, $5, '\x02')`, ten, user, provider, at, h("meal"))
+	ecg := e.id(t, `INSERT INTO ohs_data.ecg_recordings (tenant_id, user_id, provider, start_date, content_hash, sealed)
+		VALUES ($1, $2, $3, $4, $5, '\x02') RETURNING id`, ten, user, provider, at, h("ecg"))
+	e.exec(t, `INSERT INTO ohs_data.ecg_samples (tenant_id, user_id, ecg_id, ts, content_hash, sealed)
+		VALUES ($1, $2, $3, $4, $5, '\x02')`, ten, user, ecg, at, h("volt"))
+	e.exec(t, `INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", content_hash, sealed)
+		VALUES ($1, $2, $3, 'series', $4, $5, '\x02')`, ten, user, provider, at, h("beat"))
 	// The workout's route as a series blob: it carries the provider of its
 	// workout. (One row, as for every table here.)
-	e.exec(t, `INSERT INTO ohs_data.series_blobs (tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, points)
-		VALUES ($1, $2, 2, $3, $4::bigint::text, 1, $5, $5, 1, '\x01')`, ten, user, provider, workout, at)
-	e.exec(t, `INSERT INTO ohs_data.daily_summaries (tenant_id, user_id, provider, summary_date, step_count, content_hash)
-		VALUES ($1, $2, $3, $4, 4000, $5)`, ten, user, provider, at, h("daily"))
-	e.exec(t, `INSERT INTO ohs_data.observations (tenant_id, user_id, provider, ts, canonical_code, value_num, content_hash)
-		VALUES ($1, $2, $3, $4, 'invented_code', 1, $5)`, ten, user, provider, at, h("obs"))
-	e.exec(t, `INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code)
-		VALUES ($1, $2, $3, $4, 1, 'parse')`, ten, user, provider, key)
+	e.exec(t, `INSERT INTO ohs_data.series_blobs (tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, sealed)
+		VALUES ($1, $2, 2, $3, $4::bigint::text, 1, $5, $5, 1, '\x02')`, ten, user, provider, workout, at)
+	e.exec(t, `INSERT INTO ohs_data.daily_summaries (tenant_id, user_id, provider, summary_date, content_hash, sealed)
+		VALUES ($1, $2, $3, $4, $5, '\x02')`, ten, user, provider, at, h("daily"))
+	e.exec(t, `INSERT INTO ohs_data.observations (tenant_id, user_id, provider, ts, canonical_code, content_hash, sealed)
+		VALUES ($1, $2, $3, $4, 'invented_code', $5, '\x02')`, ten, user, provider, at, h("obs"))
+	e.exec(t, `INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code, sealed)
+		VALUES ($1, $2, $3, $4, 1, 'parse', '\x02')`, ten, user, provider, key)
 	e.exec(t, `INSERT INTO ohs_data.deleted_records (tenant_id, user_id, provider, external_id)
 		VALUES ($1, $2, $3, 'removed-1')`, ten, user, provider)
 	e.exec(t, `INSERT INTO ohs_data.record_aliases (tenant_id, user_id, provider, external_id, record_table, content_hash, start_time)
@@ -235,7 +236,7 @@ func TestProviderDeletionRemovesOnlyThatUserAndProvider(t *testing.T) {
 	assert.ElementsMatch(t, erasable, seeded,
 		"seed() must write every table with a user_id column; add the new table to it")
 	// A time tag is the user's own entry, not the provider's: it stays.
-	e.exec(t, `INSERT INTO ohs_data.time_tags (tenant_id, user_id, kind, start_at) VALUES ($1, $2, 'travel', now())`,
+	e.exec(t, `INSERT INTO ohs_data.time_tags (tenant_id, user_id, start_at, sealed) VALUES ($1, $2, now(), '\x02')`,
 		e.tenant.ID, a.id)
 	e.exec(t, `INSERT INTO ohs_sync.source_priorities (tenant_id, user_id, metric, sources)
 		VALUES ($1, $2, 'sleep', ARRAY['oura'])`, e.tenant.ID, a.id)
@@ -383,7 +384,7 @@ func TestProviderDeletionIsNotUndoneByReprocessing(t *testing.T) {
 	for _, k := range oldKeys {
 		_, err := etl.ProcessWith(ctx, e.pool, e.raw, queue.ETLJob{
 			TenantID: e.tenant.ID, UserID: a.id, Provider: applehealth.Slug, Key: k, Tier: queue.TierHighFreq,
-		}, etl.Options{Lookup: func(slug string) (connector.Connector, bool) {
+		}, etl.Options{Vault: e.vault, Lookup: func(slug string) (connector.Connector, bool) {
 			return applehealth.New(), slug == applehealth.Slug
 		}})
 		assert.Error(t, err)
@@ -436,7 +437,7 @@ func TestEtlJobInFlightDuringProviderErasureWritesNothing(t *testing.T) {
 	}}
 	c, err := etl.ProcessWith(ctx, e.pool, store, queue.ETLJob{
 		TenantID: e.tenant.ID, UserID: a.id, Provider: applehealth.Slug, Key: keys[0], Tier: queue.TierHighFreq,
-	}, etl.Options{Lookup: func(slug string) (connector.Connector, bool) {
+	}, etl.Options{Vault: e.vault, Lookup: func(slug string) (connector.Connector, bool) {
 		return applehealth.New(), slug == applehealth.Slug
 	}})
 	require.NoError(t, err)

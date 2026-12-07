@@ -13,15 +13,18 @@ import (
 )
 
 func TestRRAndHRVMatchREST(t *testing.T) {
-	e := newEnv(t)
-	at := time.Date(2026, 3, 1, 7, 0, 0, 0, time.UTC)
-	for i := range 20 {
-		rr := 790.0 + 20*float64(i%2)
-		at = at.Add(time.Duration(rr) * time.Millisecond)
-		e.exec(`INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", rr_ms, content_hash)
-			SELECT tenant_id, id, 'apple_health', 'series-1', $2, $3, $4 FROM ohs_core.end_users WHERE id = $1`,
-			e.userA, at, rr, fmt.Sprintf("hb-%d", i))
-	}
+	// Per-beat rows of a release before: sealing moves them into a series
+	// blob.
+	e := newEnv(t, func(e *env) {
+		at := time.Date(2026, 3, 1, 7, 0, 0, 0, time.UTC)
+		for i := range 20 {
+			rr := 790.0 + 20*float64(i%2)
+			at = at.Add(time.Duration(rr) * time.Millisecond)
+			e.exec(`INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", rr_ms, content_hash)
+				SELECT tenant_id, id, 'apple_health', 'series-1', $2, $3, $4 FROM ohs_core.end_users WHERE id = $1`,
+				e.userA, at, rr, fmt.Sprintf("hb-%d", i))
+		}
+	})
 	cs := Connect(t, e.srv.URL+"/mcp", e.keyA)
 	base := "/v1/users/" + e.userA.String()
 

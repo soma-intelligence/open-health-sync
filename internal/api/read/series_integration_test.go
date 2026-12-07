@@ -67,14 +67,25 @@ func TestSeriesReadsPageAcrossBlobsAndRows(t *testing.T) {
 	_, err = etl.WriteSynthetic(ctx, pool, v, tn.ID, u.ID, "apple_health", mr)
 	require.NoError(t, err)
 
-	// A heartbeat series a release before stored as rows: beats at the
-	// times of the blob's, two of them at one time.
+	// A heartbeat series a release before stored as rows, each sealed alone
+	// under the user's key: beats at the times of the blob's, two of them at
+	// one time.
+	uv, err := v.ForUser(ctx, tn.ID, u.ID)
+	require.NoError(t, err)
+	beats := vault.Schema["heartbeat_samples"]
 	for i, b := range []struct {
 		at float64
 		rr float64
 	}{{1, 900}, {1, 880}, {2, 870}, {4.5, 860}} {
-		_, err := pool.Exec(ctx, `INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", rr_ms, content_hash)
-			VALUES ($1, $2, 'polar', 'rows-b', $3, $4, $5)`, tn.ID, u.ID, sec(b.at), b.rr, string(rune('a'+i)))
+		hash := string(rune('a' + i))
+		identity, err := vault.RowIdentity(beats, func(c string) any {
+			return map[string]any{"content_hash": hash, "timestamp": sec(b.at)}[c]
+		})
+		require.NoError(t, err)
+		sealed, err := uv.SealRow(beats, identity, []any{b.rr})
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", content_hash, sealed)
+			VALUES ($1, $2, 'polar', 'rows-b', $3, $4, $5)`, tn.ID, u.ID, sec(b.at), hash, sealed)
 		require.NoError(t, err)
 	}
 

@@ -5,7 +5,6 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"strings"
@@ -14,10 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/soma-intelligence/open-health-sync/internal/api"
-	"github.com/soma-intelligence/open-health-sync/internal/config"
-	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 // A share's label is sealed under the user's key: the table holds no clear
@@ -25,19 +20,10 @@ import (
 // clear before is read as it is.
 func TestShareLabelSealed(t *testing.T) {
 	ctx := context.Background()
-	var v *vault.Vault
-	e := newEnv(t, func(d *api.Deps) {
-		p, err := vault.OpenProvider(ctx, config.Vault{Provider: "local", RootKey: bytes.Repeat([]byte{9}, 32)})
-		require.NoError(t, err)
-		v = vault.New(d.Pool, p, vault.Options{CanOpen: true})
-		d.Vault = v
-	})
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "invented-label-1")
-	tx, err := e.pool.Begin(ctx)
-	require.NoError(t, err)
-	require.NoError(t, v.EnsureUser(ctx, tx, e.tenantA, u))
-	require.NoError(t, tx.Commit(ctx))
 	e.seedShare(e.tenantA, u)
+	e.seal()
 
 	const label = "for Dr Invented, canary-label-1"
 	c, p := e.createShare(u, map[string]any{"categories": []string{"heart"}, "label": label})
@@ -54,7 +40,7 @@ func TestShareLabelSealed(t *testing.T) {
 	assert.Empty(t, empty, "no label: nothing sealed")
 
 	// A share made before labels were sealed keeps its clear label.
-	_, err = e.pool.Exec(ctx, `UPDATE ohs_sync.shares SET label = 'old clear label' WHERE id = $1`, unlabelled.ID)
+	_, err := e.pool.Exec(ctx, `UPDATE ohs_sync.shares SET label = 'old clear label' WHERE id = $1`, unlabelled.ID)
 	require.NoError(t, err)
 
 	base := "/v1/users/" + u.String() + "/shares"
