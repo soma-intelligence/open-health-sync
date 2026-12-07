@@ -27,6 +27,9 @@ var notSealed = map[string]bool{
 	// series_blobs.points (migration 0053): a series compressed, and sealed
 	// under the user key when the vault holds keys.
 	"points": true,
+	// uploads.hash_state (migration 0060): the running SHA-256 state of an
+	// upload, a one-way digest state, kept until the upload completes.
+	"hash_state": true,
 }
 
 // Every bytea column a migration adds is either a sealed column Run walks or
