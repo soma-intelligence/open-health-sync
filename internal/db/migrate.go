@@ -7,10 +7,12 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // pgx5:// driver
@@ -46,7 +48,9 @@ func pgx5URL(url string) string {
 }
 
 // Migrate applies every pending migration ("up") or reverts all of them ("down").
-// Having nothing to do is not an error.
+// Having nothing to do is not an error. Before an up, the guard of every
+// pending migration runs (see guards): one that refuses stops the run with
+// its message and the schema left as it was, not marked dirty.
 func Migrate(url string, direction string) (err error) {
 	if direction != "up" && direction != "down" {
 		return fmt.Errorf("db: unknown migration direction %q (want up or down)", direction)
@@ -62,6 +66,9 @@ func Migrate(url string, direction string) (err error) {
 		}
 	}()
 	if direction == "up" {
+		if err = runGuards(m, url, 0); err != nil {
+			return err
+		}
 		err = m.Up()
 	} else {
 		err = m.Down()
@@ -73,6 +80,166 @@ func Migrate(url string, direction string) (err error) {
 		return fmt.Errorf("db: migrate %s: %w", direction, err)
 	}
 	return nil
+}
+
+// MigrateTo migrates up or down to version, running the guards of the
+// migrations an up applies first, as Migrate does. Tests use it to build a
+// database at the schema of an older release.
+func MigrateTo(url string, version uint) (err error) {
+	m, err := newMigrator(url)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		srcErr, dbErr := m.Close()
+		if err == nil {
+			err = errors.Join(srcErr, dbErr)
+		}
+	}()
+	if err = runGuards(m, url, version); err != nil {
+		return err
+	}
+	err = m.Migrate(version)
+	if errors.Is(err, migrate.ErrNoChange) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("db: migrate to %d: %w", version, err)
+	}
+	return nil
+}
+
+// A migration that must not run on some data starts with a guard: a
+// PL/pgSQL block between "DO $guard$" and "$guard$;" that raises when the
+// data is not ready (0061_vault_drop_clear refuses while a value is still
+// stored clear). Inside the migration it would stop the run half way, and
+// golang-migrate would mark the version dirty. So Migrate runs the guard
+// of every pending migration first, on its own: a refusal leaves the
+// schema at its version, clean, and the operator runs `ohs migrate up`
+// again once the data is ready. The block stays in the migration too, for
+// a tool that applies the files without this check.
+const (
+	guardStart = "DO $guard$"
+	guardEnd   = "$guard$;"
+)
+
+// guardOf returns the guard block of an up migration, or "" when it has
+// none.
+func guardOf(sql string) (string, error) {
+	i := strings.Index(sql, guardStart)
+	if i < 0 {
+		return "", nil
+	}
+	j := strings.Index(sql[i:], guardEnd)
+	if j < 0 {
+		return "", fmt.Errorf("db: a guard opened with %q is never closed with %q", guardStart, guardEnd)
+	}
+	return sql[i : i+j+len(guardEnd)], nil
+}
+
+// ErrGuard wraps the refusal of a migration guard.
+var ErrGuard = errors.New("a migration refused to run")
+
+// runGuards runs the guards of the migrations an up to target applies (0:
+// every pending one). It does nothing on a database never migrated (no
+// data to guard) or one marked dirty (Up refuses it anyway).
+func runGuards(m *migrate.Migrate, url string, target uint) error {
+	current, dirty, err := m.Version()
+	switch {
+	case errors.Is(err, migrate.ErrNilVersion):
+		return nil
+	case err != nil:
+		return fmt.Errorf("db: version: %w", err)
+	case dirty:
+		return nil
+	}
+	versions, err := embeddedVersions()
+	if err != nil {
+		return err
+	}
+	var guards []string
+	var names []string
+	for _, v := range versions {
+		if v <= current || (target != 0 && v > target) {
+			continue
+		}
+		g, name, err := embeddedGuard(v)
+		if err != nil {
+			return err
+		}
+		if g != "" {
+			guards, names = append(guards, g), append(names, name)
+		}
+	}
+	if len(guards) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), guardTimeout)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, ConnURL(url))
+	if err != nil {
+		return fmt.Errorf("db: migration guard: %w", err)
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	for i, g := range guards {
+		if _, err := conn.Exec(ctx, g); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23514" {
+				return fmt.Errorf("db: migrate up: %w: %s: %s", ErrGuard, names[i], pgErr.Message)
+			}
+			return fmt.Errorf("db: migration guard of %s: %w", names[i], err)
+		}
+	}
+	return nil
+}
+
+// guardTimeout bounds the guards of one run: they count rows of large
+// tables.
+const guardTimeout = 30 * time.Minute
+
+// embeddedGuard returns the guard of the up migration numbered version and
+// the migration's name.
+func embeddedGuard(version uint) (string, string, error) {
+	src, err := iofs.New(migrationsFS, "migrations")
+	if err != nil {
+		return "", "", fmt.Errorf("db: migration source: %w", err)
+	}
+	defer src.Close()
+	r, name, err := src.ReadUp(version)
+	if err != nil {
+		return "", "", fmt.Errorf("db: read migration %d: %w", version, err)
+	}
+	defer r.Close()
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return "", "", fmt.Errorf("db: read migration %d: %w", version, err)
+	}
+	g, err := guardOf(string(b))
+	if err != nil {
+		return "", "", fmt.Errorf("migration %d: %w", version, err)
+	}
+	return g, fmt.Sprintf("%04d_%s", version, name), nil
+}
+
+// VaultDropClear is the migration that drops the clear value columns of the
+// health data (docs/specs/vault.md, release N+1). A database below it may
+// still hold clear values; at or above it every row is sealed.
+const VaultDropClear uint = 61
+
+// VersionBefore returns the highest embedded migration below v, 0 when there
+// is none: the schema an up to v starts from.
+func VersionBefore(v uint) (uint, error) {
+	versions, err := embeddedVersions()
+	if err != nil {
+		return 0, err
+	}
+	var out uint
+	for _, x := range versions {
+		if x < v {
+			out = x
+		}
+	}
+	return out, nil
 }
 
 // LatestVersion reports the highest migration version embedded in this
