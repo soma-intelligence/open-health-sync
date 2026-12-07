@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation } from "react-router";
 
 import { BASENAME } from "../lib/basename";
 import { errorLine } from "../lib/errorText";
+import { LINKS } from "../lib/links";
 import { useSetupState } from "../pages/setup/api";
 import { isApiKey } from "../pages/setup/setup";
 import "../pages/setup/setup.css";
@@ -92,6 +93,33 @@ export function SignInPage() {
           <p className="muted">The key is checked once. The console then holds a session, never the key.</p>
           {setup.data === "needed" ? <Link to="/setup">First run: create the first tenant</Link> : null}
         </form>
+        <div className="signin-help">
+          <p>
+            <a href={LINKS.keysGuide} target="_blank" rel="noreferrer">
+              Where do I find a key?
+            </a>{" "}
+            On a server you run, <span className="mono">ohs admin tenant create</span> or <span className="mono">ohs admin key create</span>{" "}
+            prints one.
+          </p>
+          <p>
+            On the hosted beta? Your keys live in the{" "}
+            <a href={LINKS.portal} target="_blank" rel="noreferrer">
+              developer portal
+            </a>
+            .
+          </p>
+          <nav className="signin-links" aria-label="Open Health Sync elsewhere">
+            <a href={LINKS.docs} target="_blank" rel="noreferrer">
+              Docs
+            </a>
+            <a href={LINKS.site} target="_blank" rel="noreferrer">
+              openhealthsync.com
+            </a>
+            <a href={LINKS.github} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+          </nav>
+        </div>
       </section>
     </main>
   );
