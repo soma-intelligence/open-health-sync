@@ -19,6 +19,8 @@ export type NavGroup = {
   /** endpoint pages under it, shown beside the name of an API group */
   count?: number;
   defaultOpen?: boolean;
+  /** its overview page, when the folder has an index */
+  url?: string;
   entries: NavEntry[];
 };
 export type NavEntry = NavPage | NavLabel | NavGroup;
@@ -38,23 +40,27 @@ export function rootOf(nav: NavRoot[], url: string): NavRoot | undefined {
   return nav.find((root) => root.sections.some((s) => pagesOf(s.entries).some((p) => p.url === url)));
 }
 
+/** One step of a breadcrumb: a link when that step has a page of its own. */
+export type Crumb = { name: string; url?: string };
+
 /** The root, section and groups above a page, for its breadcrumb. */
-export function trailOf(nav: NavRoot[], url: string): string[] {
+export function trailOf(nav: NavRoot[], url: string): Crumb[] {
   const root = rootOf(nav, url);
   if (!root) return [];
+  const top: Crumb = { name: root.name, url: root.url === url ? undefined : root.url };
   for (const section of root.sections) {
     const path = findPath(section.entries, url);
-    if (path) return [root.name, ...(section.name ? [section.name] : []), ...path];
+    if (path) return [top, ...(section.name ? [{ name: section.name }] : []), ...path];
   }
-  return [root.name];
+  return [top];
 }
 
-function findPath(entries: NavEntry[], url: string): string[] | undefined {
+function findPath(entries: NavEntry[], url: string): Crumb[] | undefined {
   for (const entry of entries) {
     if (entry.type === "page" && entry.url === url) return [];
     if (entry.type === "group") {
       const path = findPath(entry.entries, url);
-      if (path) return [entry.name, ...path];
+      if (path) return [{ name: entry.name, url: entry.url === url ? undefined : entry.url }, ...path];
     }
   }
   return undefined;

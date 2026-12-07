@@ -34,9 +34,9 @@ export async function DocsRoutePage({ slug }: { slug?: string[] }) {
         {trail.length > 1 ? (
           <nav aria-label="Breadcrumb" className="ohs-crumbs">
             <ol>
-              {trail.map((name, i) => (
+              {trail.map((crumb, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: a trail can repeat a name
-                <li key={i}>{name}</li>
+                <li key={i}>{crumb.url ? <Link href={crumb.url}>{crumb.name}</Link> : crumb.name}</li>
               ))}
             </ol>
           </nav>
