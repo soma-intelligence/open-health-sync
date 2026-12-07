@@ -203,6 +203,10 @@ release may change the API, the configuration or the database schema.
 
 ### Changed
 
+- The SDKs are now licensed Apache-2.0 instead of AGPL-3.0-only (owner decision of 2026-12-07): Swift, Kotlin,
+  React Native, Flutter and the generated TypeScript and Python server SDKs, with a `LICENSE` in each SDK directory,
+  `SPDX-License-Identifier: Apache-2.0` on every SDK source, and the package manifests to match. The iOS example
+  app follows them, so an app can start from it. The server stays AGPL-3.0-only.
 - The console signs in with a server session instead of keeping the key in the browser tab and sending it as a
   bearer header. The key is sent once and never stored; the cookie is `HttpOnly` and requests need the CSRF
   token. Plain http works only on `localhost`, `127.0.0.1` and `[::1]`; elsewhere sign in is refused until
