@@ -112,3 +112,49 @@ func TestUserValueRoundTripAndBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestShareLabelSealOpen(t *testing.T) {
+	keys, err := GenerateUserKeys(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uv := UserVaultOf(testTenant, testUser, keys)
+	id, other := uuid.New(), uuid.New()
+	sealed, err := uv.SealLabel(id, "for Dr X, cardio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !IsSealedLabel(sealed) || bytes.Contains([]byte(sealed), []byte("Dr X")) {
+		t.Fatalf("stored label %q is not sealed", sealed)
+	}
+	if empty, err := uv.SealLabel(id, ""); err != nil || empty != "" {
+		t.Fatalf("an empty label is stored %q, %v; want it empty", empty, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		id     uuid.UUID
+		stored string
+		want   string
+		fails  bool
+	}{
+		{"its share", id, sealed, "for Dr X, cardio", false},
+		{"another share", other, sealed, "", true},
+		{"clear label", id, "for Dr X", "", true},
+		{"prefix without a value", id, SealedLabelPrefix, "", true},
+		{"not base64", id, SealedLabelPrefix + "***", "", true},
+		{"cut short", id, sealed[:len(sealed)-4], "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := uv.OpenLabel(tc.id, tc.stored)
+			if tc.fails {
+				if err != ErrOpen {
+					t.Fatalf("OpenLabel = %q, %v; want ErrOpen", got, err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("OpenLabel = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

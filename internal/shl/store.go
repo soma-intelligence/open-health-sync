@@ -132,11 +132,6 @@ const shareCols = `s.id, s.label, s.categories, s.data_start, s.data_end, s.expi
 	 WHERE a.tenant_id = s.tenant_id AND a.user_id = s.user_id AND a.share_id = s.id AND a.outcome = 'served'),
 	s.created_at`
 
-// sealedLabelPrefix starts a label stored sealed: the base64 of the value
-// SealValue returned follows it. A clear label is one line of text with no
-// control character (CheckLabel), so it never starts with this prefix.
-const sealedLabelPrefix = "\x01ohs.vault.v1:"
-
 // labelKeys returns the keys a share label of the user is sealed with, nil
 // when the request carries no vault (an instance without one, a test): the
 // label is then stored, and read, clear.
@@ -158,24 +153,17 @@ func labelKeys(ctx context.Context, tenant, user uuid.UUID) (*vault.UserVault, e
 // user's data key, bound to the share id, when uv is set; as it is
 // otherwise. An empty label stays empty: there is nothing to hide.
 func sealLabel(uv *vault.UserVault, id uuid.UUID, label string) (string, error) {
-	if uv == nil || label == "" {
+	if uv == nil {
 		return label, nil
 	}
-	sealed, err := uv.SealValue(vault.PurposeShareLabel, id[:], []byte(label))
-	if err != nil {
-		return "", fmt.Errorf("shl: seal label: %w", err)
-	}
-	return sealedLabelPrefix + base64.RawStdEncoding.EncodeToString(sealed), nil
+	return uv.SealLabel(id, label)
 }
-
-// labelSealed reports whether a stored label is sealed.
-func labelSealed(stored string) bool { return strings.HasPrefix(stored, sealedLabelPrefix) }
 
 // openLabel is the label a stored label column holds: opened when it is
 // sealed (keys loads the user's keys, once), as it is when it is clear (a
 // share made before labels were sealed).
 func openLabel(ctx context.Context, keys func() (*vault.UserVault, error), id uuid.UUID, stored string) (string, error) {
-	if !labelSealed(stored) {
+	if !vault.IsSealedLabel(stored) {
 		return stored, nil
 	}
 	uv, err := keys()
@@ -185,15 +173,11 @@ func openLabel(ctx context.Context, keys func() (*vault.UserVault, error), id uu
 	if uv == nil {
 		return "", fmt.Errorf("shl: label: %w", vault.ErrNoVault)
 	}
-	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(stored, sealedLabelPrefix))
-	if err != nil {
-		return "", fmt.Errorf("shl: label: %w", vault.ErrOpen)
-	}
-	plain, err := uv.OpenValue(vault.PurposeShareLabel, id[:], raw)
+	plain, err := uv.OpenLabel(id, stored)
 	if err != nil {
 		return "", fmt.Errorf("shl: label: %w", err)
 	}
-	return string(plain), nil
+	return plain, nil
 }
 
 // labelOpener returns the keys loader openLabel takes for the shares of one

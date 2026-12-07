@@ -6,8 +6,10 @@ import (
 	"context"
 	"crypto/hkdf"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -40,6 +42,12 @@ const (
 	// identity: the share id).
 	PurposeShareLabel = "share_label"
 )
+
+// IdempotencyIdentity is the identity a stored Idempotency-Key response is
+// sealed with: the key, 0x00, the hash of the request.
+func IdempotencyIdentity(key, requestHash string) []byte {
+	return append(append([]byte(key), 0x00), requestHash...)
+}
 
 func valueAAD(tenant, user uuid.UUID, purpose string, identity []byte) []byte {
 	b := make([]byte, 0, len(valueAADLabel)+16+16+len(purpose)+1+len(identity))
@@ -183,4 +191,40 @@ func (v *Vault) OpenTenantValue(ctx context.Context, tenant uuid.UUID, purpose s
 		return nil, ErrOpen
 	}
 	return plain, nil
+}
+
+// SealedLabelPrefix starts a share label stored sealed: the base64 of the
+// value SealValue returned follows it. A clear label is one line of text
+// with no control character (shl.CheckLabel), so it never starts with it.
+const SealedLabelPrefix = "\x01ohs.vault.v1:"
+
+// IsSealedLabel reports whether a stored share label is sealed. An empty
+// label is stored empty: there is nothing to hide.
+func IsSealedLabel(stored string) bool { return strings.HasPrefix(stored, SealedLabelPrefix) }
+
+// SealLabel is the label column of the share id: label sealed under the
+// user's data key, bound to the id. An empty label stays empty.
+func (u *UserVault) SealLabel(id uuid.UUID, label string) (string, error) {
+	if label == "" {
+		return "", nil
+	}
+	sealed, err := u.SealValue(PurposeShareLabel, id[:], []byte(label))
+	if err != nil {
+		return "", fmt.Errorf("vault: seal label: %w", err)
+	}
+	return SealedLabelPrefix + base64.RawStdEncoding.EncodeToString(sealed), nil
+}
+
+// OpenLabel is the label a sealed label column of the share id holds. Any
+// failure is ErrOpen.
+func (u *UserVault) OpenLabel(id uuid.UUID, stored string) (string, error) {
+	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(stored, SealedLabelPrefix))
+	if err != nil || !IsSealedLabel(stored) {
+		return "", ErrOpen
+	}
+	plain, err := u.OpenValue(PurposeShareLabel, id[:], raw)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
 }
