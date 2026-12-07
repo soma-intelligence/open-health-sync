@@ -13,11 +13,11 @@ import (
 // The supersede step stays inside the job's tenant and user and matches one
 // figure of one provider record: provider, external id and quantity type.
 func TestQuantitySupersedeStatement(t *testing.T) {
-	assert.Contains(t, quantitySupersede, "q.tenant_id = $1 AND q.user_id = $2")
-	assert.Contains(t, quantitySupersede, "q.provider = n.provider")
-	assert.Contains(t, quantitySupersede, `q.external_id COLLATE "C" = n.external_id`, "on the index of migration 0014")
-	assert.Contains(t, quantitySupersede, "q.quantity_type = n.quantity_type")
-	assert.Contains(t, quantitySupersede, "q.start_date <> n.start_date", "the row the upsert targets stays")
+	assert.Contains(t, quantitySupersedeFind, "q.tenant_id = $1 AND q.user_id = $2")
+	assert.Contains(t, quantitySupersedeFind, "q.provider = n.provider")
+	assert.Contains(t, quantitySupersedeFind, `q.external_id COLLATE "C" = n.external_id`, "on the index of migration 0014")
+	assert.Contains(t, quantitySupersedeFind, "q.quantity_type = n.quantity_type")
+	assert.Contains(t, quantitySupersedeFind, "q.start_date <> n.start_date", "the row the upsert targets stays")
 }
 
 // Of several copies of one figure in a batch the last is kept; samples

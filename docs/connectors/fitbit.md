@@ -138,6 +138,11 @@ points for all six daily types above. The list reference also shows one camel ca
 (`sleep.interval.civil_end_time`, `vo2_max.sample_time.civil_time`), and filtering `exercise` by
 its end time is refused, which is why the connector filters it by start time.
 
+Google answers `floors` for some users with HTTP 400 `INVALID_ARGUMENT`, reason
+`UNSUPPORTED_DATA_TYPE_ACTION` (seen with a Charge 6 and a Fitbit Air, November 2026,
+[#295](https://github.com/soma-intelligence/open-health-sync/issues/295)). A data type answered
+that way is skipped with a warning, like a 403 or a 404, and the pull goes on with the others.
+
 The connector uses the default data source family (`all-sources`): points from every source the
 user has (tracker, phone, scale, other apps) are pulled, and the source is kept in metadata and
 in the content hash, so two sources of the same minute stay apart. Data only exists once the

@@ -74,6 +74,9 @@ type Server struct {
 	RevokeStatus int
 	// Forbidden data types answer 403 PERMISSION_DENIED.
 	Forbidden map[string]bool
+	// Unsupported data types answer 400 INVALID_ARGUMENT with the reason
+	// UNSUPPORTED_DATA_TYPE_ACTION, as Google answers floors for some users.
+	Unsupported map[string]bool
 	// Status, when it returns non-zero for a data type, is that type's answer.
 	Status func(dataType string) int
 	// RetryAfter is the Retry-After header of a 429 or 504 Status answer.
@@ -86,7 +89,7 @@ type Server struct {
 // ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{t: t, points: map[string][]json.RawMessage{}, Forbidden: map[string]bool{}}
+	s := &Server{t: t, points: map[string][]json.RawMessage{}, Forbidden: map[string]bool{}, Unsupported: map[string]bool{}}
 	entries, err := fs.ReadDir(files, "testdata")
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +263,10 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, dt string) {
 	}
 	if s.Forbidden[dt] {
 		googleError(w, http.StatusForbidden, "PERMISSION_DENIED", "")
+		return
+	}
+	if s.Unsupported[dt] {
+		googleError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "UNSUPPORTED_DATA_TYPE_ACTION")
 		return
 	}
 	q := r.URL.Query()
