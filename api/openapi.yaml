@@ -4750,6 +4750,40 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/admin/tenants/{tenant_id}/users/{id}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [admin]
+      operationId: mintAdminTenantUserToken
+      x-required-scope: "admin:write"
+      summary: Mint a user token (instance admin, one tenant)
+      description: |
+        `POST /v1/users/{id}/tokens` (`mintUserToken`) for the tenant of `tenant_id`, run with
+        an instance admin key: the same body and answer. The token is tied to the admin key,
+        not to a key of the tenant: revoking the tenant's keys leaves it working, revoking the
+        admin key revokes it. A portal uses it to upload or read as the user without minting a
+        tenant key. Recorded in the caller's audit log and, actor `admin`, in the tenant's.
+        See docs/admin-api.md.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MintTokenRequest" }
+      responses:
+        "201":
+          description: Minted.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserToken" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/admin/tenants/{tenant_id}/users/{id}/daily:
     parameters:
       - $ref: "#/components/parameters/TenantID"

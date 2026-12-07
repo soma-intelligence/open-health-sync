@@ -353,6 +353,7 @@ any tenant: it spares minting one, and the tenant's log names the admin.
 | Routes after `/v1/admin/tenants/{tenant_id}` | Same as |
 |---|---|
 | `GET /users`, `POST /users`, `GET /users/{id}`, `DELETE /users/{id}`, `GET /deletions/{job_id}` | [Users](api.md#users) |
+| `POST /users/{id}/tokens` | [User tokens](api.md#credentials). The token is tied to the admin key, not to a key of the tenant, so a portal can upload or read as the user without minting a tenant key it would revoke at once (revoking a key revokes the tokens it minted) |
 | `GET /users/{id}/daily`, `/samples`, `/samples/stats`, `/sleep`, `/workouts`, `/nutrition`, `/coverage` | [Reading data](api.md#reading-data) |
 | `GET /users/{id}/connections`, `/freshness`, `/sync-runs`, `/sync-runs/{run}`; `POST /users/{id}/connect-sessions`, `/connections/{provider}/sync`, `/sync-runs/{run_id}/retry`, `/connections/{provider}/sync-runs/retry`; `DELETE /users/{id}/connections/{provider}` | [Connecting a provider](api.md#connecting-a-provider), [the connection page](connect-page.md), [sync history](sync-health.md) |
 | `/webhooks` and every route under it: create, list, read, change, delete, `rotate-secret`, `test`, deliveries, `retry`, `replay` | [Webhooks](webhooks.md) |

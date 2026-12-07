@@ -351,3 +351,33 @@ func TestAdminTenantWrites(t *testing.T) {
 		}
 	}
 }
+
+// An admin mints a user token for a user of another tenant: the token reads
+// that user's archive, and it outlives the tenant's own keys, so a portal
+// needs no throwaway key that would take the token with it when revoked.
+func TestAdminTenantMintsUserToken(t *testing.T) {
+	e := newReadsEnv(t)
+	blue := e.newTenant("Team Blue")
+	var demo demoUser
+	r := e.do("POST", "/v1/admin/tenants/"+blue.ID.String()+"/demo-user", e.keyA, `{"days":1}`)
+	require.Equal(t, http.StatusCreated, r.code, string(r.body))
+	r.json(t, &demo)
+	uid := demo.User.ID.String()
+
+	r = e.do("POST", "/v1/admin/tenants/"+blue.ID.String()+"/users/"+uid+"/tokens", e.keyA, `{"scopes":["upload","read"],"ttl_seconds":3600}`)
+	require.Equal(t, http.StatusCreated, r.code, string(r.body))
+	var tok struct {
+		Token  string   `json:"token"`
+		Scopes []string `json:"scopes"`
+	}
+	r.json(t, &tok)
+	assert.Equal(t, []string{"upload", "read"}, tok.Scopes)
+	assert.Equal(t, http.StatusOK, e.do("GET", "/v1/users/"+uid+"/archive", tok.Token, nil).code)
+
+	r = e.do("DELETE", "/v1/admin/tenants/"+blue.ID.String()+"/keys/"+blue.Key.ID.String(), e.keyA, nil)
+	require.Equal(t, http.StatusNoContent, r.code, string(r.body))
+	assert.Equal(t, http.StatusOK, e.do("GET", "/v1/users/"+uid+"/archive", tok.Token, nil).code, "the tenant's keys do not hold the token")
+
+	other := e.do("POST", "/v1/admin/tenants/"+blue.ID.String()+"/users/"+uuid.NewString()+"/tokens", e.keyA, `{"scopes":["read"]}`)
+	assert.Equal(t, http.StatusNotFound, other.code, "no token for a user the tenant does not have")
+}

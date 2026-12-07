@@ -18,6 +18,9 @@ release may change the API, the configuration or the database schema.
   `upload` scope (its own user only); one upload or import per user at a time. New settings
   `OHS_UPLOAD_MAX_MIB` (8192) and `OHS_UPLOAD_EXPIRY_HOURS` (24). Migration `0060` adds `ohs_sync.uploads`,
   `ohs_sync.upload_chunks` and `ohs_sync.imports`. Erasing a user erases their chunks.
+- `POST /v1/admin/tenants/{tenant_id}/users/{id}/tokens`: an instance admin mints a user token for a
+  tenant's user. The token is tied to the admin key, so a portal no longer mints it with a throwaway tenant key
+  whose revocation took the token with it.
 - `GET /v1/pipeline` answers `data`: the records the tenant has stored, the users and the providers with
   records, and when the last one landed, whatever the way in (a connection, an app upload, a demo seed). Each
   source has `records`, and a provider with records but no connection is listed for them.
