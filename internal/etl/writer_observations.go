@@ -41,9 +41,7 @@ func splitReplaceable(obs []model.Observation) (insertOnly, replace []model.Obse
 // storedObservationCopies reads the stored copies of the source records
 // ($3, $4: provider, external id, one element per record).
 const storedObservationCopies = `SELECT o.id, o.ts, o.end_ts, o.content_hash, o.sealed, o.captured_at,
-		o.provider, o.external_id, o.report_id, o.canonical_code, o.unit_ucum,
-		o.value_num, o.value_code, o.value_text, o.value_canonical, o.is_primary_source,
-		o.type_concept, o.source_value, o.raw_ref, o.source_name, o.device_id, o.metadata
+		o.provider, o.external_id, o.report_id, o.canonical_code, o.unit_ucum, o.is_primary_source
 	FROM ohs_data.observations o
 	JOIN unnest($3::text[], $4::text[]) AS m(provider, external_id)
 	  ON o.provider = m.provider AND o.external_id = m.external_id

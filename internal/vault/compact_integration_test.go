@@ -76,11 +76,12 @@ func TestCompactRemovesOldRowVersions(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, e.uncompressedRows(first), "the update moved rows out of their batches")
 
-	// Plain tables: an idempotency response and a share label replaced.
+	// A plain table: an idempotency response replaced by one of the shape
+	// of a sealed value.
 	_, err = e.pool.Exec(ctx, `INSERT INTO ohs_core.idempotency_keys (tenant_id, key, request_hash, status_code, response_body)
 		VALUES ($1, 'k', 'h', 201, 'canary-compact-idem-1'::bytea)`, e.tenant)
 	require.NoError(t, err)
-	_, err = e.pool.Exec(ctx, `UPDATE ohs_core.idempotency_keys SET response_body = 'sealed'::bytea WHERE tenant_id = $1`, e.tenant)
+	_, err = e.pool.Exec(ctx, `UPDATE ohs_core.idempotency_keys SET response_body = decode('02' || repeat('00', 60), 'hex') WHERE tenant_id = $1`, e.tenant)
 	require.NoError(t, err)
 
 	hyper := e.chunksOf("quantity_samples")
@@ -93,11 +94,13 @@ func TestCompactRemovesOldRowVersions(t *testing.T) {
 	require.True(t, e.onDisk("ohs_core.idempotency_keys", []byte("canary-compact-idem-1")))
 
 	// Still clear rows: refused unless forced; a dry run changes nothing.
-	_, err = e.pool.Exec(ctx, `INSERT INTO ohs_data.time_tags (tenant_id, user_id, start_at, kind) VALUES ($1, $2, now(), 'illness')`, e.tenant, u)
+	_, err = e.pool.Exec(ctx, `INSERT INTO ohs_sync.shares (id, tenant_id, user_id, manifest_hash, label, categories,
+		data_start, data_end, expires_at, file_bytes, observations)
+		VALUES (gen_random_uuid(), $1, $2, 'm', 'for my GP', '{}', now() - interval '1 day', now(), now() + interval '1 day', 1, 1)`, e.tenant, u)
 	require.NoError(t, err)
 	_, err = Compact(ctx, e.pool, CompactOptions{})
 	require.ErrorIs(t, err, ErrNotSealed)
-	_, err = e.pool.Exec(ctx, `DELETE FROM ohs_data.time_tags WHERE user_id = $1`, u)
+	_, err = e.pool.Exec(ctx, `DELETE FROM ohs_sync.shares WHERE user_id = $1`, u)
 	require.NoError(t, err)
 
 	dry, err := Compact(ctx, e.pool, CompactOptions{DryRun: true})

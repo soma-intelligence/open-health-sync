@@ -142,7 +142,7 @@ func MenstrualCycles(ctx context.Context, db Querier, tenantID, userID uuid.UUID
 			where += " AND start_date >= $4"
 		}
 		rows, err := db.Query(ctx, `SELECT `+flowSel.List("")+`,
-				coalesce(CASE WHEN sealed IS NULL THEN metadata->>'timezone' ELSE tz END, '')
+				coalesce(tz, '')
 			FROM ohs_data.category_samples WHERE `+where+`
 			ORDER BY start_date, id LIMIT `+strconv.Itoa(size), args...)
 		if err != nil {

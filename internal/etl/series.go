@@ -263,17 +263,32 @@ func storeSeries(ctx context.Context, tx TxLike, sc scope, ref seriesRef, st sto
 		}
 		points = nil
 	}
-	if _, err := tx.Exec(ctx, seriesUpsert, sc.tenant, sc.user, int16(ref.kind), ref.provider, ref.parent, int16(series.Format),
-		first, last, len(pts), points, sealed, nullTime(st.ingested), nullTime(st.captured)); err != nil {
+	q, vals := seriesUpsert, []any{sc.tenant, sc.user, int16(ref.kind), ref.provider, ref.parent, int16(series.Format),
+		first, last, len(pts), sealed, nullTime(st.ingested), nullTime(st.captured)}
+	if sc.uv == nil {
+		q, vals = seriesUpsertClear, append(vals, points)
+	}
+	if _, err := tx.Exec(ctx, q, vals...); err != nil {
 		return fmt.Errorf("write %s series: %w", ref.kind, err)
 	}
 	return nil
 }
 
-// seriesUpsert stores a series blob; an unknown ingestion time ($12) is now.
+// seriesUpsert stores a sealed series blob; an unknown ingestion time ($11)
+// is now.
 const seriesUpsert = `INSERT INTO ohs_data.series_blobs
-	(tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, points, sealed, ingested_at, captured_at)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12::timestamptz, now()), $13)
+	(tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, sealed, ingested_at, captured_at)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now()), $12)
+	ON CONFLICT (tenant_id, user_id, kind, parent, provider) DO UPDATE SET
+		format = EXCLUDED.format, start_at = EXCLUDED.start_at, end_at = EXCLUDED.end_at,
+		point_count = EXCLUDED.point_count, sealed = EXCLUDED.sealed,
+		ingested_at = EXCLUDED.ingested_at, captured_at = EXCLUDED.captured_at`
+
+// seriesUpsertClear stores a clear blob ($13), as a job without keys did
+// before migration 0061 dropped the points column.
+const seriesUpsertClear = `INSERT INTO ohs_data.series_blobs
+	(tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, sealed, ingested_at, captured_at, points)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now()), $12, $13)
 	ON CONFLICT (tenant_id, user_id, kind, parent, provider) DO UPDATE SET
 		format = EXCLUDED.format, start_at = EXCLUDED.start_at, end_at = EXCLUDED.end_at,
 		point_count = EXCLUDED.point_count, points = EXCLUDED.points, sealed = EXCLUDED.sealed,

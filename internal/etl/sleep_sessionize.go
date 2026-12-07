@@ -151,13 +151,13 @@ var (
 	// duration may be sealed: the rows are opened in Go (openRows).
 	sleepPhasesTake = `DELETE FROM ohs_data.sleep_phases
 		WHERE tenant_id = $1 AND user_id = $2 AND session_id = $3
-		RETURNING content_hash, sealed, phase, start_date, end_date, duration_s`
+		RETURNING content_hash, sealed, start_date, end_date`
 	sleepSessionDrop = `DELETE FROM ohs_data.sleep_sessions
 		WHERE tenant_id = $1 AND user_id = $2 AND id = $3`
 	sleepSessionExtend = `UPDATE ohs_data.sleep_sessions SET bedtime_end = $4
 		WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND (bedtime_end IS NULL OR bedtime_end < $4)`
 	// sleepStagesOf lists the stages of the sessions $3, for their figures.
-	sleepStagesOf = `SELECT session_id, content_hash, sealed, phase, duration_s FROM ohs_data.sleep_phases
+	sleepStagesOf = `SELECT session_id, content_hash, sealed, start_date FROM ohs_data.sleep_phases
 		WHERE tenant_id = $1 AND user_id = $2 AND session_id = ANY($3)`
 	sleepSessionsOf = `SELECT * FROM ohs_data.sleep_sessions
 		WHERE tenant_id = $1 AND user_id = $2 AND id = ANY($3)`

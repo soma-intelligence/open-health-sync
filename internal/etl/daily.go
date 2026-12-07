@@ -209,13 +209,12 @@ const derivedDrop = `DELETE FROM ohs_data.daily_summaries s
 
 // derivedSamples selects, for each day in $3 to $6 (position, provider, start
 // and end of the local day), the additive samples ($7) of that provider whose
-// start falls in [lo, hi), with the position of the day: the identity, the
-// sealed value and the clear columns a row not converted yet holds. The
-// values may be sealed, so SQL only selects and Go sums (sumAdditive). $8 and
+// start falls in [lo, hi), with the position of the day: the identity and
+// the sealed value. The values are sealed, so SQL only selects and Go sums
+// (sumAdditive). $8 and
 // $9 bound every day of the statement, so chunks outside them are excluded
 // when it is planned.
-const derivedSamples = `SELECT d.i, q.quantity_type, q.content_hash, q.start_date, q.sealed, q.value,
-		q.source_bundle_id, q.source_name, q.device_id
+const derivedSamples = `SELECT d.i, q.quantity_type, q.content_hash, q.start_date, q.sealed
 	FROM unnest($3::int[], $4::text[], $5::timestamptz[], $6::timestamptz[]) AS d(i, provider, lo, hi)
 	JOIN ohs_data.quantity_samples q
 	  ON q.provider = d.provider AND q.start_date >= d.lo AND q.start_date < d.hi
