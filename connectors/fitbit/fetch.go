@@ -68,8 +68,9 @@ func (c *Connector) FetchNotified(ctx context.Context, conn connector.Connection
 
 // FetchTypes is Fetch restricted to the given data types.
 //
-// A data type Google forbids (HTTP 403: scope not granted) or does not know
-// (404) is skipped with a warning; when every asked type is forbidden the
+// A data type Google forbids (HTTP 403: scope not granted), does not know
+// (404) or does not serve to this user (400 UNSUPPORTED_DATA_TYPE_ACTION, as
+// floors answers) is skipped with a warning; when every asked type is forbidden the
 // grant lacks the scopes and the pull fails with connector.ErrMissingScope,
 // so the connection asks the user to connect again. Any other failure of one type is logged,
 // the others are still pulled, and the failures are returned so the job is
@@ -111,6 +112,8 @@ func (c *Connector) FetchTypes(ctx context.Context, conn connector.Connection, f
 			slog.Warn("fitbit: data type forbidden, skipped (scope not granted)", "provider", Slug, "data_type", d.ID)
 		case errors.Is(err, errNotFound):
 			slog.Warn("fitbit: data type not found, skipped", "provider", Slug, "data_type", d.ID)
+		case errors.Is(err, errUnsupported):
+			slog.Warn("fitbit: data type not served for this user, skipped", "provider", Slug, "data_type", d.ID)
 		default:
 			slog.Warn("fitbit: data type failed, the others are still pulled", "provider", Slug, "data_type", d.ID, "error", err)
 			failed = append(failed, fmt.Errorf("fitbit: fetch %s: %w", d.ID, err))

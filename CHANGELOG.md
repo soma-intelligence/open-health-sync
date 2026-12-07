@@ -281,6 +281,9 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Fitbit: a data type Google answers with HTTP 400 `UNSUPPORTED_DATA_TYPE_ACTION` (`floors` for some users) is
+  skipped with a warning, like a 403 or 404, instead of failing every pull and leaving the connection `failing`
+  ([#295](https://github.com/soma-intelligence/open-health-sync/issues/295)).
 - Bluetooth glucose readings name the two range bits of the Sensor Status Annunciation as the
   Glucose Measurement characteristic defines them: bit 5 is `result_higher_than_device_range` and
   bit 6 `result_lower_than_device_range`. They were the other way round.
