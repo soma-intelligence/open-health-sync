@@ -254,6 +254,7 @@ kbd {
 }
 @media (max-width: 639px) {
   .ohs-search-btn,
+  .ohs-signin,
   .ohs-signup {
     display: none;
   }
@@ -563,12 +564,46 @@ details[open] > summary .ohs-caret {
   text-decoration: none;
 }
 
+.ohs-drawer-auth {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--op-s2);
+}
+
 .ohs-drawer :is(.ohs-nav-item, .ohs-nav-group-btn, .ohs-nav-section-btn, .ohs-root) {
   min-height: 44px;
   box-sizing: border-box;
 }
 .ohs-drawer .ohs-btn {
   min-height: 44px;
+}
+
+/* ---------- site footer: one quiet line under every page ---------- */
+
+.ohs-site-foot {
+  padding: var(--op-s5) var(--op-s6) var(--op-s6);
+  border-top: 1px solid var(--op-line);
+  color: var(--op-fg-2);
+  font: var(--op-text-small);
+}
+.ohs-site-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--op-s1) var(--op-s5);
+}
+.ohs-site-foot a {
+  color: inherit;
+  text-decoration: none;
+}
+.ohs-site-foot a:hover {
+  color: var(--op-fg);
+  text-decoration: underline;
+}
+@media (max-width: 639px) {
+  .ohs-site-foot {
+    padding: var(--op-s5) var(--op-s4);
+  }
 }
 
 /* ---------- page ---------- */
