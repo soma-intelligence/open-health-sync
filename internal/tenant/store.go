@@ -858,8 +858,16 @@ func (s *Store) Idempotent(ctx context.Context, tenantID uuid.UUID, key, request
 		return 0, nil, ErrIdempotencyKeyInvalid
 	}
 	status, body, done, err := s.claim(ctx, tenantID, key, requestHash)
-	if err != nil || done {
+	if err != nil {
 		return status, body, err
+	}
+	if done {
+		// Opened once the claim's transaction is over: an unwrap by the
+		// key provider never runs under the row lock.
+		if body, err = s.openResponse(ctx, tenantID, key, requestHash, body); err != nil {
+			return 0, nil, err
+		}
+		return status, body, nil
 	}
 
 	// The caller's context may be cancelled by the time we settle the claim.
@@ -885,6 +893,11 @@ func (s *Store) Idempotent(ctx context.Context, tenantID uuid.UUID, key, request
 	if body == nil {
 		body = []byte{}
 	}
+	stored, err := s.sealResponse(ctx, tenantID, key, requestHash, body)
+	if err != nil {
+		release()
+		return 0, nil, err
+	}
 	var user *uuid.UUID
 	if sub, ok := ctx.Value(idemSubjectKey{}).(*idemSubject); ok && sub.set {
 		user = &sub.user
@@ -898,7 +911,7 @@ func (s *Store) Idempotent(ctx context.Context, tenantID uuid.UUID, key, request
 		   AND ($6::uuid IS NULL OR EXISTS (
 			SELECT 1 FROM ohs_core.end_users
 			WHERE tenant_id = $1 AND id = $6 AND status = 'active' FOR SHARE))`,
-		tenantID, key, requestHash, status, body, user)
+		tenantID, key, requestHash, status, stored, user)
 	if err != nil {
 		return 0, nil, fmt.Errorf("tenant: idempotency store: %w", err)
 	}
@@ -906,6 +919,43 @@ func (s *Store) Idempotent(ctx context.Context, tenantID uuid.UUID, key, request
 		release()
 	}
 	return status, body, nil
+}
+
+// idempotencyIdentity binds a stored response to its row: the key, which
+// holds no NUL (Idempotent refuses one), then the request hash.
+func idempotencyIdentity(key, requestHash string) []byte {
+	return append(append([]byte(key), 0x00), requestHash...)
+}
+
+// sealResponse is the response_body stored for a response: sealed under the
+// tenant key when the store has a vault (a tag's label and note, a lab's
+// code, are health data), as it is without one.
+func (s *Store) sealResponse(ctx context.Context, tenantID uuid.UUID, key, requestHash string, body []byte) ([]byte, error) {
+	if s.vault == nil {
+		return body, nil
+	}
+	sealed, err := s.vault.SealTenantValue(ctx, tenantID, vault.PurposeIdempotency, idempotencyIdentity(key, requestHash), body)
+	if err != nil {
+		return nil, fmt.Errorf("tenant: seal idempotent response: %w", err)
+	}
+	return sealed, nil
+}
+
+// openResponse is the response a stored response_body replays. A body
+// stored before responses were sealed is clear JSON (or empty), which never
+// starts with the sealed format byte, and is replayed as it is.
+func (s *Store) openResponse(ctx context.Context, tenantID uuid.UUID, key, requestHash string, stored []byte) ([]byte, error) {
+	if !vault.IsSealedValue(stored) {
+		return stored, nil
+	}
+	if s.vault == nil {
+		return nil, fmt.Errorf("tenant: idempotent response: %w", vault.ErrNoVault)
+	}
+	body, err := s.vault.OpenTenantValue(ctx, tenantID, vault.PurposeIdempotency, idempotencyIdentity(key, requestHash), stored)
+	if err != nil {
+		return nil, fmt.Errorf("tenant: open idempotent response: %w", err)
+	}
+	return body, nil
 }
 
 // idemSubjectKey carries the *idemSubject of one Idempotent call.
