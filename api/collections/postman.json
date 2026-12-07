@@ -51,6 +51,11 @@
       "description": "The ecg id."
     },
     {
+      "key": "importId",
+      "value": "",
+      "description": "The `import_id` that `POST /v1/uploads/{upload_id}/complete` returned."
+    },
+    {
       "key": "jobId",
       "value": "",
       "description": "The `job_id` returned by `DELETE /v1/users/{id}`, `DELETE /v1/users/{id}/data/{provider}`\nor `DELETE /v1/users/{id}/connections/{provider}?delete_data=true`."
@@ -114,6 +119,11 @@
       "key": "tokenId",
       "value": "",
       "description": "The `id` the mint response gave: the first 16 hex characters of the token's SHA-256\nhash, which is also how the audit log names the token (`actor.id`)."
+    },
+    {
+      "key": "uploadId",
+      "value": "",
+      "description": "The `upload_id` that `POST /v1/users/{id}/uploads` returned."
     },
     {
       "key": "userId",
@@ -3485,6 +3495,225 @@
     {
       "name": "ingest",
       "item": [
+        {
+          "name": "Start a resumable upload of a file export",
+          "request": {
+            "method": "POST",
+            "description": "Start a resumable upload of a file export.\n\n`POST /v1/users/{id}/uploads`\n\nDeclares a file the server imports itself once it has arrived: today the Apple Health\n`export.zip` (\"Export All Health Data\" in the Health app, often 0.5 to 5 GB), source\n`apple_health_export`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of\n`chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.\n\nOne upload or import at a time per user: a second one while another is open, or while\nan import has not finished, is a 409 (cancel the open one with `DELETE`). An upload\nleft unfinished expires `expires_at`, which moves on with each chunk (the instance's\n`OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger\nthan the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload\nfor any user of the tenant; a user token with scope `upload` only for its own user,\nand another user is a 404. A 403 also answers when Apple Health is turned off for the\ntenant.",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "createUpload-0001",
+                "description": "Optional. A retry with the same key and the same request gets the first response back.",
+                "disabled": true
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/uploads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "uploads"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sha256\": \"example\",\n  \"size\": 1,\n  \"source\": \"apple_health_export\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Send one chunk of an upload",
+          "request": {
+            "method": "PUT",
+            "description": "Send one chunk of an upload.\n\n`PUT /v1/uploads/{upload_id}`\n\nThe body is the bytes `Content-Range: bytes <first>-<last>/<size>` names. A chunk\nstarts at a multiple of `chunk_size` and holds `chunk_size` bytes, or the rest of the\nfile for the last one; `<size>` is the declared size. Chunks go in order: one that\nstarts past `Upload-Offset` is a 409 whose `Upload-Offset` header says where to go on.\nA chunk sent again (its answer was lost) is accepted when its bytes are the ones\nreceived, and a 409 with other bytes.\n\nA chunk cut short (the connection dropped) stores nothing and answers 400 if the\nserver sees the end of it: read `Upload-Offset` with `HEAD` and send from there. The\nchunks are sealed to the user's key as they arrive and are never held whole in memory.\nEach instance takes a bounded number of chunks at once, shared with the upload\nroutes of `/v1/ingest`; above it the answer is 503 with `Retry-After`.",
+            "header": [
+              {
+                "key": "Content-Range",
+                "value": "bytes 0-8388607/734003200",
+                "description": "The bytes of the file this chunk holds, `bytes <first>-<last>/<size>`."
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/octet-stream"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/uploads/:upload_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "uploads",
+                ":upload_id"
+              ],
+              "variable": [
+                {
+                  "key": "upload_id",
+                  "value": "{{uploadId}}",
+                  "description": "The `upload_id` that `POST /v1/users/{id}/uploads` returned."
+                }
+              ]
+            },
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            }
+          }
+        },
+        {
+          "name": "Where an upload stands",
+          "request": {
+            "method": "GET",
+            "description": "Where an upload stands.\n\n`GET /v1/uploads/{upload_id}`\n\nThe upload, with `received_bytes` (also in `Upload-Offset`): the chunk to send next\nstarts there. `status` is `expired` as soon as `expires_at` has passed.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/uploads/:upload_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "uploads",
+                ":upload_id"
+              ],
+              "variable": [
+                {
+                  "key": "upload_id",
+                  "value": "{{uploadId}}",
+                  "description": "The `upload_id` that `POST /v1/users/{id}/uploads` returned."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Where an upload stands, headers only",
+          "request": {
+            "method": "HEAD",
+            "description": "Where an upload stands, headers only.\n\n`HEAD /v1/uploads/{upload_id}`\n\n`Upload-Offset` is how many bytes the server holds: resume from there.\n`Upload-Length` is the declared size.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/uploads/:upload_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "uploads",
+                ":upload_id"
+              ],
+              "variable": [
+                {
+                  "key": "upload_id",
+                  "value": "{{uploadId}}",
+                  "description": "The `upload_id` that `POST /v1/users/{id}/uploads` returned."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cancel an upload, or its import",
+          "request": {
+            "method": "DELETE",
+            "description": "Cancel an upload, or its import.\n\n`DELETE /v1/uploads/{upload_id}`\n\nAn open upload is cancelled and its chunks deleted. For a completed upload, an import\nnot finished yet fails with the error code `cancelled` (a running one stops within\nseconds); the data it already stored stays. Cancelling an upload already closed\nanswers 204 again; once its import is done or failed, 409.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/uploads/:upload_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "uploads",
+                ":upload_id"
+              ],
+              "variable": [
+                {
+                  "key": "upload_id",
+                  "value": "{{uploadId}}",
+                  "description": "The `upload_id` that `POST /v1/users/{id}/uploads` returned."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Finish an upload and start its import",
+          "request": {
+            "method": "POST",
+            "description": "Finish an upload and start its import.\n\n`POST /v1/uploads/{upload_id}/complete`\n\nChecks that every byte arrived and that the file hashes to the declared `sha256`, then\nqueues the import and answers 202 with it: follow it with `GET /v1/imports/{import_id}`.\nCalling it again answers the same import. Bytes that do not match the hash are a 422:\nthe upload is `rejected`, its chunks deleted, and the file must be sent again in a new\nupload. Before the last byte, 409.\n\nThe import converts the export exactly as `ohs import apple-health` does and stores\nevery part as an upload from the iOS app would be stored, under the batch the CLI\nderives from the export: importing the same export again (from the browser or the CLI)\nstores nothing twice.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/uploads/:upload_id/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "uploads",
+                ":upload_id",
+                "complete"
+              ],
+              "variable": [
+                {
+                  "key": "upload_id",
+                  "value": "{{uploadId}}",
+                  "description": "The `upload_id` that `POST /v1/users/{id}/uploads` returned."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Status of an import",
+          "request": {
+            "method": "GET",
+            "description": "Status of an import.\n\n`GET /v1/imports/{import_id}`\n\nPoll every few seconds until `state` is `done` or `failed`. `progress` goes from 0 to\n1 as the export is read; `counts` are the lines stored by type (HealthKit identifiers),\n`skipped` and `invalid` the records left out by type. Once the import is done the data\nis processed like any upload: it shows in the read routes within a minute or so. A\nfailed import has an `error_code` and a sentence to show in `error`. Imports are kept\n30 days after they end.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/imports/:import_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "imports",
+                ":import_id"
+              ],
+              "variable": [
+                {
+                  "key": "import_id",
+                  "value": "{{importId}}",
+                  "description": "The `import_id` that `POST /v1/uploads/{upload_id}/complete` returned."
+                }
+              ]
+            }
+          }
+        },
         {
           "name": "Upload one part of an Apple Health export",
           "request": {

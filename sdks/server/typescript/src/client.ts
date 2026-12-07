@@ -21,6 +21,7 @@ import type {
   CreateSelfReportsRequest,
   CreateShareRequest,
   CreateTimeTagRequest,
+  CreateUploadRequest,
   CreateUserRequest,
   CreateWebhookRequest,
   CreatedAPIKey,
@@ -51,6 +52,7 @@ import type {
   HRVSeries,
   HRVSeriesPage,
   HealthzResponse,
+  Import,
   IngestActivityFilesResponse,
   IngestAppleHealthResponse,
   IngestBluetoothResponse,
@@ -124,6 +126,7 @@ import type {
   UpdateTimeTagRequest,
   UpdateUserRequest,
   UpdateWebhookRequest,
+  Upload,
   User,
   UserListItem,
   UserToken,
@@ -686,6 +689,12 @@ export interface ExportDatasetParams {
   start?: string;
   /** Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start. */
   end?: string;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.putUploadChunk}. */
+export interface PutUploadChunkParams {
+  /** Sent as the Content-Range header. The bytes of the file this chunk holds, `bytes <first>-<last>/<size>`. */
+  contentRange: string;
 }
 
 /** Query and header parameters of {@link OpenHealthSync.ingestAppleHealth}. */
@@ -2971,6 +2980,175 @@ export class OpenHealthSync {
       method: "GET",
       path: `/v1/users/${encode(userId)}/archive`,
       expect: "response",
+      options,
+    });
+  }
+
+  /**
+   * Start a resumable upload of a file export.
+   *
+   * `POST /v1/users/{id}/uploads`
+   *
+   * Declares a file the server imports itself once it has arrived: today the Apple Health
+   * `export.zip` ("Export All Health Data" in the Health app, often 0.5 to 5 GB), source
+   * `apple_health_export`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of
+   * `chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.
+   *
+   * One upload or import at a time per user: a second one while another is open, or while
+   * an import has not finished, is a 409 (cancel the open one with `DELETE`). An upload
+   * left unfinished expires `expires_at`, which moves on with each chunk (the instance's
+   * `OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger
+   * than the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload
+   * for any user of the tenant; a user token with scope `upload` only for its own user,
+   * and another user is a 404. A 403 also answers when Apple Health is turned off for the
+   * tenant.
+   */
+  createUpload(
+    userId: string,
+    body: CreateUploadRequest,
+    options?: IdempotentRequestOptions,
+  ): Promise<Upload> {
+    return this.#request<Upload>({
+      method: "POST",
+      path: `/v1/users/${encode(userId)}/uploads`,
+      json: body,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * Send one chunk of an upload.
+   *
+   * `PUT /v1/uploads/{upload_id}`
+   *
+   * The body is the bytes `Content-Range: bytes <first>-<last>/<size>` names. A chunk
+   * starts at a multiple of `chunk_size` and holds `chunk_size` bytes, or the rest of the
+   * file for the last one; `<size>` is the declared size. Chunks go in order: one that
+   * starts past `Upload-Offset` is a 409 whose `Upload-Offset` header says where to go on.
+   * A chunk sent again (its answer was lost) is accepted when its bytes are the ones
+   * received, and a 409 with other bytes.
+   *
+   * A chunk cut short (the connection dropped) stores nothing and answers 400 if the
+   * server sees the end of it: read `Upload-Offset` with `HEAD` and send from there. The
+   * chunks are sealed to the user's key as they arrive and are never held whole in memory.
+   * Each instance takes a bounded number of chunks at once, shared with the upload
+   * routes of `/v1/ingest`; above it the answer is 503 with `Retry-After`.
+   */
+  putUploadChunk(
+    uploadId: string,
+    body: Uint8Array | ArrayBuffer | Blob,
+    params: PutUploadChunkParams,
+    options?: RequestOptions,
+  ): Promise<Upload> {
+    return this.#request<Upload>({
+      method: "PUT",
+      path: `/v1/uploads/${encode(uploadId)}`,
+      headers: {
+        "Content-Range": params.contentRange,
+      },
+      body,
+      contentType: "application/octet-stream",
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * Where an upload stands.
+   *
+   * `GET /v1/uploads/{upload_id}`
+   *
+   * The upload, with `received_bytes` (also in `Upload-Offset`): the chunk to send next
+   * starts there. `status` is `expired` as soon as `expires_at` has passed.
+   */
+  getUpload(uploadId: string, options?: RequestOptions): Promise<Upload> {
+    return this.#request<Upload>({
+      method: "GET",
+      path: `/v1/uploads/${encode(uploadId)}`,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * Where an upload stands, headers only.
+   *
+   * `HEAD /v1/uploads/{upload_id}`
+   *
+   * `Upload-Offset` is how many bytes the server holds: resume from there.
+   * `Upload-Length` is the declared size.
+   */
+  headUpload(uploadId: string, options?: RequestOptions): Promise<void> {
+    return this.#request<void>({
+      method: "HEAD",
+      path: `/v1/uploads/${encode(uploadId)}`,
+      expect: "none",
+      options,
+    });
+  }
+
+  /**
+   * Cancel an upload, or its import.
+   *
+   * `DELETE /v1/uploads/{upload_id}`
+   *
+   * An open upload is cancelled and its chunks deleted. For a completed upload, an import
+   * not finished yet fails with the error code `cancelled` (a running one stops within
+   * seconds); the data it already stored stays. Cancelling an upload already closed
+   * answers 204 again; once its import is done or failed, 409.
+   */
+  cancelUpload(uploadId: string, options?: RequestOptions): Promise<void> {
+    return this.#request<void>({
+      method: "DELETE",
+      path: `/v1/uploads/${encode(uploadId)}`,
+      expect: "none",
+      options,
+    });
+  }
+
+  /**
+   * Finish an upload and start its import.
+   *
+   * `POST /v1/uploads/{upload_id}/complete`
+   *
+   * Checks that every byte arrived and that the file hashes to the declared `sha256`, then
+   * queues the import and answers 202 with it: follow it with `GET /v1/imports/{import_id}`.
+   * Calling it again answers the same import. Bytes that do not match the hash are a 422:
+   * the upload is `rejected`, its chunks deleted, and the file must be sent again in a new
+   * upload. Before the last byte, 409.
+   *
+   * The import converts the export exactly as `ohs import apple-health` does and stores
+   * every part as an upload from the iOS app would be stored, under the batch the CLI
+   * derives from the export: importing the same export again (from the browser or the CLI)
+   * stores nothing twice.
+   */
+  completeUpload(uploadId: string, options?: RequestOptions): Promise<Import> {
+    return this.#request<Import>({
+      method: "POST",
+      path: `/v1/uploads/${encode(uploadId)}/complete`,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * Status of an import.
+   *
+   * `GET /v1/imports/{import_id}`
+   *
+   * Poll every few seconds until `state` is `done` or `failed`. `progress` goes from 0 to
+   * 1 as the export is read; `counts` are the lines stored by type (HealthKit identifiers),
+   * `skipped` and `invalid` the records left out by type. Once the import is done the data
+   * is processed like any upload: it shows in the read routes within a minute or so. A
+   * failed import has an `error_code` and a sentence to show in `error`. Imports are kept
+   * 30 days after they end.
+   */
+  getImport(importId: string, options?: RequestOptions): Promise<Import> {
+    return this.#request<Import>({
+      method: "GET",
+      path: `/v1/imports/${encode(importId)}`,
+      expect: "json",
       options,
     });
   }

@@ -744,6 +744,73 @@ class UserListItem(TypedDict):
     last_data_at: Optional[str]
 
 
+class CreateUploadRequest(TypedDict):
+    # What the file is. `apple_health_export` is the export.zip of the Health app.
+    source: Literal["apple_health_export"]
+    # The size of the file in bytes.
+    size: int
+    # The SHA-256 of the whole file, in hex.
+    sha256: str
+
+
+class Upload(TypedDict):
+    upload_id: str
+    user_id: str
+    source: Literal["apple_health_export"]
+    size: int
+    # The declared SHA-256 in lower case hex.
+    sha256: str
+    # The size of every chunk but the last (8 MiB on a default instance).
+    chunk_size: int
+    # How many bytes arrived; the next chunk starts there.
+    received_bytes: int
+    # `open` takes chunks; `completed` has an import (`import_id`); `rejected` did not
+    # match its sha256; `cancelled` and `expired` were left. Only `open` takes chunks.
+    status: Literal["open", "completed", "cancelled", "expired", "rejected"]
+    # The import started by complete.
+    import_id: Optional[str]
+    created_at: str
+    # When an unfinished upload expires; each chunk moves it on.
+    expires_at: str
+
+
+class Import(TypedDict):
+    import_id: str
+    upload_id: str
+    user_id: str
+    source: Literal["apple_health_export"]
+    state: Literal["queued", "running", "done", "failed"]
+    # The share of export.xml read; 1 once done.
+    progress: float
+    # Records of the export read so far.
+    records_read: int
+    # Lines stored so far (samples, workouts, route points and the like).
+    lines: int
+    # Parts stored, duplicates included.
+    parts_stored: int
+    # Of those, parts the server already held (an export imported before).
+    parts_duplicate: int
+    # Lines stored by HealthKit type identifier.
+    counts: Dict[str, int]
+    # Records of a type Open Health Sync does not store, by type. Filled at the end.
+    skipped: Dict[str, int]
+    # Records that could not be read, by type. Filled at the end.
+    invalid: Dict[str, int]
+    # Why a failed import failed. `not_a_zip`, `no_export_xml` and `unreadable_export`:
+    # the file is not a whole Apple Health export, export again. `provider_off`: Apple
+    # Health is turned off for the tenant. `user_deleted`: the user was deleted.
+    # `provider_erasing`: the user's Apple Health data is being deleted, import again
+    # once it is done. `batch_conflict`: part of the export was stored before with other
+    # content. `cancelled`: `DELETE /v1/uploads/{upload_id}`. `internal_error`: the
+    # server failed three times; the data already stored is kept, upload again later.
+    error_code: Optional[Literal["not_a_zip", "no_export_xml", "unreadable_export", "provider_off", "user_deleted", "provider_erasing", "batch_conflict", "cancelled", "internal_error"]]
+    # A sentence for a person, for the error code.
+    error: Optional[str]
+    created_at: str
+    started_at: Optional[str]
+    finished_at: Optional[str]
+
+
 class DeletionJob(TypedDict):
     job_id: str
     user_id: str
@@ -2724,6 +2791,7 @@ __all__ = [
     "CreateSelfReportsRequest",
     "CreateShareRequest",
     "CreateTimeTagRequest",
+    "CreateUploadRequest",
     "CreateUserRequest",
     "CreateWebhookRequest",
     "CreatedAPIKey",
@@ -2794,6 +2862,7 @@ __all__ = [
     "HRVSeries",
     "HRVSeriesPage",
     "HealthzResponse",
+    "Import",
     "IngestActivityFilesResponse",
     "IngestAppleHealthResponse",
     "IngestBluetoothResponse",
@@ -2905,6 +2974,7 @@ __all__ = [
     "UpdateTimeTagRequest",
     "UpdateUserRequest",
     "UpdateWebhookRequest",
+    "Upload",
     "User",
     "UserListItem",
     "UserToken",

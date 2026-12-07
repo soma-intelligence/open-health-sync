@@ -1868,6 +1868,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/{id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a resumable upload of a file export
+         * @description Declares a file the server imports itself once it has arrived: today the Apple Health
+         *     `export.zip` ("Export All Health Data" in the Health app, often 0.5 to 5 GB), source
+         *     `apple_health_export`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of
+         *     `chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.
+         *
+         *     One upload or import at a time per user: a second one while another is open, or while
+         *     an import has not finished, is a 409 (cancel the open one with `DELETE`). An upload
+         *     left unfinished expires `expires_at`, which moves on with each chunk (the instance's
+         *     `OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger
+         *     than the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload
+         *     for any user of the tenant; a user token with scope `upload` only for its own user,
+         *     and another user is a 404. A 403 also answers when Apple Health is turned off for the
+         *     tenant.
+         *
+         */
+        post: operations["createUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+                upload_id: components["parameters"]["UploadID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Where an upload stands
+         * @description The upload, with `received_bytes` (also in `Upload-Offset`): the chunk to send next
+         *     starts there. `status` is `expired` as soon as `expires_at` has passed.
+         *
+         */
+        get: operations["getUpload"];
+        /**
+         * Send one chunk of an upload
+         * @description The body is the bytes `Content-Range: bytes <first>-<last>/<size>` names. A chunk
+         *     starts at a multiple of `chunk_size` and holds `chunk_size` bytes, or the rest of the
+         *     file for the last one; `<size>` is the declared size. Chunks go in order: one that
+         *     starts past `Upload-Offset` is a 409 whose `Upload-Offset` header says where to go on.
+         *     A chunk sent again (its answer was lost) is accepted when its bytes are the ones
+         *     received, and a 409 with other bytes.
+         *
+         *     A chunk cut short (the connection dropped) stores nothing and answers 400 if the
+         *     server sees the end of it: read `Upload-Offset` with `HEAD` and send from there. The
+         *     chunks are sealed to the user's key as they arrive and are never held whole in memory.
+         *     Each instance takes a bounded number of chunks at once, shared with the upload
+         *     routes of `/v1/ingest`; above it the answer is 503 with `Retry-After`.
+         *
+         */
+        put: operations["putUploadChunk"];
+        post?: never;
+        /**
+         * Cancel an upload, or its import
+         * @description An open upload is cancelled and its chunks deleted. For a completed upload, an import
+         *     not finished yet fails with the error code `cancelled` (a running one stops within
+         *     seconds); the data it already stored stays. Cancelling an upload already closed
+         *     answers 204 again; once its import is done or failed, 409.
+         *
+         */
+        delete: operations["cancelUpload"];
+        options?: never;
+        /**
+         * Where an upload stands, headers only
+         * @description `Upload-Offset` is how many bytes the server holds: resume from there.
+         *     `Upload-Length` is the declared size.
+         *
+         */
+        head: operations["headUpload"];
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/uploads/{upload_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+                upload_id: components["parameters"]["UploadID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish an upload and start its import
+         * @description Checks that every byte arrived and that the file hashes to the declared `sha256`, then
+         *     queues the import and answers 202 with it: follow it with `GET /v1/imports/{import_id}`.
+         *     Calling it again answers the same import. Bytes that do not match the hash are a 422:
+         *     the upload is `rejected`, its chunks deleted, and the file must be sent again in a new
+         *     upload. Before the last byte, 409.
+         *
+         *     The import converts the export exactly as `ohs import apple-health` does and stores
+         *     every part as an upload from the iOS app would be stored, under the batch the CLI
+         *     derives from the export: importing the same export again (from the browser or the CLI)
+         *     stores nothing twice.
+         *
+         */
+        post: operations["completeUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `import_id` that `POST /v1/uploads/{upload_id}/complete` returned. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Status of an import
+         * @description Poll every few seconds until `state` is `done` or `failed`. `progress` goes from 0 to
+         *     1 as the export is read; `counts` are the lines stored by type (HealthKit identifiers),
+         *     `skipped` and `invalid` the records left out by type. Once the import is done the data
+         *     is processed like any upload: it shows in the read routes within a minute or so. A
+         *     failed import has an `error_code` and a sentence to show in `error`. Imports are kept
+         *     30 days after they end.
+         *
+         */
+        get: operations["getImport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ingest/apple-health": {
         parameters: {
             query?: never;
@@ -4894,6 +5046,118 @@ export interface components {
              */
             last_data_at: string | null;
         };
+        CreateUploadRequest: {
+            /**
+             * @description What the file is. `apple_health_export` is the export.zip of the Health app.
+             * @enum {string}
+             */
+            source: "apple_health_export";
+            /**
+             * Format: int64
+             * @description The size of the file in bytes.
+             */
+            size: number;
+            /** @description The SHA-256 of the whole file, in hex. */
+            sha256: string;
+        };
+        Upload: {
+            /** Format: uuid */
+            upload_id: string;
+            /** Format: uuid */
+            user_id: string;
+            /** @enum {string} */
+            source: "apple_health_export";
+            /** Format: int64 */
+            size: number;
+            /** @description The declared SHA-256 in lower case hex. */
+            sha256: string;
+            /** @description The size of every chunk but the last (8 MiB on a default instance). */
+            chunk_size: number;
+            /**
+             * Format: int64
+             * @description How many bytes arrived; the next chunk starts there.
+             */
+            received_bytes: number;
+            /**
+             * @description `open` takes chunks; `completed` has an import (`import_id`); `rejected` did not
+             *     match its sha256; `cancelled` and `expired` were left. Only `open` takes chunks.
+             *
+             * @enum {string}
+             */
+            status: "open" | "completed" | "cancelled" | "expired" | "rejected";
+            /**
+             * Format: uuid
+             * @description The import started by complete.
+             */
+            import_id: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When an unfinished upload expires; each chunk moves it on.
+             */
+            expires_at: string;
+        };
+        Import: {
+            /** Format: uuid */
+            import_id: string;
+            /** Format: uuid */
+            upload_id: string;
+            /** Format: uuid */
+            user_id: string;
+            /** @enum {string} */
+            source: "apple_health_export";
+            /** @enum {string} */
+            state: "queued" | "running" | "done" | "failed";
+            /** @description The share of export.xml read; 1 once done. */
+            progress: number;
+            /**
+             * Format: int64
+             * @description Records of the export read so far.
+             */
+            records_read: number;
+            /**
+             * Format: int64
+             * @description Lines stored so far (samples, workouts, route points and the like).
+             */
+            lines: number;
+            /** @description Parts stored, duplicates included. */
+            parts_stored: number;
+            /** @description Of those, parts the server already held (an export imported before). */
+            parts_duplicate: number;
+            /** @description Lines stored by HealthKit type identifier. */
+            counts: {
+                [key: string]: number;
+            };
+            /** @description Records of a type Open Health Sync does not store, by type. Filled at the end. */
+            skipped: {
+                [key: string]: number;
+            };
+            /** @description Records that could not be read, by type. Filled at the end. */
+            invalid: {
+                [key: string]: number;
+            };
+            /**
+             * @description Why a failed import failed. `not_a_zip`, `no_export_xml` and `unreadable_export`:
+             *     the file is not a whole Apple Health export, export again. `provider_off`: Apple
+             *     Health is turned off for the tenant. `user_deleted`: the user was deleted.
+             *     `provider_erasing`: the user's Apple Health data is being deleted, import again
+             *     once it is done. `batch_conflict`: part of the export was stored before with other
+             *     content. `cancelled`: `DELETE /v1/uploads/{upload_id}`. `internal_error`: the
+             *     server failed three times; the data already stored is kept, upload again later.
+             *
+             * @enum {string|null}
+             */
+            error_code: "not_a_zip" | "no_export_xml" | "unreadable_export" | "provider_off" | "user_deleted" | "provider_erasing" | "batch_conflict" | "cancelled" | "internal_error" | null;
+            /** @description A sentence for a person, for the error code. */
+            error: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
         DeletionJob: {
             /** Format: uuid */
             job_id: string;
@@ -6609,6 +6873,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The upload is cancelled, expired or rejected; start a new one. */
+        UploadGone: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description The body is too large. */
         TooLarge: {
             headers: {
@@ -6694,6 +6967,8 @@ export interface components {
         /** @description The same as the `Last-Event-ID` header, for a client that cannot set headers; the header wins. */
         StreamLastEventIDQuery: string;
         UserID: string;
+        /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+        UploadID: string;
         /** @description The Patient id, which is the user id; any other value is a 404. */
         FHIRPatientID: string;
         WebhookID: string;
@@ -6730,6 +7005,10 @@ export interface components {
     };
     requestBodies: never;
     headers: {
+        /** @description How many bytes of the upload the server holds; the next chunk starts there. */
+        UploadOffset: number;
+        /** @description The declared size of the upload in bytes. */
+        UploadLength: number;
         /** @description true when the response was replayed for a repeated Idempotency-Key. */
         IdempotentReplayed: "true";
     };
@@ -9474,6 +9753,279 @@ export interface operations {
             404: components["responses"]["NotFound"];
             429: components["responses"]["StreamTooMany"];
             503: components["responses"]["StreamUnavailable"];
+        };
+    };
+    createUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The upload, open and empty. */
+            201: {
+                headers: {
+                    /** @description /v1/uploads/{upload_id} */
+                    Location?: string;
+                    "Upload-Offset": components["headers"]["UploadOffset"];
+                    "Upload-Length": components["headers"]["UploadLength"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["TooLarge"];
+        };
+    };
+    getUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+                upload_id: components["parameters"]["UploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload. */
+            200: {
+                headers: {
+                    "Upload-Offset": components["headers"]["UploadOffset"];
+                    "Upload-Length": components["headers"]["UploadLength"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putUploadChunk: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The bytes of the file this chunk holds, `bytes <first>-<last>/<size>`. */
+                "Content-Range": string;
+            };
+            path: {
+                /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+                upload_id: components["parameters"]["UploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+                "application/offset+octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Stored (or already stored); `received_bytes` and `Upload-Offset` say where the next chunk starts. */
+            200: {
+                headers: {
+                    "Upload-Offset": components["headers"]["UploadOffset"];
+                    "Upload-Length": components["headers"]["UploadLength"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The chunk starts past where the upload stands (`Upload-Offset` says where), holds
+             *     other bytes than the ones already received for its range, or the upload is
+             *     completed.
+             *      */
+            409: {
+                headers: {
+                    "Upload-Offset": components["headers"]["UploadOffset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            410: components["responses"]["UploadGone"];
+            413: components["responses"]["TooLarge"];
+            /** @description Too many chunks or uploads in progress on this instance, or the raw store is full or not writable (Retry-After 60). */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+                upload_id: components["parameters"]["UploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    headUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+                upload_id: components["parameters"]["UploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload's offset and length. */
+            200: {
+                headers: {
+                    "Upload-Offset": components["headers"]["UploadOffset"];
+                    "Upload-Length": components["headers"]["UploadLength"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credential. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential may not read uploads. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found or not the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    completeUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `upload_id` that `POST /v1/users/{id}/uploads` returned. */
+                upload_id: components["parameters"]["UploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import, queued (or as it stands, when completed before). */
+            202: {
+                headers: {
+                    /** @description /v1/imports/{import_id} */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Bytes are missing (`Upload-Offset` says how many arrived). */
+            409: {
+                headers: {
+                    "Upload-Offset": components["headers"]["UploadOffset"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            410: components["responses"]["UploadGone"];
+            /** @description The bytes received do not hash to the declared sha256; the upload is rejected. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `import_id` that `POST /v1/uploads/{upload_id}/complete` returned. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     ingestAppleHealth: {
