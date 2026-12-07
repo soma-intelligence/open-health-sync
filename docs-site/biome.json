@@ -36,5 +36,13 @@
     "parser": {
       "tailwindDirectives": true
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["app/ohs-tokens.css"],
+      "formatter": {
+        "enabled": false
+      }
+    }
+  ]
 }

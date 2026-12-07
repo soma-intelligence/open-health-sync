@@ -386,7 +386,7 @@ kbd {
   width: 14px;
   height: 14px;
   flex: none;
-  transition: transform 150ms ease;
+  transition: transform var(--op-dur-1) var(--op-ease);
 }
 [aria-expanded="true"] > .ohs-caret,
 details[open] > summary .ohs-caret {
@@ -1442,4 +1442,91 @@ a.ohs-tile:hover {
 .ohs-home-cta {
   justify-items: center;
   text-align: center;
+}
+
+/* ---------- motion: transform and opacity only, never on page load for regular content ---------- */
+
+/* a press shrinks a button a little */
+:is(.ohs-btn, .ohs-icon-btn, .ohs-copy-btn, .ohs-search-btn, .ohs-seg, .ohs-segmented button, .ohs-status) {
+  transition: transform var(--op-dur-1) var(--op-ease);
+}
+:is(.ohs-btn, .ohs-icon-btn, .ohs-copy-btn, .ohs-search-btn, .ohs-seg, .ohs-segmented button, .ohs-status):active {
+  transform: scale(0.98);
+}
+.ohs-docs figure.shiki > .absolute button {
+  transition: transform var(--op-dur-1) var(--op-ease);
+}
+.ohs-docs figure.shiki > .absolute button:active {
+  transform: scale(0.98);
+}
+
+/* the search dialog grows in over a fading scrim */
+.ohs-search-scrim {
+  transition: opacity var(--op-dur-2) var(--op-ease);
+}
+.ohs-search {
+  transition:
+    opacity var(--op-dur-2) var(--op-ease),
+    transform var(--op-dur-2) var(--op-ease);
+}
+@starting-style {
+  .ohs-search-scrim {
+    opacity: 0;
+  }
+  .ohs-search {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* the mobile sidebar and the menus that open in place: a fade and 4 px. Only what is drawn on a
+   click: the sidebar groups open at load are left still, since @starting-style also runs then. */
+.ohs-drawer-scrim {
+  transition: opacity var(--op-dur-2) var(--op-ease);
+}
+.ohs-drawer {
+  transition:
+    opacity var(--op-dur-2) var(--op-ease),
+    transform var(--op-dur-2) var(--op-ease);
+}
+.ohs-toc-inline[open] .ohs-toc-list {
+  transition:
+    opacity var(--op-dur-2) var(--op-ease),
+    transform var(--op-dur-2) var(--op-ease);
+}
+@starting-style {
+  .ohs-drawer-scrim {
+    opacity: 0;
+  }
+  .ohs-drawer {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  .ohs-toc-inline[open] .ohs-toc-list {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* copy feedback: the check, or the failure, fades in; the copy icon drawn at load stays still */
+:is(.ohs-copy-btn, .ohs-page-actions .ohs-btn, .ohs-docs figure.shiki > .absolute button)
+:is(.lucide-check, .lucide-x, .ohs-copy-failed) {
+  transition: opacity var(--op-dur-1) var(--op-ease);
+}
+@starting-style {
+  :is(.ohs-copy-btn, .ohs-page-actions .ohs-btn, .ohs-docs figure.shiki > .absolute button)
+    :is(.lucide-check, .lucide-x, .ohs-copy-failed) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion wins over every component's own transition */
+    transition: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: the same, for the animations of fumadocs */
+    animation: none !important;
+  }
 }
