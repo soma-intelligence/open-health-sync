@@ -464,6 +464,72 @@ version everywhere.
 With the Helm chart, see [Upgrading](helm.md#upgrading) there: a Job applies the migrations
 before the new pods start.
 
+### The release that drops the clear columns
+
+Migration 0061 drops the clear value columns of `ohs_data` and the `quantity_hourly`
+continuous aggregate (see the [security model](security-model.md#health-data-vault)). It
+refuses to run while anything is still stored clear: `ohs migrate up` and `ohs up` stop
+before applying any migration, the schema stays at its version and clean, and the message
+names what is left, for example:
+
+```text
+vault: 5 rows are still stored clear (quantity_samples 5): run `ohs vault seal` until `ohs vault status --check` passes, then migrate again
+```
+
+It also refuses while a user has a value in `ohs_core.end_users.metadata`, a column no
+release wrote and no API accepts, which it drops. Copy such a value out first if you need it.
+
+So seal before the upgrade, with the release you run (it has `ohs vault seal`), then upgrade:
+
+1. `ohs vault status`: what is still clear.
+2. `ohs vault seal`, again until `ohs vault status --check` exits 0. It works in batches and
+   resumes after a stop; the instance keeps serving.
+3. Take a backup.
+4. Upgrade as above. `ohs up` applies 0061.
+5. `ohs vault compact` (below), so the old values leave the table files.
+
+If `ohs up` of the new release refused, the old schema is untouched: run `ohs vault seal` with
+the new binary (it still works on the old schema), then start it again.
+
+The statistics (`/v1/users/{id}/stats`, `get_sample_stats`) read the sealed hourly buckets
+on whole hour time zones, and otherwise, or for an hour that has samples and no bucket, the
+samples, opened one by one: a range of a year of per minute heart rate opens about 525,000
+values instead of 8,760 buckets. The continuous aggregate answered both before, in SQL.
+
+### Remove the clear values from disk
+
+Postgres does not erase a value it replaces: `ohs vault seal` writes a new version of every
+row and leaves the clear one in the table file as a dead tuple, and a dropped column stays in
+every row until the row is rewritten. A compressed TimescaleDB chunk keeps the old compressed
+batch. `ohs vault compact` rewrites them:
+
+```sh
+ohs vault compact --dry-run                 # what it would rewrite, dead rows and sizes
+ohs vault compact                           # every sealed table, chunk by chunk
+ohs vault compact --table quantity_samples  # one table
+```
+
+It runs `VACUUM FULL` on every chunk of the hypertables and on the plain tables that held
+clear values (`idempotency_keys`, `shares` and `end_users` included), compresses again a chunk that was
+compressed, and prints a line per relation. It refuses while `ohs vault status` counts
+anything clear (`--force` runs anyway). Run it after `ohs vault seal` and again after
+migration 0061.
+
+- **Locks.** `VACUUM FULL` takes an `ACCESS EXCLUSIVE` lock on the relation it rewrites:
+  reads and writes of that chunk wait. Chunks are rewritten one at a time, so each wait is
+  short, but run it at a quiet time. `--lock-timeout` (default 30s) gives up on a relation
+  another session holds, and the next run picks it up.
+- **Disk.** A rewrite needs room for a new copy of the relation next to the old one: at most
+  the size of the largest chunk or table, which `--dry-run` prints.
+- **WAL, replicas and backups.** The rewrite removes the values from the live files only. WAL
+  segments written before it, a WAL archive (point in time recovery), a replica's own WAL
+  history and every backup taken before still hold them, until they are rotated or deleted.
+  Take a fresh base backup after compact and expire the older ones and the archived WAL
+  according to your retention. A rewrite writes the whole relation to the WAL, so expect a
+  burst of WAL and of replication traffic.
+- **Free space** inside the filesystem is not wiped either; that is a matter for disk or
+  volume encryption.
+
 ### Schema version check
 
 Since 0.3.0, `ohs serve` compares the schema version of the database (`ohs migrate version`)

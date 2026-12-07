@@ -23,6 +23,12 @@ rows stored before:
 It touches provider `fitbit` rows of `ohs_data.quantity_samples` only, runs in one
 transaction, and a second run changes nothing.
 
+It reads and writes the clear value columns, so it repairs only rows still stored clear: run it
+before `ohs vault seal` converts them. On a schema at migration 0061 or later
+([vault](../security-model.md)) those columns are gone and the script stops on its first
+statement; the sealed rows are repaired by deleting the user's Fitbit samples and reprocessing
+their raw objects, as for [Apple Health sleep](../connectors/apple-health.md#sleep).
+
 ## Why it is not a migration
 
 `quantity_samples` is compressed after 30 days. The rows to fix are found by a metadata field,
