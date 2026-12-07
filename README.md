@@ -14,6 +14,7 @@
 [![CI](https://github.com/soma-intelligence/open-health-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/soma-intelligence/open-health-sync/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/soma-intelligence/open-health-sync?color=0e9f8e)](https://github.com/soma-intelligence/open-health-sync/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-555)](LICENSE)
+[![SDKs: Apache-2.0](https://img.shields.io/badge/SDKs-Apache--2.0-555)](sdks/README.md)
 
 </div>
 
@@ -62,7 +63,7 @@ Open Health Sync is an open source, self-hosted health data aggregator for devel
 individuals that collects data from wearables and health apps (Apple Health, Health Connect,
 Garmin, Oura, WHOOP, Fitbit, Withings, Polar, Strava, Dexcom and more) and serves it back in one
 data model through a REST API, FHIR R4, Open mHealth, signed webhooks, CSV and Parquet exports and
-a read-only MCP server. It is one Go binary plus Postgres, licensed AGPL-3.0, and runs on Linux
+a read-only MCP server. It is one Go binary plus Postgres, licensed AGPL-3.0 (the SDKs are Apache-2.0), and runs on Linux
 and macOS, in Docker, on Kubernetes or on a Raspberry Pi 5. It is a free alternative to hosted
 wearable APIs such as Terra. The project is pre-1.0 (version 0.3.0): any release may change the
 API, the configuration or the database schema. It is not a medical device.
@@ -70,7 +71,7 @@ API, the configuration or the database schema. It is not a medical device.
 | | |
 |---|---|
 | What it is | Self-hosted health and wearable data aggregator (prefix `ohs`) |
-| License | [AGPL-3.0-only](LICENSE) |
+| License | Server: [AGPL-3.0-only](LICENSE). SDKs in [`sdks/`](sdks) and the iOS example app: Apache-2.0 (a `LICENSE` in each directory) |
 | Language and stack | Go 1.26, PostgreSQL with TimescaleDB, `net/http` router |
 | Runs on | Docker images for `linux/amd64` and `linux/arm64`; release binaries for Linux and macOS (amd64, arm64); Helm chart; Render, Fly.io, Railway; Raspberry Pi 5 (4 GB) |
 | Version | 0.3.0 (see [CHANGELOG](CHANGELOG.md) and [releases](https://github.com/soma-intelligence/open-health-sync/releases)) |
@@ -362,4 +363,5 @@ Build on it: [recipes](docs/recipes/README.md) &middot; [learn by building](docs
 [Security](SECURITY.md) &middot; [Changelog](CHANGELOG.md). The most useful contribution needs
 no code: [record your own account](docs/connectors/recording.md) so CI replays it.
 
-Not a medical device. Licensed under [AGPL-3.0](LICENSE).
+Not a medical device. The server is licensed under [AGPL-3.0](LICENSE); the SDKs under
+Apache-2.0 ([sdks/](sdks/README.md)).

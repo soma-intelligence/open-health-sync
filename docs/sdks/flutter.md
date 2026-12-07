@@ -11,7 +11,7 @@ They are separate so the client keeps working without Flutter: a plugin needs th
 to resolve its dependencies, and the client is also used by Dart servers and tested with the
 Dart SDK alone. An app that only calls the API takes the first; an app that syncs the phone's
 health store takes the second, and both when it does both. The client follows the shape every
-SDK shares ([overview](README.md)). AGPL-3.0-only, like the server ([LICENSE](../../LICENSE)).
+SDK shares ([overview](README.md)). Apache-2.0 ([LICENSE](../../sdks/flutter/LICENSE)); the server is AGPL-3.0-only.
 
 ## Install
 
