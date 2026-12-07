@@ -14,6 +14,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth"
@@ -151,7 +152,8 @@ func (c *converter) run() error {
 		return err
 	}
 	defer r.Close()
-	if err := c.readXML(r); err != nil {
+	c.exp.xmlRead.Store(0)
+	if err := c.readXML(&countingReader{r: r, n: &c.exp.xmlRead}); err != nil {
 		return err
 	}
 	if err := c.readECGs(); err != nil {
@@ -635,4 +637,16 @@ func (p *solo) flush() error {
 	n := p.lines
 	p.lines = 0
 	return p.c.send(p.typ, p.day, n, body)
+}
+
+// countingReader adds the bytes read through it to n.
+type countingReader struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
 }
