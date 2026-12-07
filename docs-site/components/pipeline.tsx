@@ -3,9 +3,9 @@ import type { ReactNode } from "react";
 
 function Box({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-xl border bg-fd-card p-3 shadow-sm">
+    <div className="ohs-pipe-box flex min-w-0 flex-1 flex-col gap-1">
       <div className="flex items-center gap-2 text-sm font-medium text-fd-card-foreground">
-        <span className="text-fd-primary">{icon}</span>
+        <span className="text-fd-muted-foreground">{icon}</span>
         {title}
       </div>
       <p className="text-xs leading-relaxed text-fd-muted-foreground">{children}</p>

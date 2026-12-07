@@ -819,12 +819,20 @@ details[open] > summary .ohs-caret {
 
 /* ---------- prose ---------- */
 
+/* reading text a step above the UI's 14 px: body 15, h2 20, h3 17 */
 .ohs-prose.prose {
   max-width: none;
   color: var(--op-fg);
   font: var(--op-text-body);
+  font-size: 15px;
+  line-height: 1.6;
 }
-.ohs-prose.prose :where(p, li, td, th) {
+.ohs-prose.prose :where(p, li) {
+  font: var(--op-text-body);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.ohs-prose.prose :where(td, th) {
   font: var(--op-text-body);
 }
 .ohs-prose.prose :where(p) {
@@ -834,12 +842,19 @@ details[open] > summary .ohs-caret {
   margin: var(--op-s6) 0 var(--op-s3);
   font: var(--op-text-card-title);
   font-family: var(--op-font-display);
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.ohs-prose.prose :where(h3, h4) {
+.ohs-prose.prose :where(h3) {
+  margin: var(--op-s5) 0 var(--op-s2);
+  font: var(--op-text-card-title);
+  font-weight: 700;
+}
+.ohs-prose.prose :where(h4) {
   margin: var(--op-s5) 0 var(--op-s2);
   font: var(--op-text-body);
+  font-size: 15px;
   font-weight: 700;
 }
 /* heading self-links: at least 24 px tall (WCAG 2.5.8) */
@@ -874,6 +889,16 @@ details[open] > summary .ohs-caret {
 .ohs-prose.prose :where(th) {
   color: var(--op-fg-2);
   font: var(--op-text-caption);
+}
+
+/* the pipeline diagram and screenshots: cards on the card surface, no border, no shadow */
+.ohs-pipe-box,
+.ohs-shot {
+  border-radius: var(--op-r-card);
+  background: var(--op-card);
+}
+.ohs-pipe-box {
+  padding: var(--op-s3) var(--op-s4);
 }
 
 /* code blocks of fumadocs, in the token surfaces */
