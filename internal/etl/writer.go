@@ -719,18 +719,15 @@ func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kind
 	for _, x := range extra {
 		set = append(set, x+" = s."+x)
 	}
-	tag, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %[1]s t SET %[2]s FROM %[3]s s
-		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[4]s BETWEEN $3 AND $4
-		  AND t.%[7]s = s.%[7]s AND t.%[4]s = s.%[4]s AND t.content_hash = s.content_hash
-		  AND (%[5]s) IS DISTINCT FROM (%[6]s)
-		  AND %[8]s`,
-		qualified(table), strings.Join(set, ", "), temp, at, strings.Join(stored, ", "), strings.Join(merged, ", "),
-		kind, notStale("t.captured_at", "s.captured_at")),
-		sc.tenant, sc.user, wd.lo, wd.hi)
+	match := fmt.Sprintf(`t.%[1]s = s.%[1]s AND t.%[2]s = s.%[2]s AND t.content_hash = s.content_hash
+		  AND (%[3]s) IS DISTINCT FROM (%[4]s)
+		  AND %[5]s`,
+		kind, at, strings.Join(stored, ", "), strings.Join(merged, ", "), notStale("t.captured_at", "s.captured_at"))
+	n, err := eachStoredRun(ctx, tx, sc, table, at, temp, match, strings.Join(set, ", "), wd)
 	if err != nil {
-		return 0, fmt.Errorf("update stored %s: %w", table, err)
+		return n, fmt.Errorf("update stored %s: %w", table, err)
 	}
-	return int(tag.RowsAffected()), nil
+	return n, nil
 }
 
 // advanceStored moves the capture time of the stored rows forward to that of
@@ -741,13 +738,9 @@ func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kind
 func advanceStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kindCol, temp string, wd window) error {
 	at := pgx.Identifier{timeCol}.Sanitize()
 	kind := pgx.Identifier{kindCol}.Sanitize()
-	_, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %[1]s t SET captured_at = s.captured_at FROM %[2]s s
-		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[3]s BETWEEN $3 AND $4
-		  AND t.%[4]s = s.%[4]s AND t.%[3]s = s.%[3]s AND t.content_hash = s.content_hash
-		  AND %[5]s`,
-		qualified(table), temp, at, kind, newerCapture("t.captured_at", "s.captured_at")),
-		sc.tenant, sc.user, wd.lo, wd.hi)
-	if err != nil {
+	match := fmt.Sprintf(`t.%[1]s = s.%[1]s AND t.%[2]s = s.%[2]s AND t.content_hash = s.content_hash
+		  AND %[3]s`, kind, at, newerCapture("t.captured_at", "s.captured_at"))
+	if _, err := eachStoredRun(ctx, tx, sc, table, at, temp, match, "captured_at = s.captured_at", wd); err != nil {
 		return fmt.Errorf("advance capture time of %s: %w", table, err)
 	}
 	return nil
@@ -762,17 +755,84 @@ func advanceStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kin
 func updateStoredSealed(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, kindCol, temp string, figures []string, wd window) (int, error) {
 	at := pgx.Identifier{timeCol}.Sanitize()
 	kind := pgx.Identifier{kindCol}.Sanitize()
-	tag, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %[1]s t SET %[2]s FROM %[3]s s
-		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[4]s BETWEEN $3 AND $4
-		  AND t.%[6]s = s.%[6]s AND t.%[4]s = s.%[4]s AND t.content_hash = s.content_hash AND t.id = s.id
-		  AND %[5]s%[7]s`,
-		qualified(s.t.Name), strings.Join(s.sealedSet("s", figures), ", "), temp, at, s.sealedDistinct("t", "s", figures),
-		kind, s.notStale("t", "s")),
-		sc.tenant, sc.user, wd.lo, wd.hi)
+	match := fmt.Sprintf(`t.%[1]s = s.%[1]s AND t.%[2]s = s.%[2]s AND t.content_hash = s.content_hash AND t.id = s.id
+		  AND %[3]s%[4]s`, kind, at, s.sealedDistinct("t", "s", figures), s.notStale("t", "s"))
+	n, err := eachStoredRun(ctx, tx, sc, s.t.Name, at, temp, match, strings.Join(s.sealedSet("s", figures), ", "), wd)
 	if err != nil {
-		return 0, fmt.Errorf("update stored %s: %w", s.t.Name, err)
+		return n, fmt.Errorf("update stored %s: %w", s.t.Name, err)
 	}
-	return int(tag.RowsAffected()), nil
+	return n, nil
+}
+
+// eachStoredRun updates the stored rows of table that match a staged row of
+// temp (match, a condition on t and s) with set, and returns how many rows
+// changed. It first reads, within wd, which stored times hold a matching row,
+// then runs one UPDATE per run of those times (see runs), bounded by the run's
+// first and last time.
+//
+// On a compressed chunk TimescaleDB decompresses, for an UPDATE, every batch
+// of the user whose time range meets the statement's bounds, whether or not a
+// row in it changes, and counts them against
+// timescaledb.max_tuples_decompressed_per_dml_transaction per statement. An
+// UPDATE bounded by a batch's whole window (a week of one second heart rate,
+// for a late pull) passes the limit, the job fails, and every retry leaves the
+// decompressed rows behind as dead tuples. A read does not count against the
+// limit, an UPDATE bounded by a run decompresses only the batches around it,
+// and a batch that changes nothing stored runs no UPDATE at all.
+func eachStoredRun(ctx context.Context, tx TxLike, sc scope, table, at, temp, match, set string, wd window) (int, error) {
+	rows, err := tx.Query(ctx, fmt.Sprintf(`SELECT DISTINCT t.%[2]s FROM %[1]s t JOIN %[3]s s ON %[4]s
+		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[2]s BETWEEN $3 AND $4 ORDER BY 1`,
+		qualified(table), at, temp, match), sc.tenant, sc.user, wd.lo, wd.hi)
+	if err != nil {
+		return 0, fmt.Errorf("find stored rows: %w", err)
+	}
+	times, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		return 0, fmt.Errorf("find stored rows: %w", err)
+	}
+	update := fmt.Sprintf(`UPDATE %[1]s t SET %[2]s FROM %[3]s s
+		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[4]s BETWEEN $3 AND $4 AND %[5]s`,
+		qualified(table), set, temp, at, match)
+	changed := 0
+	for _, run := range runs(times) {
+		tag, err := tx.Exec(ctx, update, sc.tenant, sc.user, run.lo, run.hi)
+		if err != nil {
+			return changed, err
+		}
+		changed += int(tag.RowsAffected())
+	}
+	return changed, nil
+}
+
+// A run is stored times close enough to update with one statement: each
+// within runGap of the one before, all within runSpan of the first. The gap
+// keeps a statement off the unchanged rows between two far apart changes; the
+// span bounds what a statement decompresses in dense data, so one second
+// heart rate from two sources stays near 22,000 rows a run, a fifth of the
+// default limit, while a re-pull of a day of per-minute steps takes 8
+// statements, not 1,440.
+const (
+	runGap  = 15 * time.Minute
+	runSpan = 3 * time.Hour
+)
+
+// takes reports whether at, no earlier than the run's last time, belongs to
+// the run.
+func (wd window) takes(at time.Time) bool {
+	return at.Sub(wd.hi) <= runGap && at.Sub(wd.lo) <= runSpan
+}
+
+// runs splits times, sorted ascending, into runs.
+func runs(times []time.Time) []window {
+	var out []window
+	for _, at := range times {
+		if n := len(out); n > 0 && out[n-1].takes(at) {
+			out[n-1].hi = at
+			continue
+		}
+		out = append(out, window{lo: at, hi: at})
+	}
+	return out
 }
 
 // copyDedupeKey is a staged row's identity within one job: the target's dedup
@@ -927,19 +987,26 @@ func advanceCaptured(ctx context.Context, tx TxLike, sc scope, table, timeCol, t
 		return nil
 	}
 	at := pgx.Identifier{timeCol}.Sanitize()
-	args := []any{sc.tenant, sc.user, sc.captured, adv.ids, adv.times, adv.wd.lo, adv.wd.hi}
-	from, join := fmt.Sprintf("unnest($4::bigint[], $5::%s[]) AS a(id, at)", timeType), ""
+	from, join := fmt.Sprintf("unnest($6::bigint[], $7::%s[]) AS a(id, at)", timeType), ""
 	if kindCol != "" {
-		args = append(args, adv.kinds)
-		from = fmt.Sprintf("unnest($4::bigint[], $5::%s[], $8::text[]) AS a(id, at, kind)", timeType)
+		from = fmt.Sprintf("unnest($6::bigint[], $7::%s[], $8::text[]) AS a(id, at, kind)", timeType)
 		join = " AND t." + pgx.Identifier{kindCol}.Sanitize() + " = a.kind"
 	}
-	_, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %[1]s t SET captured_at = $3 FROM %[2]s
-		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[3]s BETWEEN $6 AND $7
+	// One statement per run of stored times, not one bounded by the window:
+	// see eachStoredRun for what a window-wide UPDATE costs on compressed
+	// chunks.
+	update := fmt.Sprintf(`UPDATE %[1]s t SET captured_at = $3 FROM %[2]s
+		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[3]s BETWEEN $4 AND $5
 		  AND t.%[3]s = a.at AND t.id = a.id%[4]s AND %[5]s`,
-		qualified(table), from, at, join, newerCapture("t.captured_at", "$3::timestamptz")), args...)
-	if err != nil {
-		return fmt.Errorf("advance capture time of %s: %w", table, err)
+		qualified(table), from, at, join, newerCapture("t.captured_at", "$3::timestamptz"))
+	for _, r := range adv.byRun() {
+		args := []any{sc.tenant, sc.user, sc.captured, r.wd.lo, r.wd.hi, r.ids, r.times}
+		if kindCol != "" {
+			args = append(args, r.kinds)
+		}
+		if _, err := tx.Exec(ctx, update, args...); err != nil {
+			return fmt.Errorf("advance capture time of %s: %w", table, err)
+		}
 	}
 	return nil
 }
@@ -951,12 +1018,39 @@ type advanceSet struct {
 	ids   []int64
 	times []time.Time
 	kinds []string
-	wd    window
 }
 
 func (a *advanceSet) add(id int64, at time.Time, kind string) {
 	a.ids, a.times, a.kinds = append(a.ids, id), append(a.times, at), append(a.kinds, kind)
-	a.wd.extend(at)
+}
+
+// advanceRun is the rows of an advanceSet in one run of stored times (see
+// runs), with the run's bounds.
+type advanceRun struct {
+	wd    window
+	ids   []int64
+	times []time.Time
+	kinds []string
+}
+
+// byRun splits the set's rows into runs of stored times, in time order.
+func (a *advanceSet) byRun() []advanceRun {
+	order := make([]int, len(a.ids))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool { return a.times[order[x]].Before(a.times[order[y]]) })
+	var out []advanceRun
+	for _, i := range order {
+		at := a.times[i]
+		if n := len(out); n == 0 || !out[n-1].wd.takes(at) {
+			out = append(out, advanceRun{wd: window{lo: at, hi: at}})
+		}
+		r := &out[len(out)-1]
+		r.wd.hi = at
+		r.ids, r.times, r.kinds = append(r.ids, a.ids[i]), append(r.times, at), append(r.kinds, a.kinds[i])
+	}
+	return out
 }
 
 // lazyRows is a COPY source that builds the row of each record as the COPY
