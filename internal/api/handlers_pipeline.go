@@ -41,13 +41,19 @@ type pipelineData struct {
 	// providers with at least one.
 	Users   int64 `json:"users"`
 	Sources int64 `json:"sources"`
+	// SyntheticRecords counts the records of synthetic (demo) users, left
+	// out of every other figure here: generated data is not usage.
+	SyntheticRecords int64 `json:"synthetic_records"`
 	// LastSyncedAt is when the last record landed; null before the first.
 	LastSyncedAt *time.Time `json:"last_synced_at"`
 }
 
 type pipelineUsers struct {
-	Active   int64 `json:"active"`
-	Deleting int64 `json:"deleting"`
+	// Active counts the active real users; Synthetic the active synthetic
+	// (demo) users, apart.
+	Active    int64 `json:"active"`
+	Deleting  int64 `json:"deleting"`
+	Synthetic int64 `json:"synthetic"`
 }
 
 // pipelineSource is one enabled provider, or one with connections of the
@@ -153,8 +159,10 @@ func (s *server) getPipeline(w http.ResponseWriter, r *http.Request) {
 func (s *server) pipeline(ctx context.Context, tenantID uuid.UUID) (pipelineJSON, error) {
 	db := s.d.Pool
 	out := pipelineJSON{GeneratedAt: time.Now().UTC()}
-	if err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'active'), count(*) FILTER (WHERE status = 'deleting')
-		FROM ohs_core.end_users WHERE tenant_id = $1`, tenantID).Scan(&out.Users.Active, &out.Users.Deleting); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'active' AND NOT synthetic),
+			count(*) FILTER (WHERE status = 'deleting'), count(*) FILTER (WHERE status = 'active' AND synthetic)
+		FROM ohs_core.end_users WHERE tenant_id = $1`, tenantID).
+		Scan(&out.Users.Active, &out.Users.Deleting, &out.Users.Synthetic); err != nil {
 		return out, fmt.Errorf("users: %w", err)
 	}
 
@@ -195,8 +203,12 @@ func (s *server) pipeline(ctx context.Context, tenantID uuid.UUID) (pipelineJSON
 	}
 	// Stored records by provider, from the coverage summary: its primary key
 	// leads with tenant_id.
-	rows, err = db.Query(ctx, `SELECT provider, sum(records_count)::bigint, max(last_synced_at)
-		FROM ohs_sync.pull_coverage WHERE tenant_id = $1 GROUP BY provider`, tenantID)
+	// Synthetic users' records are counted apart.
+	rows, err = db.Query(ctx, `SELECT c.provider, sum(c.records_count)::bigint, max(c.last_synced_at)
+		FROM ohs_sync.pull_coverage c
+		WHERE c.tenant_id = $1 AND NOT EXISTS (SELECT 1 FROM ohs_core.end_users u
+			WHERE u.tenant_id = c.tenant_id AND u.id = c.user_id AND u.synthetic)
+		GROUP BY c.provider`, tenantID)
 	if err != nil {
 		return out, fmt.Errorf("coverage: %w", err)
 	}
@@ -223,8 +235,12 @@ func (s *server) pipeline(ctx context.Context, tenantID uuid.UUID) (pipelineJSON
 	if err := rows.Err(); err != nil {
 		return out, fmt.Errorf("coverage: %w", err)
 	}
-	if err := db.QueryRow(ctx, `SELECT count(DISTINCT user_id) FROM ohs_sync.pull_coverage
-		WHERE tenant_id = $1 AND records_count > 0`, tenantID).Scan(&out.Data.Users); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(DISTINCT c.user_id) FILTER (WHERE NOT coalesce(u.synthetic, false)),
+			coalesce(sum(c.records_count) FILTER (WHERE u.synthetic), 0)::bigint
+		FROM ohs_sync.pull_coverage c
+		LEFT JOIN ohs_core.end_users u ON u.tenant_id = c.tenant_id AND u.id = c.user_id
+		WHERE c.tenant_id = $1 AND c.records_count > 0`, tenantID).
+		Scan(&out.Data.Users, &out.Data.SyntheticRecords); err != nil {
 		return out, fmt.Errorf("coverage: %w", err)
 	}
 	rows, err = db.Query(ctx, `SELECT provider, paused_until FROM ohs_core.provider_limits WHERE paused_until > now()`)

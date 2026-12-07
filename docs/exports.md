@@ -15,6 +15,9 @@ every list, the FHIR and Open mHealth forms and the raw payloads.
 |---|---|
 | `GET /v1/users/{id}/exports/{dataset}` | one file, `Content-Disposition: attachment; filename="<dataset>-<user id>.<format>"` |
 
+The export of a synthetic (demo) user is labeled: the header `OHS-Synthetic: true`, a file name
+that starts with `synthetic-`, and `true` in the `synthetic` column of the samples.
+
 It takes a tenant key, like every read. A user of another tenant, or a dataset that is not
 below, is a 404; errors are `application/problem+json` like the rest of the API.
 

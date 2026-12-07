@@ -274,14 +274,19 @@ class Pipeline(TypedDict):
     # Webhook endpoints (failing ones are on but their last deliveries failed) and the deliveries not done.
     delivery: PipelineDelivery
     # What the tenant has stored since its first record, whatever the way in (a connection, an
-    # app upload, a demo seed), summed from the coverage report of every user. The 24 hour
-    # figures of the other stages are activity, not totals.
+    # app upload), summed from the coverage report of every real user. Synthetic (demo)
+    # users are left out of these figures and of each source's `records`; their records
+    # are `synthetic_records`. The 24 hour figures of the other stages are activity, not
+    # totals.
     data: PipelineData
 
 
 class PipelineUser(TypedDict):
+    # Active real users (synthetic users left out).
     active: int
     deleting: int
+    # Active synthetic (demo) users.
+    synthetic: int
 
 
 class PipelineSync(TypedDict):
@@ -326,11 +331,15 @@ class PipelineDelivery(TypedDict):
 
 class PipelineData(TypedDict):
     """What the tenant has stored since its first record, whatever the way in (a connection, an
-    app upload, a demo seed), summed from the coverage report of every user. The 24 hour
-    figures of the other stages are activity, not totals.
+    app upload), summed from the coverage report of every real user. Synthetic (demo)
+    users are left out of these figures and of each source's `records`; their records
+    are `synthetic_records`. The 24 hour figures of the other stages are activity, not
+    totals.
     """
 
     records: int
+    # Records of synthetic users.
+    synthetic_records: int
     # Users with at least one record.
     users: int
     # Providers with at least one record.
@@ -710,6 +719,8 @@ class CreateUserRequest(TypedDict, total=False):
     # The user's IANA time zone, such as `Europe/Paris`. Left out or null, the user has
     # none until one is set or learnt from a device upload. See `User.timezone`.
     timezone: Optional[str]
+    # Creates a synthetic (demo) user, whose data is generated. See `User.synthetic`.
+    synthetic: bool
 
 
 class UpdateUserRequest(TypedDict):
@@ -719,6 +730,12 @@ class UpdateUserRequest(TypedDict):
 
 class User(TypedDict):
     id: str
+    # True for a synthetic (demo) user whose data is generated: created with
+    # `"synthetic": true` or written by the demo-user route. Its records carry
+    # `metadata.synthetic: true` and `synthetic: true`, it is counted apart in the pipeline
+    # summary, its webhook events carry `data.synthetic: true` and its exports are labeled.
+    # Never turns back to false.
+    synthetic: bool
     external_ref: Optional[str]
     status: Literal["active", "deleting"]
     created_at: str
@@ -737,6 +754,12 @@ class UserListItem(TypedDict):
     """A user of the list, with what the coverage report holds for them."""
 
     id: str
+    # True for a synthetic (demo) user whose data is generated: created with
+    # `"synthetic": true` or written by the demo-user route. Its records carry
+    # `metadata.synthetic: true` and `synthetic: true`, it is counted apart in the pipeline
+    # summary, its webhook events carry `data.synthetic: true` and its exports are labeled.
+    # Never turns back to false.
+    synthetic: bool
     external_ref: Optional[str]
     status: Literal["active", "deleting"]
     created_at: str
@@ -1205,6 +1228,8 @@ class _SampleRequired(TypedDict):
     end_date: Optional[str]
     # Provider fields kept as is, plus timezone (IANA name) when known.
     metadata: Metadata
+    # True for a generated sample of a synthetic (demo) user.
+    synthetic: bool
 
 
 class Sample(_SampleRequired, total=False):

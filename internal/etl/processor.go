@@ -107,10 +107,12 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 			return nil, fmt.Errorf("user keys: %w", keysErr)
 		}
 	}
-	active, zone, err := userState(ctx, pool, sc, false)
+	who, err := lookUpUser(ctx, pool, sc, false)
 	if err != nil {
 		return nil, err
 	}
+	active, zone := who.active, who.zone
+	sc.synthetic = who.synthetic
 	if !active {
 		log.InfoContext(ctx, "etl job skipped, user not active")
 		return Counts{}, nil
@@ -387,20 +389,40 @@ type queryRower interface {
 // active, and the user's time zone (nil when the user has none, or one this
 // host cannot load). forShare locks the row until the transaction ends.
 func userState(ctx context.Context, db queryRower, sc scope, forShare bool) (bool, *time.Location, error) {
-	q := `SELECT status, coalesce(timezone, '') FROM ohs_core.end_users WHERE tenant_id = $1 AND id = $2`
+	u, err := lookUpUser(ctx, db, sc, forShare)
+	return u.active, u.zone, err
+}
+
+// userInfo is what a job needs of its user.
+type userInfo struct {
+	active    bool
+	zone      *time.Location
+	synthetic bool
+}
+
+// lookUpUser reads the job's user: whether it exists and is active, its
+// time zone, and whether it is a synthetic (demo) user.
+func lookUpUser(ctx context.Context, db queryRower, sc scope, forShare bool) (userInfo, error) {
+	// synthetic is read through to_jsonb so the processor still runs on a
+	// schema before migration 0063 (the seal of an instance upgraded from
+	// a release without the vault processes on such a schema): no column
+	// there is a real user.
+	q := `SELECT u.status, coalesce(u.timezone, ''), coalesce((to_jsonb(u) ->> 'synthetic')::boolean, false)
+		FROM ohs_core.end_users u WHERE u.tenant_id = $1 AND u.id = $2`
 	if forShare {
 		q += ` FOR SHARE`
 	}
 	var status, zone string
-	err := db.QueryRow(ctx, q, sc.tenant, sc.user).Scan(&status, &zone)
+	var synthetic bool
+	err := db.QueryRow(ctx, q, sc.tenant, sc.user).Scan(&status, &zone, &synthetic)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil, nil
+		return userInfo{}, nil
 	}
 	if err != nil {
-		return false, nil, fmt.Errorf("look up user: %w", err)
+		return userInfo{}, fmt.Errorf("look up user: %w", err)
 	}
 	loc, _ := loadZone(zone)
-	return status == "active", loc, nil
+	return userInfo{active: status == "active", zone: loc, synthetic: synthetic}, nil
 }
 
 // userActive reports whether the job's user exists in its tenant and is
@@ -441,6 +463,9 @@ func rawRegistered(ctx context.Context, db queryRower, sc scope, key string) (bo
 // connector put there. The writer takes the row owner from the job too; this
 // keeps the in-memory records (and anything hashing them) consistent with it.
 func stampOwner(mr *model.MapResult, sc scope) {
+	if sc.synthetic {
+		model.MarkSynthetic(mr)
+	}
 	t, u := sc.tenant.String(), sc.user.String()
 	for i := range mr.QuantitySamples {
 		mr.QuantitySamples[i].TenantID, mr.QuantitySamples[i].UserID = t, u

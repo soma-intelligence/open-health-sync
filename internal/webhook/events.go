@@ -93,12 +93,16 @@ type Payload struct {
 // enqueueSQL writes one delivery per active endpoint of the tenant that wants
 // the type (an empty event_types means every type). The user's external_ref
 // is read in the same statement, so it is the one current in the
-// transaction. A tenant without endpoints costs one index probe.
+// transaction. The data of an event about a synthetic (demo) user carries
+// "synthetic": true, so a receiver can keep generated data apart from real
+// data (read through to_jsonb, so the statement still runs on a schema
+// before migration 0063). A tenant without endpoints costs one index probe.
 const enqueueSQL = `
 	INSERT INTO ohs_core.webhook_deliveries (tenant_id, endpoint_id, user_id, event_id, event_type, payload)
 	SELECT e.tenant_id, e.id, $2, $3, $4,
 		jsonb_set($5::jsonb, '{data}', ($5::jsonb -> 'data') || COALESCE(
 			(SELECT jsonb_build_object('user_id', u.id, 'external_ref', u.external_ref)
+				|| CASE WHEN (to_jsonb(u) ->> 'synthetic')::boolean THEN '{"synthetic": true}'::jsonb ELSE '{}'::jsonb END
 			 FROM ohs_core.end_users u WHERE u.tenant_id = $1 AND u.id = $2),
 			CASE WHEN $2::uuid IS NULL THEN '{}'::jsonb
 				ELSE jsonb_build_object('user_id', $2::uuid, 'external_ref', NULL) END))

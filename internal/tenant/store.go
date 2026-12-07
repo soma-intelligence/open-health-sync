@@ -89,6 +89,10 @@ type User struct {
 	// through the API) or TimezoneLearnt (taken by the ETL from a device
 	// upload that carried a zone). "" when Timezone is.
 	TimezoneSource string
+	// Synthetic marks a demo user whose data is generated, never a real
+	// person: its records carry metadata synthetic=true and it is counted
+	// apart from real users.
+	Synthetic bool
 }
 
 // The values of User.TimezoneSource.
@@ -110,9 +114,13 @@ func ValidTimezone(name string) bool {
 	return err == nil
 }
 
-// userColumns is what scanUser reads.
+// userColumns is what scanUser reads, from ohs_core.end_users without an
+// alias. synthetic is read through to_jsonb so a schema before migration
+// 0063 (an instance upgraded from a release without the vault seals on one)
+// still reads users: no column there is a real user.
 const userColumns = `id, tenant_id, coalesce(external_ref, ''), status, created_at,
-	coalesce(timezone, ''), coalesce(timezone_source, '')`
+	coalesce(timezone, ''), coalesce(timezone_source, ''),
+	coalesce((to_jsonb(end_users) ->> 'synthetic')::boolean, false)`
 
 // Store is the Postgres backed tenant store.
 type Store struct {
@@ -348,6 +356,20 @@ func (s *Store) CreateUser(ctx context.Context, tenantID uuid.UUID, externalRef 
 // timezone is an IANA name, stored as the user's explicit zone, or "" for
 // none. A name that is not a zone is ErrInvalidTimezone.
 func (s *Store) CreateUserIn(ctx context.Context, tenantID uuid.UUID, externalRef, timezone string) (User, error) {
+	return s.CreateUserWith(ctx, tenantID, NewUser{ExternalRef: externalRef, Timezone: timezone})
+}
+
+// NewUser is what CreateUserWith creates.
+type NewUser struct {
+	ExternalRef string
+	Timezone    string
+	// Synthetic creates a demo user whose data is generated.
+	Synthetic bool
+}
+
+// CreateUserWith is CreateUserIn with every field of a new user.
+func (s *Store) CreateUserWith(ctx context.Context, tenantID uuid.UUID, n NewUser) (User, error) {
+	externalRef, timezone := n.ExternalRef, n.Timezone
 	var ref, zone *string
 	if externalRef != "" {
 		ref = &externalRef
@@ -363,10 +385,18 @@ func (s *Store) CreateUserIn(ctx context.Context, tenantID uuid.UUID, externalRe
 		return User{}, fmt.Errorf("tenant: begin: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	row := tx.QueryRow(ctx,
-		`INSERT INTO ohs_core.end_users (tenant_id, external_ref, timezone, timezone_source)
+	// The column is named only for a synthetic user, so a real one is
+	// created on a schema before migration 0063 too.
+	insert := `INSERT INTO ohs_core.end_users (tenant_id, external_ref, timezone, timezone_source)
 		 VALUES ($1, $2, $3, CASE WHEN $3::text IS NOT NULL THEN 'explicit' END)
-		 RETURNING `+userColumns, tenantID, ref, zone)
+		 RETURNING ` + userColumns
+	args := []any{tenantID, ref, zone}
+	if n.Synthetic {
+		insert = `INSERT INTO ohs_core.end_users (tenant_id, external_ref, timezone, timezone_source, synthetic)
+		 VALUES ($1, $2, $3, CASE WHEN $3::text IS NOT NULL THEN 'explicit' END, true)
+		 RETURNING ` + userColumns
+	}
+	row := tx.QueryRow(ctx, insert, args...)
 	u, err := scanUser(row)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
@@ -478,6 +508,19 @@ func (s *Store) EnsureUser(ctx context.Context, tenantID uuid.UUID, externalRef 
 	return u, false, nil
 }
 
+// MarkSynthetic marks an active user of the tenant synthetic and returns it.
+// The mark is one way: nothing turns a synthetic user back into a real one.
+func (s *Store) MarkSynthetic(ctx context.Context, tenantID, userID uuid.UUID) (User, error) {
+	u, err := scanUser(s.pool.QueryRow(ctx,
+		`UPDATE ohs_core.end_users SET synthetic = true
+		 WHERE tenant_id = $1 AND id = $2 AND status = 'active'
+		 RETURNING `+userColumns, tenantID, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	return u, err
+}
+
 // UserFilter narrows ListUsers. The zero value keeps every user.
 type UserFilter struct {
 	ExternalRef string // exact match; empty means no filter
@@ -560,7 +603,8 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanUser(r scanner) (User, error) {
 	var u User
-	err := r.Scan(&u.ID, &u.TenantID, &u.ExternalRef, &u.Status, &u.CreatedAt, &u.Timezone, &u.TimezoneSource)
+	err := r.Scan(&u.ID, &u.TenantID, &u.ExternalRef, &u.Status, &u.CreatedAt, &u.Timezone, &u.TimezoneSource,
+		&u.Synthetic)
 	return u, err
 }
 

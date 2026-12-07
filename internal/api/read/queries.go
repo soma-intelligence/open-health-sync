@@ -12,6 +12,7 @@
 package read
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -427,7 +428,32 @@ type Sample struct {
 	IsPrimarySource *bool           `json:"is_primary_source"`
 	WasUserEntered  *bool           `json:"was_user_entered"`
 	Metadata        json.RawMessage `json:"metadata"`
+	// Synthetic marks a generated sample of a demo user: the user is
+	// synthetic, or the sample's metadata says synthetic=true.
+	Synthetic bool `json:"synthetic"`
 	Provenance
+}
+
+// UserSynthetic reports whether the user is a synthetic (demo) user.
+func UserSynthetic(ctx context.Context, db Querier, tenantID, userID uuid.UUID) (bool, error) {
+	var synthetic bool
+	err := db.QueryRow(ctx, `SELECT coalesce((SELECT synthetic FROM ohs_core.end_users
+		WHERE tenant_id = $1 AND id = $2), false)`, tenantID, userID).Scan(&synthetic)
+	if err != nil {
+		return false, fmt.Errorf("read: user: %w", err)
+	}
+	return synthetic, nil
+}
+
+// metaSynthetic reports metadata that says synthetic=true.
+func metaSynthetic(md json.RawMessage) bool {
+	if len(md) == 0 || !bytes.Contains(md, []byte(`"synthetic"`)) {
+		return false
+	}
+	var m struct {
+		Synthetic bool `json:"synthetic"`
+	}
+	return json.Unmarshal(md, &m) == nil && m.Synthetic
 }
 
 // Samples lists quantity samples of one type (q.Type is required).
@@ -458,10 +484,15 @@ func samples(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Quer
 	if err := mergeWhere(ctx, db, tenantID, userID, n, &l, quantityFamily); err != nil {
 		return Page[Sample]{}, err
 	}
+	synthetic, err := UserSynthetic(ctx, db, tenantID, userID)
+	if err != nil {
+		return Page[Sample]{}, err
+	}
 	keys := keysFor(ctx, tenantID, userID)
 	return run(ctx, db, tenantID, userID, l, n, func(r pgx.Rows) (Sample, time.Time, int64, error) {
 		var s Sample
 		err := sampleSel.Scan(ctx, keys, r, s.dest())
+		s.Synthetic = synthetic || metaSynthetic(s.Metadata)
 		s.utc()
 		return s, s.StartDate, s.ID, err
 	})

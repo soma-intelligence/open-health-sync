@@ -222,15 +222,20 @@ export interface Pipeline {
   delivery: PipelineDelivery;
   /**
    * What the tenant has stored since its first record, whatever the way in (a connection, an
-   * app upload, a demo seed), summed from the coverage report of every user. The 24 hour
-   * figures of the other stages are activity, not totals.
+   * app upload), summed from the coverage report of every real user. Synthetic (demo)
+   * users are left out of these figures and of each source's `records`; their records
+   * are `synthetic_records`. The 24 hour figures of the other stages are activity, not
+   * totals.
    */
   data: PipelineData;
 }
 
 export interface PipelineUser {
+  /** Active real users (synthetic users left out). */
   active: number;
   deleting: number;
+  /** Active synthetic (demo) users. */
+  synthetic: number;
 }
 
 /**
@@ -272,11 +277,15 @@ export interface PipelineDelivery {
 
 /**
  * What the tenant has stored since its first record, whatever the way in (a connection, an
- * app upload, a demo seed), summed from the coverage report of every user. The 24 hour
- * figures of the other stages are activity, not totals.
+ * app upload), summed from the coverage report of every real user. Synthetic (demo)
+ * users are left out of these figures and of each source's `records`; their records
+ * are `synthetic_records`. The 24 hour figures of the other stages are activity, not
+ * totals.
  */
 export interface PipelineData {
   records: number;
+  /** Records of synthetic users. */
+  synthetic_records: number;
   /** Users with at least one record. */
   users: number;
   /** Providers with at least one record. */
@@ -669,6 +678,8 @@ export interface CreateUserRequest {
    * none until one is set or learnt from a device upload. See `User.timezone`.
    */
   timezone?: string | null;
+  /** Creates a synthetic (demo) user, whose data is generated. See `User.synthetic`. */
+  synthetic?: boolean;
 }
 
 export interface UpdateUserRequest {
@@ -678,6 +689,14 @@ export interface UpdateUserRequest {
 
 export interface User {
   id: string;
+  /**
+   * True for a synthetic (demo) user whose data is generated: created with
+   * `"synthetic": true` or written by the demo-user route. Its records carry
+   * `metadata.synthetic: true` and `synthetic: true`, it is counted apart in the pipeline
+   * summary, its webhook events carry `data.synthetic: true` and its exports are labeled.
+   * Never turns back to false.
+   */
+  synthetic: boolean;
   external_ref: string | null;
   status: "active" | "deleting";
   created_at: string;
@@ -699,6 +718,14 @@ export interface User {
 /** A user of the list, with what the coverage report holds for them. */
 export interface UserListItem {
   id: string;
+  /**
+   * True for a synthetic (demo) user whose data is generated: created with
+   * `"synthetic": true` or written by the demo-user route. Its records carry
+   * `metadata.synthetic: true` and `synthetic: true`, it is counted apart in the pipeline
+   * summary, its webhook events carry `data.synthetic: true` and its exports are labeled.
+   * Never turns back to false.
+   */
+  synthetic: boolean;
   external_ref: string | null;
   status: "active" | "deleting";
   created_at: string;
@@ -1225,6 +1252,8 @@ export interface Sample {
   was_user_entered?: boolean | null;
   /** Provider fields kept as is, plus timezone (IANA name) when known. */
   metadata: Metadata;
+  /** True for a generated sample of a synthetic (demo) user. */
+  synthetic: boolean;
 }
 
 export interface CategorySample {

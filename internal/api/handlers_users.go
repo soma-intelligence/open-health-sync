@@ -26,10 +26,12 @@ type userJSON struct {
 	// or "learnt" (taken from a device upload).
 	Timezone       *string `json:"timezone"`
 	TimezoneSource *string `json:"timezone_source"`
+	// Synthetic marks a demo user whose data is generated.
+	Synthetic bool `json:"synthetic"`
 }
 
 func toUserJSON(u tenant.User) userJSON {
-	out := userJSON{ID: u.ID, Status: u.Status, CreatedAt: u.CreatedAt.UTC()}
+	out := userJSON{ID: u.ID, Status: u.Status, CreatedAt: u.CreatedAt.UTC(), Synthetic: u.Synthetic}
 	if u.ExternalRef != "" {
 		ref := u.ExternalRef
 		out.ExternalRef = &ref
@@ -45,6 +47,8 @@ type createUserRequest struct {
 	ExternalRef string `json:"external_ref"`
 	// Timezone is an IANA name; null or absent creates the user without one.
 	Timezone *string `json:"timezone"`
+	// Synthetic creates a demo user whose data is generated.
+	Synthetic bool `json:"synthetic"`
 }
 
 // updateUserRequest is the body of PATCH /v1/users/{id}. timezone is the
@@ -94,7 +98,8 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u, err := s.d.Store.CreateUserIn(r.Context(), p.TenantID, req.ExternalRef, zone)
+	u, err := s.d.Store.CreateUserWith(r.Context(), p.TenantID,
+		tenant.NewUser{ExternalRef: req.ExternalRef, Timezone: zone, Synthetic: req.Synthetic})
 	switch {
 	case errors.Is(err, tenant.ErrInvalidTimezone):
 		badRequest(w, invalidTimezone)

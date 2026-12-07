@@ -24,7 +24,7 @@ func (f fakeServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
-const user = `{"id":"3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11","external_ref":null,"status":"active","created_at":"2026-01-10T10:00:00Z","timezone":null,"timezone_source":null}`
+const user = `{"id":"3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11","external_ref":null,"status":"active","created_at":"2026-01-10T10:00:00Z","timezone":null,"timezone_source":null,"synthetic":false}`
 
 func record(t *testing.T, srv fakeServer, method, path, auth string) Call {
 	t.Helper()
@@ -65,7 +65,7 @@ func TestRecorderFlagsUndocumentedField(t *testing.T) {
 
 func TestRecorderAllowsFreeFormMetadata(t *testing.T) {
 	sample := `{"data":[{"id":1,"type":"heart_rate","value":60,"unit":"bpm","start_date":"2026-01-10T10:00:00Z","end_date":null,` +
-		`"provider":"apple_health","source":null,"device":null,"ingested_at":"2026-01-10T10:00:00Z","metadata":{"timezone":"Europe/Paris","anything":{"x":1}}}],"next_cursor":null}`
+		`"provider":"apple_health","source":null,"device":null,"ingested_at":"2026-01-10T10:00:00Z","synthetic":false,"metadata":{"timezone":"Europe/Paris","anything":{"x":1}}}],"next_cursor":null}`
 	c := record(t, func(*http.Request) (int, string, string) { return 200, "application/json", sample },
 		"GET", "/v1/users/3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11/samples?type=heart_rate", "k")
 	assert.Empty(t, c.Problems)

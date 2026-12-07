@@ -97,8 +97,22 @@ func (s *server) exportFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mergePolicy(r, p.TenantID, user, &q)
+	// The export of a synthetic (demo) user is labeled: a header, and a
+	// file name that says so.
+	synthetic, err := read.UserSynthetic(r.Context(), s.d.Pool, p.TenantID, user)
+	if err != nil {
+		internalError(w, r, "api: export", err)
+		return
+	}
+	if synthetic {
+		w.Header().Set(HeaderSynthetic, "true")
+	}
 	write(s, w, r, p.TenantID, user, q, f)
 }
+
+// HeaderSynthetic labels a response whose data is generated: the export of
+// a synthetic (demo) user.
+const HeaderSynthetic = "OHS-Synthetic"
 
 func exportRoute[T any](each eachFunc[T]) func(s *server, w http.ResponseWriter, r *http.Request, tenantID, user uuid.UUID, q read.Query, f export.Format) {
 	return func(s *server, w http.ResponseWriter, r *http.Request, tenantID, user uuid.UUID, q read.Query, f export.Format) {
@@ -107,7 +121,11 @@ func exportRoute[T any](each eachFunc[T]) func(s *server, w http.ResponseWriter,
 		var out *export.Writer[T]
 		begin := func() error {
 			w.Header().Set("Content-Type", f.ContentType())
-			w.Header().Set("Content-Disposition", `attachment; filename="`+r.PathValue("dataset")+"-"+user.String()+"."+string(f)+`"`)
+			name := r.PathValue("dataset") + "-" + user.String() + "." + string(f)
+			if w.Header().Get(HeaderSynthetic) == "true" {
+				name = "synthetic-" + name
+			}
+			w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusOK)
 			var err error

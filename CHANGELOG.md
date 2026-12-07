@@ -9,6 +9,15 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- Synthetic users: `"synthetic": true` on `POST /v1/users`, and the demo user
+  (`ohs demo`, `POST /v1/admin/tenants/{tenant_id}/demo-user`) is marked so. `synthetic` is returned
+  on every user and every sample, and stamped in the `metadata` of the records written for such a
+  user. `GET /v1/pipeline` counts them apart (`users.synthetic`, `data.synthetic_records`) and
+  leaves them out of `users.active`, the records per source, `data.records` and `data.users`.
+  Webhook events about them carry `data.synthetic: true`; their exports carry the header
+  `OHS-Synthetic: true`, a `synthetic-` file name prefix, and CSV and Parquet exports of samples
+  gain a `synthetic` column. Migration 0063 adds `ohs_core.end_users.synthetic` and marks the demo
+  users already created.
 - Server-side import of more health files through the upload routes
   ([how-to](docs/how-to/import-health-export-files.md)): Google Takeout Fit, Health Connect,
   Samsung Health and Garmin export zips, FIT activity and monitoring files, GPX, TCX, CSV

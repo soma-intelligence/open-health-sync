@@ -2606,8 +2606,13 @@ paths:
           description: The file.
           headers:
             Content-Disposition:
-              description: '`attachment; filename="<dataset>-<user id>.<format>"`'
+              description: |
+                `attachment; filename="<dataset>-<user id>.<format>"`, prefixed `synthetic-` for a
+                synthetic (demo) user.
               schema: { type: string }
+            OHS-Synthetic:
+              description: '`true` when the user is a synthetic (demo) user: the data is generated.'
+              schema: { type: string, enum: ["true"] }
           content:
             text/csv:
               schema: { type: string }
@@ -6782,10 +6787,11 @@ components:
         generated_at: { type: string, format: date-time }
         users:
           type: object
-          required: [active, deleting]
+          required: [active, deleting, synthetic]
           properties:
-            active: { type: integer, format: int64 }
+            active: { type: integer, format: int64, description: Active real users (synthetic users left out). }
             deleting: { type: integer, format: int64 }
+            synthetic: { type: integer, format: int64, description: Active synthetic (demo) users. }
         sources:
           type: array
           items: { $ref: "#/components/schemas/PipelineSource" }
@@ -6833,11 +6839,14 @@ components:
           type: object
           description: |
             What the tenant has stored since its first record, whatever the way in (a connection, an
-            app upload, a demo seed), summed from the coverage report of every user. The 24 hour
-            figures of the other stages are activity, not totals.
-          required: [records, users, sources, last_synced_at]
+            app upload), summed from the coverage report of every real user. Synthetic (demo)
+            users are left out of these figures and of each source's `records`; their records
+            are `synthetic_records`. The 24 hour figures of the other stages are activity, not
+            totals.
+          required: [records, users, sources, last_synced_at, synthetic_records]
           properties:
             records: { type: integer, format: int64 }
+            synthetic_records: { type: integer, format: int64, description: Records of synthetic users. }
             users: { type: integer, format: int64, description: Users with at least one record. }
             sources: { type: integer, format: int64, description: Providers with at least one record. }
             last_synced_at:
@@ -7296,6 +7305,10 @@ components:
           description: |
             The user's IANA time zone, such as `Europe/Paris`. Left out or null, the user has
             none until one is set or learnt from a device upload. See `User.timezone`.
+        synthetic:
+          type: boolean
+          default: false
+          description: Creates a synthetic (demo) user, whose data is generated. See `User.synthetic`.
 
     UpdateUserRequest:
       type: object
@@ -7308,9 +7321,17 @@ components:
 
     User:
       type: object
-      required: [id, external_ref, status, created_at, timezone, timezone_source]
+      required: [id, external_ref, status, created_at, timezone, timezone_source, synthetic]
       properties:
         id: { type: string, format: uuid }
+        synthetic:
+          type: boolean
+          description: |
+            True for a synthetic (demo) user whose data is generated: created with
+            `"synthetic": true` or written by the demo-user route. Its records carry
+            `metadata.synthetic: true` and `synthetic: true`, it is counted apart in the pipeline
+            summary, its webhook events carry `data.synthetic: true` and its exports are labeled.
+            Never turns back to false.
         external_ref: { type: [string, "null"] }
         status: { type: string, enum: [active, deleting] }
         created_at: { type: string, format: date-time }
@@ -7888,7 +7909,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Provenance"
         - type: object
-          required: [id, type, value, unit, start_date, end_date, metadata]
+          required: [id, type, value, unit, start_date, end_date, metadata, synthetic]
           properties:
             id: { type: integer, format: int64 }
             type: { type: string, examples: [heart_rate] }
@@ -7904,6 +7925,9 @@ components:
             is_primary_source: { type: [boolean, "null"] }
             was_user_entered: { type: [boolean, "null"] }
             metadata: { $ref: "#/components/schemas/Metadata" }
+            synthetic:
+              type: boolean
+              description: True for a generated sample of a synthetic (demo) user.
 
     CategorySample:
       allOf:

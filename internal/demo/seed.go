@@ -54,6 +54,10 @@ func Seed(ctx context.Context, store *tenant.Store, tenantID uuid.UUID, o SeedOp
 	if err != nil {
 		return SeedResult{}, err
 	}
+	// The user's data is generated: it is a synthetic user from now on.
+	if u, err = store.MarkSynthetic(ctx, tenantID, u.ID); err != nil {
+		return SeedResult{}, err
+	}
 	res := SeedResult{User: u, Created: created}
 	for _, b := range batches {
 		c, err := etl.WriteSynthetic(ctx, store.Pool(), store.Vault(), tenantID, u.ID, b.Provider, b.Records)

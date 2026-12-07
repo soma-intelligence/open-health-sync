@@ -111,6 +111,9 @@ type scope struct {
 	// has none: the zone of the local day of a record whose metadata names
 	// no zone of its own (scope.location).
 	zone *time.Location
+	// synthetic marks a synthetic (demo) user: every record written is
+	// stamped metadata synthetic=true (model.MarkSynthetic).
+	synthetic bool
 }
 
 // capturedAt is the captured_at value of every row of one write: the raw

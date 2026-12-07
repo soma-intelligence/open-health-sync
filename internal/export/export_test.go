@@ -51,10 +51,10 @@ func TestCSV(t *testing.T) {
 	s := samples()
 	got := string(write(t, CSV, s[:1], s[1:]))
 	want := "id,type,value,unit,start_date,end_date,source_name,source_bundle_id,device_model,product_type," +
-		"external_id,is_primary_source,was_user_entered,metadata,provider,source,device,ingested_at\n" +
+		"external_id,is_primary_source,was_user_entered,metadata,synthetic,provider,source,device,ingested_at\n" +
 		`1,heart_rate,61.5,bpm,2026-03-01T07:00:00Z,2026-03-01T07:01:00Z,"'=HYPERLINK(""x"")",,,,ext-1,true,false,` +
-		`"{""zone"":""Europe/Paris""}",apple_health,apple,apple_watch,2026-03-01T09:15:30.25Z` + "\n" +
-		"2,step_count,1200,,2026-03-01T07:00:00Z,,,,,,,,,,oura,,,2026-03-01T09:15:30.25Z\n"
+		`"{""zone"":""Europe/Paris""}",false,apple_health,apple,apple_watch,2026-03-01T09:15:30.25Z` + "\n" +
+		"2,step_count,1200,,2026-03-01T07:00:00Z,,,,,,,,,,false,oura,,,2026-03-01T09:15:30.25Z\n"
 	assert.Equal(t, want, got)
 }
 
@@ -86,7 +86,7 @@ func TestParquet(t *testing.T) {
 	}
 	assert.Equal(t, []string{"id", "type", "value", "unit", "start_date", "end_date", "source_name",
 		"source_bundle_id", "device_model", "product_type", "external_id", "is_primary_source", "was_user_entered",
-		"metadata", "provider", "source", "device", "ingested_at"}, names, "the REST member order")
+		"metadata", "synthetic", "provider", "source", "device", "ingested_at"}, names, "the REST member order")
 	assert.True(t, fields["id"].Required())
 	assert.True(t, fields["unit"].Optional())
 	assert.Equal(t, "TIMESTAMP(isAdjustedToUTC=true,unit=MICROS)", fields["start_date"].Type().LogicalType().String())

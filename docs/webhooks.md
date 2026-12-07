@@ -71,6 +71,9 @@ the REST routes.
 | `share.accessed` | A share link's file was served to a reader | `user_id`, `external_ref`, `share_id` (never the reader's name) |
 | `webhook.test` | You called the test route | `endpoint_id` |
 
+The `data` of an event about a synthetic (demo) user also carries `"synthetic": true`, so a
+receiver can keep generated data apart from real data. The key is absent for a real user.
+
 Events sent by the test route also carry `"test": true` at the top level, next to `type`. A real
 event never has that field. See [Debugging (sandbox)](#debugging-sandbox).
 

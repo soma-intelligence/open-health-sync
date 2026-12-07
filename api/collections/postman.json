@@ -197,7 +197,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"external_ref\": \"example\",\n  \"timezone\": \"example\"\n}",
+              "raw": "{\n  \"external_ref\": \"example\",\n  \"synthetic\": false,\n  \"timezone\": \"example\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

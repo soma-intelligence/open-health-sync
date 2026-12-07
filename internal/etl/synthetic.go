@@ -41,7 +41,9 @@ func WriteSynthetic(ctx context.Context, pool *pgxpool.Pool, v *vault.Vault, ten
 	if mr == nil || mr.IsEmpty() {
 		return Counts{}, nil
 	}
-	sc := scope{tenant: tenant, user: user, provider: provider}
+	// Everything written here is generated: it is marked so whatever the
+	// user's own flag says.
+	sc := scope{tenant: tenant, user: user, provider: provider, synthetic: true}
 	if v != nil {
 		keys, err := v.ForUser(ctx, tenant, user)
 		if errors.Is(err, vault.ErrNoKeys) {

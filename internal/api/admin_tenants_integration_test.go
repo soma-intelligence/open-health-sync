@@ -288,7 +288,7 @@ func TestAdminTenantPipeline(t *testing.T) {
 	delete(viaAdmin, "generated_at")
 	delete(viaOwn, "generated_at")
 	assert.Equal(t, viaOwn, viaAdmin, "the answer the tenant's own key gets")
-	assert.Equal(t, map[string]any{"active": float64(2), "deleting": float64(0)}, viaAdmin["users"])
+	assert.Equal(t, map[string]any{"active": float64(2), "deleting": float64(0), "synthetic": float64(0)}, viaAdmin["users"])
 	assert.Equal(t, float64(1), viaAdmin["processing"].(map[string]any)["parked"])
 
 	var mine map[string]any
@@ -325,7 +325,7 @@ func TestAdminTenantDemoUser(t *testing.T) {
 	assert.ElementsMatch(t, []string{"user", "days", "rows_written", "persona"}, keysOfAny(r.body))
 	var raw map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(r.body, &raw))
-	assert.ElementsMatch(t, []string{"id", "external_ref", "status", "created_at", "timezone", "timezone_source"}, keysOfAny(raw["user"]),
+	assert.ElementsMatch(t, []string{"id", "external_ref", "status", "created_at", "timezone", "timezone_source", "synthetic"}, keysOfAny(raw["user"]),
 		"the user object of POST /v1/users")
 
 	// Readable with the tenant's own key, not with the admin's.

@@ -89,6 +89,17 @@ The data is deterministic: the same `--persona` and `--seed` give the same value
 date. Running the command again adds nothing. Run on a later day, it adds the new days and
 leaves the others.
 
+## Synthetic users
+
+The demo user is a synthetic user: `"synthetic": true` on the user, on each of its samples, and
+in the `metadata` of every record written for it. A user created with `POST /v1/users` and
+`{"synthetic": true}` is one too. A synthetic user is counted apart: `GET /v1/pipeline` leaves it
+out of `users.active`, of the records per source and of `data.records` and `data.users`, and
+counts it in `users.synthetic` and `data.synthetic_records`. Its webhook events carry
+`"synthetic": true` in `data`, and its exports come with the header `OHS-Synthetic: true` and a
+file name that starts with `synthetic-`. The mark is one way: a synthetic user never becomes a
+real one.
+
 ## Flags
 
 | Flag | Default | Meaning |
