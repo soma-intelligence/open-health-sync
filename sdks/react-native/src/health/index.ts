@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // The entry point `open-health-sync-react-native/health`. It is apart from the package's
 // main entry because it imports React Native: the main entry stays usable in Node and in

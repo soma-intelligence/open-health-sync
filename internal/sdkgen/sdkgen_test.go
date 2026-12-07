@@ -144,7 +144,7 @@ func TestPagedOperationsHaveIterators(t *testing.T) {
 	}
 }
 
-func TestGeneratedFilesAreAGPL(t *testing.T) {
+func TestGeneratedFilesAreApache(t *testing.T) {
 	files, err := Generate(root)
 	if err != nil {
 		t.Fatal(err)
@@ -153,9 +153,9 @@ func TestGeneratedFilesAreAGPL(t *testing.T) {
 		if strings.HasSuffix(p, ".json") {
 			continue
 		}
-		if !bytes.HasPrefix(content, []byte("// SPDX-License-Identifier: AGPL-3.0-only")) &&
-			!bytes.HasPrefix(content, []byte("# SPDX-License-Identifier: AGPL-3.0-only")) {
-			t.Errorf("%s does not start with the AGPL-3.0-only header", p)
+		if !bytes.HasPrefix(content, []byte("// SPDX-License-Identifier: Apache-2.0")) &&
+			!bytes.HasPrefix(content, []byte("# SPDX-License-Identifier: Apache-2.0")) {
+			t.Errorf("%s does not start with the Apache-2.0 header", p)
 		}
 		if bytes.ContainsRune(content, 0x2014) {
 			t.Errorf("%s holds an em dash", p)

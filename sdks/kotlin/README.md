@@ -19,4 +19,4 @@ The Health Connect module needs JDK 17 and an Android SDK (`ANDROID_HOME`, `ANDR
 or `sdk.dir` in `local.properties`) with platform 36. Without one it is left out of the build
 and the client builds alone; `-Pohs.android=false` leaves it out on purpose.
 
-Guide: [docs/sdks/kotlin.md](../../docs/sdks/kotlin.md). Licence: AGPL-3.0-only, like the server ([LICENSE](../../LICENSE)).
+Guide: [docs/sdks/kotlin.md](../../docs/sdks/kotlin.md). Licence: Apache-2.0 ([LICENSE](LICENSE)); the server is AGPL-3.0-only.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 /// Reads HealthKit on iOS and Health Connect on Android and uploads what
 /// changed to an Open Health Sync server.

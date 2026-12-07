@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 name: open_health_sync
 description: >-
   Dart client for the Open Health Sync REST API, for Flutter apps (iOS, Android,
-  desktop, web) and Dart servers. License AGPL-3.0-only.
+  desktop, web) and Dart servers. License Apache-2.0.
 version: 0.1.0
 publish_to: none
 repository: https://github.com/soma-intelligence/open-health-sync

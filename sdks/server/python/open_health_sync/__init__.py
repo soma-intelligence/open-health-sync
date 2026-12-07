@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """The server-side Python SDK of Open Health Sync.
 
 client.py and models.py are generated from api/openapi.yaml (make sdk); webhooks.py and

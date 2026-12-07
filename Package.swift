@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 import PackageDescription
 
@@ -8,6 +8,8 @@ import PackageDescription
 // The sources stay in sdks/swift, whose own Package.swift is the one to develop and test
 // the SDK with (`cd sdks/swift && swift test`); this manifest only exposes its libraries.
 // Keep the platforms, products and targets of the two files the same.
+// The SDK is Apache-2.0 (sdks/swift/LICENSE); the server in the rest of this repository is
+// AGPL-3.0-only.
 let package = Package(
     name: "OpenHealthSync",
     platforms: [

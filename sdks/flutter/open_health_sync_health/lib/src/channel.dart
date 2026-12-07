@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 /// The names shared with the native sides
 /// (`OpenHealthSyncHealthPlugin.kt` and `OpenHealthSyncHealthPlugin.swift`).
