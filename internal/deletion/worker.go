@@ -271,6 +271,11 @@ func (w *Worker) run(ctx context.Context, j job) (bool, error) {
 	if err := w.raw.DeletePrefix(ctx, fmt.Sprintf("raw/%s/%s/", j.tenant, j.user)); err != nil {
 		return false, fmt.Errorf("delete raw files: %w", err)
 	}
+	// The chunks of the user's uploads (uploads.UserPrefix; spelled out
+	// here, as package uploads imports collect, which imports this one).
+	if err := w.raw.DeletePrefix(ctx, fmt.Sprintf("uploads/%s/%s/", j.tenant, j.user)); err != nil {
+		return false, fmt.Errorf("delete upload chunks: %w", err)
+	}
 
 	tx, err := w.pool.Begin(ctx)
 	if err != nil {
