@@ -37,6 +37,10 @@ var (
 	errForbidden = errors.New("fitbit: access to this data type is forbidden")
 	// errNotFound is an HTTP 404.
 	errNotFound = errors.New("fitbit: not found")
+	// errUnsupported is an HTTP 400 INVALID_ARGUMENT with the reason
+	// UNSUPPORTED_DATA_TYPE_ACTION: Google knows the data type but does not
+	// serve dataPoints.list for it to this user (floors, #295).
+	errUnsupported = errors.New("fitbit: data type not served for this user")
 	// errServer is an HTTP 5xx that outlasted the retries.
 	errServer = errors.New("fitbit: server error")
 	// errTooLarge is an answer over maxResponseBytes.
@@ -99,6 +103,9 @@ func parseAPIError(code int, body []byte) *apiError {
 // notLinked reports an ACCOUNT_NOT_LINKED answer.
 func (e *apiError) notLinked() bool { return e.Reason == "ACCOUNT_NOT_LINKED" }
 
+// unsupported reports an UNSUPPORTED_DATA_TYPE_ACTION answer.
+func (e *apiError) unsupported() bool { return e.Reason == "UNSUPPORTED_DATA_TYPE_ACTION" }
+
 // retryableStatus reports a server error worth asking again. 504 is not one:
 // Google asks for backoff on it, so it is treated as a rate limit.
 func retryableStatus(code int) bool {
@@ -112,7 +119,8 @@ func retryableStatus(code int) bool {
 // get sends one GET to path with params and decodes the JSON answer into out.
 //
 // HTTP 401 gives errUnauthorized, 403 errForbidden, 404 errNotFound, an
-// ACCOUNT_NOT_LINKED answer ErrAccountNotLinked, and 429 or 504 a
+// ACCOUNT_NOT_LINKED answer ErrAccountNotLinked, an
+// UNSUPPORTED_DATA_TYPE_ACTION answer errUnsupported, and 429 or 504 a
 // *connector.RateLimitError (Google asks for exponential backoff on both).
 // Transport errors and 500, 502, 503 are retried on a doubling, jittered
 // ladder from retryBase.
@@ -188,6 +196,8 @@ func (c *Connector) get(ctx context.Context, token, path string, params url.Valu
 			switch {
 			case ae.notLinked():
 				return fmt.Errorf("%w: %w", ErrAccountNotLinked, ae)
+			case ae.unsupported():
+				return fmt.Errorf("%w: %w", errUnsupported, ae)
 			case code == http.StatusForbidden:
 				return fmt.Errorf("%w: %w", errForbidden, ae)
 			case code == http.StatusNotFound:

@@ -393,7 +393,14 @@ func TestGlucose(t *testing.T) {
 		assert.Equal(t, "interstitial_fluid", s.Metadata["specimen"])
 		_, loc := s.Metadata["sample_location"]
 		assert.False(t, loc, "location 15 is not available")
-		assert.Equal(t, []string{"device_battery_low", "result_higher_than_device_range"}, s.Metadata["sensor_status"])
+		assert.Equal(t, []string{"device_battery_low", "result_lower_than_device_range"}, s.Metadata["sensor_status"])
+	})
+	t.Run("sensor status, result above the device range", func(t *testing.T) {
+		// Glucose Measurement, Sensor Status Annunciation: bit 5 is a result
+		// higher than the device can process, bit 6 one lower.
+		v := cat([]byte{0x02 | 0x08}, le16(9), dt(2026, 10, 16, 7, 0, 0), sf(600, -5), []byte{0x11}, le16(0x0020))
+		s := mapLine(t, "2a18", v).QuantitySamples[0]
+		assert.Equal(t, []string{"result_higher_than_device_range"}, s.Metadata["sensor_status"])
 	})
 	t.Run("control solution", func(t *testing.T) {
 		v := cat([]byte{0x02}, le16(8), dt(2026, 10, 16, 7, 0, 0), sf(110, -5), []byte{0x1A})
