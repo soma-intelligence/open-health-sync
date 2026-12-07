@@ -1134,6 +1134,16 @@ a.ohs-tile:hover {
   font: var(--op-text-body);
   text-align: center;
 }
+.ohs-search-empty p {
+  margin: 0;
+}
+.ohs-search-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--op-s2);
+  margin-top: var(--op-s4);
+}
 .ohs-search-hit {
   display: flex;
   align-items: flex-start;
@@ -1291,6 +1301,14 @@ a.ohs-tile:hover {
 .ohs-copy-btn svg {
   width: 16px;
   height: 16px;
+}
+.ohs-copy-failed {
+  margin-left: auto;
+  color: var(--op-bad);
+  font: var(--op-text-small);
+}
+.ohs-copy-failed + .ohs-copy-btn {
+  margin-left: 0;
 }
 /* request and response wrap instead of hiding the end of a long URL or token behind a scroll */
 .ohs-code-panel figure.shiki :is(pre, code, .line) {
