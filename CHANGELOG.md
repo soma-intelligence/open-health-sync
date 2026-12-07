@@ -281,6 +281,10 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- A Health Connect record that its app deletes and inserts again is stored again. Health Connect gives
+  it its old id (the Fitbit app rewrites sleep sessions this way), and the tombstone of the first
+  deletion held back every later copy. A tombstone now carries the time its deletion was captured,
+  a later deletion moves it forward, and only copies modified up to it are skipped.
 - A `SupersedeMoved` sample (a Health Connect record whose start moved) whose stored copy sits in a
   compressed chunk no longer fails its upload. The supersede step ran a `DELETE` with no time bound on
   `external_id`, which is not a segmentby or orderby column, so TimescaleDB decompressed every batch of

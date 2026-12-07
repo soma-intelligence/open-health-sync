@@ -16,23 +16,24 @@ import (
 // user, and the ones that pick a provider record name its provider and id.
 func TestDeletionStatementsScopedToTenantAndUser(t *testing.T) {
 	all := map[string]string{
-		"deletionTombstone":  deletionTombstone,
-		"deletionSleep":      deletionSleep,
-		"deletionPhases":     deletionPhases,
-		"deletionWorkout":    deletionWorkout,
-		"deletionRoutes":     deletionRoutes,
-		"deletionTracks":     deletionTracks,
-		"deletionRouteBlobs": deletionRouteBlobs,
-		"deletionSamples":    deletionSamples,
-		"deletionCategory":   deletionCategory,
-		"deletionNutrition":  deletionNutrition,
-		"tombstonesAny":      tombstonesAny,
-		"tombstonesOf":       tombstonesOf,
+		"deletionTombstone":      deletionTombstone,
+		"deletionTombstoneLater": deletionTombstoneLater,
+		"deletionSleep":          deletionSleep,
+		"deletionPhases":         deletionPhases,
+		"deletionWorkout":        deletionWorkout,
+		"deletionRoutes":         deletionRoutes,
+		"deletionTracks":         deletionTracks,
+		"deletionRouteBlobs":     deletionRouteBlobs,
+		"deletionSamples":        deletionSamples,
+		"deletionCategory":       deletionCategory,
+		"deletionNutrition":      deletionNutrition,
+		"tombstonesAny":          tombstonesAny,
+		"tombstonesOf":           tombstonesOf,
 	}
 	for name, q := range all {
 		if name == "deletionTombstone" {
-			assert.Contains(t, q, "(tenant_id, user_id, provider, external_id)", name)
-			assert.Contains(t, q, "VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING", name)
+			assert.Contains(t, q, "(tenant_id, user_id, provider, external_id, deleted_at)", name)
+			assert.Contains(t, q, "VALUES ($1, $2, $3, $4, coalesce($5::timestamptz, now())) ON CONFLICT DO NOTHING", name)
 			continue
 		}
 		assert.Contains(t, q, "tenant_id = $1 AND user_id = $2", name)
@@ -87,7 +88,7 @@ func TestSampleRecordIDs(t *testing.T) {
 // the family left, unstamped children go too. Other records stay.
 func TestDropTombstonedRecords(t *testing.T) {
 	dead := map[string]bool{"sleep-1": true, "w-1": true, "cat-1": true}
-	isDead := func(_, id string) bool { return dead[id] }
+	isDead := func(_, id string, _ map[string]any) bool { return dead[id] }
 	acc := &model.MapResult{
 		SleepSessions: []model.SleepSession{{ExternalID: "sleep-1", ContentHash: "s1"}, {ExternalID: "sleep-2", ContentHash: "s2"}},
 		SleepPhases: []model.SleepPhase{
@@ -157,7 +158,23 @@ func TestDropTombstonedSummaries(t *testing.T) {
 		{RecordID: "s-1_recovery"}, {RecordID: "s-2_recovery"}, {RecordID: "s-3_recovery"}, {},
 	}}
 	c := Counts{}
-	dropTombstonedRecords(acc, func(_, id string) bool { return dead[id] }, c)
+	dropTombstonedRecords(acc, func(_, id string, _ map[string]any) bool { return dead[id] }, c)
 	assert.Equal(t, []model.DailySummary{{RecordID: "s-3_recovery"}, {}}, acc.DailySummaries)
 	assert.Equal(t, TableCount{Skipped: 2}, c[tDaily])
+}
+
+// A copy the source modified after the tombstone is a new version of the
+// record; a copy with no modification time, or one modified up to the
+// tombstone, is not.
+func TestModifiedAfter(t *testing.T) {
+	at := time.Date(2026, 11, 23, 6, 25, 8, 0, time.UTC)
+	md := func(v any) map[string]any { return map[string]any{model.MetadataSourceModified: v} }
+	assert.True(t, modifiedAfter(md("2026-11-23T09:54:58.621Z"), at))
+	assert.True(t, modifiedAfter(md("2026-11-23T07:25:09+01:00"), at), "an offset is honoured")
+	assert.False(t, modifiedAfter(md("2026-11-23T06:09:29.881Z"), at))
+	assert.False(t, modifiedAfter(md("2026-11-23T06:25:08Z"), at), "the same instant is not after")
+	assert.False(t, modifiedAfter(md("yesterday"), at))
+	assert.False(t, modifiedAfter(md(42), at))
+	assert.False(t, modifiedAfter(map[string]any{}, at))
+	assert.False(t, modifiedAfter(nil, at))
 }
