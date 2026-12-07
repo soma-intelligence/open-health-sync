@@ -187,6 +187,8 @@ var registry = []Setting{
 	withNote(intSetting("OHS_INGEST_TENANT_CONCURRENCY", "Uploads per tenant", "Ingest", "The share of the concurrent uploads one tenant is sure to get, at most the number of concurrent uploads.", "", 1, math.MaxInt, ApplyRestart),
 		"half of OHS_INGEST_CONCURRENCY, rounded up"),
 	intSetting("OHS_INGEST_MAX_DECOMPRESSED_MIB", "Upload expansion cap (MiB)", "Ingest", "How far one uploaded part may expand, in MiB.", strconv.Itoa(DefaultIngestMaxDecompressedMiB), 1, MaxIngestMaxDecompressedMiB, ApplyRestart),
+	intSetting("OHS_UPLOAD_MAX_MIB", "Largest file upload (MiB)", "Ingest", "The largest file one resumable upload may hold, such as an Apple Health export.zip, in MiB.", strconv.Itoa(DefaultUploadMaxMiB), 1, math.MaxInt32, ApplyRestart),
+	intSetting("OHS_UPLOAD_EXPIRY_HOURS", "Unfinished upload expiry (hours)", "Ingest", "How long an unfinished file upload is kept after its last chunk, in hours; then its chunks are deleted.", strconv.Itoa(DefaultUploadExpiryHours), 1, MaxUploadExpiryHours, ApplyRestart),
 
 	// Sync
 	intSetting("OHS_PULLS_PER_PROVIDER", "Pulls per provider", "Sync", "Pulls of one provider running at once, across every collect instance.", "4", 1, math.MaxInt, ApplyRestart),
