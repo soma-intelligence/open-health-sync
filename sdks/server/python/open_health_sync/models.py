@@ -38,7 +38,8 @@ UploadFormat = Literal["apple_health", "google_takeout", "health_connect", "sams
 
 # `data.written`: a sync wrote new or changed records. `data.deleted`: records the
 # provider deleted were removed. `data.erased`: everything a user held from one provider
-# was erased on your request. `user.deleted`: a user and all their data were erased.
+# was erased on your request. `user.deleted`: a user was deleted; `data.mode` is `unlink`
+# (their health data was kept under a random subject id) or `erase` (it was erased too).
 # `connection.needs_reauth`: a provider refused the user's grant; the user must connect again.
 # `connection.broken`: a connection stopped syncing; `reason` says why and `action` what fixes
 # it (`reconnect`: send the user through the connect flow; `wait`: it resumes by itself).
@@ -876,7 +877,12 @@ class DeletionJob(TypedDict):
     user_id: str
     # The provider whose data the job erases; null when it deletes the whole user.
     provider: Optional[str]
-    # done once every raw file and row of the user (or of the user and provider) is deleted.
+    # For a whole user, `unlink` (the data was kept under a random subject id) or `erase`.
+    # Null for a provider's data, which is always erased.
+    mode: Optional[Literal["unlink", "erase"]]
+    # done once the user is gone: with `unlink`, their data moved to the subject and the
+    # rest deleted; with `erase`, every raw file and row of the user (or of the user and
+    # provider) deleted.
     status: Literal["pending", "running", "done", "failed"]
     created_at: str
     finished_at: Optional[str]
@@ -2616,6 +2622,8 @@ class ListUsersResponse(TypedDict):
 
 class DeleteUserResponse(TypedDict):
     job_id: str
+    # The mode of the job, the one asked or that of the unfinished job already queued.
+    mode: Literal["unlink", "erase"]
 
 
 class ListWebhooksResponse(TypedDict):

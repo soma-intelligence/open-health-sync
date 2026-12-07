@@ -36,10 +36,13 @@ func knownProvider(slug string) bool {
 }
 
 type deletionJob struct {
-	JobID      uuid.UUID  `json:"job_id"`
-	UserID     uuid.UUID  `json:"user_id"`
-	Provider   *string    `json:"provider"` // null: the whole user
-	Status     string     `json:"status"`   // pending, running, done or failed
+	JobID    uuid.UUID `json:"job_id"`
+	UserID   uuid.UUID `json:"user_id"`
+	Provider *string   `json:"provider"` // null: the whole user
+	// Mode is unlink or erase for the whole user, null for a provider's
+	// data (always erased).
+	Mode       *string    `json:"mode"`
+	Status     string     `json:"status"` // pending, running, done or failed
 	CreatedAt  time.Time  `json:"created_at"`
 	FinishedAt *time.Time `json:"finished_at"`
 }
@@ -58,9 +61,10 @@ func (s *server) getDeletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var j deletionJob
-	err = s.d.Pool.QueryRow(r.Context(), `SELECT id, user_id, provider, status, created_at, finished_at
+	err = s.d.Pool.QueryRow(r.Context(), `SELECT id, user_id, provider, CASE WHEN provider IS NULL THEN mode END,
+			status, created_at, finished_at
 		FROM ohs_core.deletion_jobs WHERE tenant_id = $1 AND id = $2`, p.TenantID, id).
-		Scan(&j.JobID, &j.UserID, &j.Provider, &j.Status, &j.CreatedAt, &j.FinishedAt)
+		Scan(&j.JobID, &j.UserID, &j.Provider, &j.Mode, &j.Status, &j.CreatedAt, &j.FinishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		notFound(w, "deletion job")
 		return

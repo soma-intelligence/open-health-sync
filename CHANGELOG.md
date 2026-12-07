@@ -9,6 +9,14 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- Deleting a user unlinks by default ([deleting a person](docs/deletion-unlink.md)):
+  `DELETE /v1/users/{id}` removes the user row, identifiers, tokens, connections, consents,
+  uploads, sync history, time tags and rejected records, and moves the health records, coverage
+  summary and raw payloads to a new random subject id, re-sealed under the subject's own keys
+  before the user's keys are destroyed. Nothing stored links the subject back once the job is
+  done. `?mode=erase` keeps the full erasure. The 202 answer and `GET /v1/deletions/{job_id}`
+  return `mode`; `user.deleted` webhooks carry `data.mode`. Migration 0064 adds
+  `deletion_jobs.mode` and `subject_id` and the `unlinked` user status.
 - Synthetic users: `"synthetic": true` on `POST /v1/users`, and the demo user
   (`ohs demo`, `POST /v1/admin/tenants/{tenant_id}/demo-user`) is marked so. `synthetic` is returned
   on every user and every sample, and stamped in the `metadata` of the records written for such a

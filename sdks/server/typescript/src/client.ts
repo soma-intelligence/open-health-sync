@@ -252,6 +252,12 @@ export interface ListUsersParams {
   limit?: number;
 }
 
+/** Query and header parameters of {@link OpenHealthSync.deleteUser}. */
+export interface DeleteUserParams {
+  /** `unlink` (default): keep the health data under a random subject id. `erase`: delete it too. */
+  mode?: "unlink" | "erase";
+}
+
 /** Query and header parameters of {@link OpenHealthSync.listWebhookDeliveries}. */
 export interface ListWebhookDeliveriesParams {
   status?: "pending" | "running" | "done" | "parked";
@@ -946,20 +952,42 @@ export class OpenHealthSync {
   }
 
   /**
-   * Hard-delete an end user.
+   * Delete an end user.
    *
    * `DELETE /v1/users/{id}`
    *
    * The user's status becomes `deleting` at once: reads of their data return 404 and
    * the user's tokens stop working, so uploads get 401 (410 only for an upload whose
-   * token was accepted just before). A background job then revokes provider connections (best effort),
-   * deletes the user's raw files and every row of the user, then the user.
+   * token was accepted just before). A background job then finishes the deletion;
    * `GET /v1/deletions/{job_id}` tells when it is done.
+   *
+   * `mode=unlink` (the default) deletes the person and keeps their health data without
+   * them: the user row, `external_ref`, time zone, tokens, provider connections (revoked
+   * best effort), consents, uploads, sync history, time tags, rejected records and the
+   * user's vault keys are deleted. The health records, the coverage summary and the raw
+   * provider payloads move to a new random subject id that is never returned and that
+   * nothing stored links back to the user; they are sealed again under the subject's keys
+   * before the user's keys are destroyed. The data then no longer answers to the user id
+   * on any route. It is pseudonymous, not anonymous: see `docs/deletion-unlink.md`.
+   *
+   * `mode=erase` deletes the user's raw files and every row of the user too, then the
+   * user, as before.
+   *
+   * Asking again while the job is unfinished returns the same job in the mode it was
+   * queued with. Either mode ends with a `user.deleted` webhook whose `data.mode` says
+   * which ran.
    */
-  deleteUser(userId: string, options?: RequestOptions): Promise<DeleteUserResponse> {
+  deleteUser(
+    userId: string,
+    params: DeleteUserParams = {},
+    options?: RequestOptions,
+  ): Promise<DeleteUserResponse> {
     return this.#request<DeleteUserResponse>({
       method: "DELETE",
       path: `/v1/users/${encode(userId)}`,
+      query: {
+        mode: params.mode,
+      },
       expect: "json",
       options,
     });

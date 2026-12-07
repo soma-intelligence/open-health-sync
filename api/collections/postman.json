@@ -308,10 +308,10 @@
           }
         },
         {
-          "name": "Hard-delete an end user",
+          "name": "Delete an end user",
           "request": {
             "method": "DELETE",
-            "description": "Hard-delete an end user.\n\n`DELETE /v1/users/{id}`\n\nThe user's status becomes `deleting` at once: reads of their data return 404 and\nthe user's tokens stop working, so uploads get 401 (410 only for an upload whose\ntoken was accepted just before). A background job then revokes provider connections (best effort),\ndeletes the user's raw files and every row of the user, then the user.\n`GET /v1/deletions/{job_id}` tells when it is done.",
+            "description": "Delete an end user.\n\n`DELETE /v1/users/{id}`\n\nThe user's status becomes `deleting` at once: reads of their data return 404 and\nthe user's tokens stop working, so uploads get 401 (410 only for an upload whose\ntoken was accepted just before). A background job then finishes the deletion;\n`GET /v1/deletions/{job_id}` tells when it is done.\n\n`mode=unlink` (the default) deletes the person and keeps their health data without\nthem: the user row, `external_ref`, time zone, tokens, provider connections (revoked\nbest effort), consents, uploads, sync history, time tags, rejected records and the\nuser's vault keys are deleted. The health records, the coverage summary and the raw\nprovider payloads move to a new random subject id that is never returned and that\nnothing stored links back to the user; they are sealed again under the subject's keys\nbefore the user's keys are destroyed. The data then no longer answers to the user id\non any route. It is pseudonymous, not anonymous: see `docs/deletion-unlink.md`.\n\n`mode=erase` deletes the user's raw files and every row of the user too, then the\nuser, as before.\n\nAsking again while the job is unfinished returns the same job in the mode it was\nqueued with. Either mode ends with a `user.deleted` webhook whose `data.mode` says\nwhich ran.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id",
@@ -322,6 +322,14 @@
                 "v1",
                 "users",
                 ":id"
+              ],
+              "query": [
+                {
+                  "key": "mode",
+                  "value": "unlink",
+                  "description": "`unlink` (default): keep the health data under a random subject id. `erase`: delete it too.",
+                  "disabled": true
+                }
               ],
               "variable": [
                 {

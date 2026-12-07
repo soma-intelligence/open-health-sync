@@ -103,9 +103,11 @@ expire.
   `vault.open_failed` and `ohs_vault_open_failures_total`.
 - **Guessable hashes.** Dedup hashes and source group keys are HMAC-SHA-256 under the user's index
   key, so a dump holds no plain SHA-256 of a heart rate to guess back.
-- **Erasure.** Deleting a user first deletes their keys and evicts them from every process's
-  cache, in its own committed transaction; whatever the deletion has not removed yet (rows,
-  objects, a crash half way) no longer opens.
+- **Erasure.** Deleting a user deletes their keys and evicts them from every process's cache, in
+  its own committed transaction; whatever the deletion has not removed yet (rows, objects, a
+  crash half way) no longer opens. An erase does this first. An unlink (the default) first
+  re-seals the data it keeps under a random subject's keys, then shreds the person's
+  ([deleting a person](deletion-unlink.md)).
 - **Backups.** A backup taken before an erasure still holds that user's data for whoever has the
   root key: expire backups, or rotate the root key (`ohs vault rotate root`) and destroy the
   previous version.

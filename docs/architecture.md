@@ -154,5 +154,7 @@ connector needs none. See [writing-a-connector.md](writing-a-connector.md).
 - **Re-authorization.** A refused refresh token marks the connection `needs_reauth`, visible in
   the API.
 - **Retention.** `OHS_RETENTION_DAYS` prunes old rows and raw files; 0 keeps everything.
-- **Deletion.** `DELETE /v1/users/{id}` is a hard delete of raw files and rows, run by a
-  background worker that survives restarts.
+- **Deletion.** `DELETE /v1/users/{id}` deletes the person and, by default, moves their health
+  data to a random subject id re-sealed under the subject's keys (`mode=unlink`); `mode=erase`
+  is a hard delete of raw files and rows. A background worker that survives restarts runs it
+  ([deleting a person](deletion-unlink.md)).

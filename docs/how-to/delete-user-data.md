@@ -1,8 +1,9 @@
 # Delete a user's health data (erasure and data portability)
 
-To erase a user in Open Health Sync, call `DELETE /v1/users/{id}`: it answers 202 with a
-`job_id`, cuts the user's access at once, and a background job removes their raw files, every
-record and the user. To hand a person their data first, `GET /v1/users/{id}/archive` streams
+To delete a user in Open Health Sync, call `DELETE /v1/users/{id}`: it answers 202 with a
+`job_id`, cuts the user's access at once, and a background job removes the user. By default
+(`mode=unlink`) their health data is kept under a random subject id with no link back to them;
+`?mode=erase` removes their raw files and every record too. To hand a person their data first, `GET /v1/users/{id}/archive` streams
 everything the instance holds about them as one zip file. Both calls help an operator answer
 erasure and portability requests.
 
@@ -41,14 +42,19 @@ longer than needed. Details: [complete user archive](../exports.md#complete-user
 ## 3. Erase the user
 
 ```sh
-curl -s -X DELETE "$OHS_URL/v1/users/$OHS_USER" -H "Authorization: Bearer $OHS_KEY"
-# 202 {"job_id": "..."}
+curl -s -X DELETE "$OHS_URL/v1/users/$OHS_USER?mode=erase" -H "Authorization: Bearer $OHS_KEY"
+# 202 {"job_id": "...", "mode": "erase"}
 ```
 
 The user's status becomes `deleting` at once: reads return 404 and the user's tokens stop
 working. The job then revokes provider connections (best effort), deletes the raw files and every
 row, then the user. Consent, its history and queued purges go with it, and so do the user's share
 links and their access history.
+
+Without `mode`, the deletion unlinks: the person, their identifiers, tokens, connections and sync
+history go, and their health records and raw payloads stay under a random subject id. That data
+is pseudonymous, still personal data under GDPR: an erasure request needs `mode=erase`. See
+[deleting a person](../deletion-unlink.md).
 
 Poll the job until `status` is `done` (`pending`, `running`, `done` or `failed`):
 

@@ -59,7 +59,7 @@ the REST routes.
 | `data.written` | A sync or an upload wrote new or changed records | `user_id`, `external_ref`, `provider`, `records` (rows per table), `types`, `first_day`, `last_day` |
 | `data.deleted` | Records the provider deleted were removed | `user_id`, `external_ref`, `provider`, `records_deleted` |
 | `data.erased` | The erasure of a user's data from one provider finished (a disconnect with `delete_data=true`, or `DELETE /v1/users/{id}/data/{provider}`) | `user_id`, `external_ref`, `provider`, `job_id` |
-| `user.deleted` | A user's erasure finished | `user_id`, `external_ref` |
+| `user.deleted` | A user's deletion finished ([unlink or erase](deletion-unlink.md)) | `user_id`, `external_ref`, `mode` (`unlink` or `erase`) |
 | `consent.granted` | Categories of a source were granted ([consent](consent.md)) | `user_id`, `external_ref`, `provider`, `categories` |
 | `consent.revoked` | Categories of a source were revoked; their stored records are being deleted | `user_id`, `external_ref`, `provider`, `categories` |
 | `connection.needs_reauth` | The provider refused the user's grant; nothing syncs until they connect again | `user_id`, `external_ref`, `provider` |

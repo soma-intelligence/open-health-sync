@@ -198,11 +198,15 @@ Sleep, Suunto): the daily totals take the sample's zone, then the user's, then U
 - The `tz` parameter of `samples/stats` does not default to it: without `tz` the intervals are
   UTC days, as before.
 
-`DELETE /v1/users/{id}` answers 202 with a `job_id`. The user's status becomes `deleting` at
-once: reads return 404 and the user's tokens stop working, so uploads get 401 (410 only for an
-upload whose token was accepted just before the deletion started). A stored `Idempotency-Key`
-response that created the user is deleted with them. A background job then revokes provider connections (best
-effort), deletes the user's raw files and every row, then the user.
+`DELETE /v1/users/{id}` answers 202 with a `job_id` and the `mode` of the job. The user's status
+becomes `deleting` at once: reads return 404 and the user's tokens stop working, so uploads get
+401 (410 only for an upload whose token was accepted just before the deletion started). A stored
+`Idempotency-Key` response that created the user is deleted with them. A background job then
+revokes provider connections (best effort) and deletes the user. With `mode=unlink`, the default,
+their health records and raw payloads move to a new random subject id that nothing links back to
+them, and everything else of theirs is deleted; with `mode=erase` their raw files and every row
+are deleted too. See [deleting a person](deletion-unlink.md) for what each mode keeps and what
+unlinked data still is under GDPR and HIPAA.
 
 `GET /v1/deletions/{job_id}` reads that job with the same tenant key (another tenant's job is a
 404). Poll it until `status` is `done`:
@@ -218,6 +222,7 @@ effort), deletes the user's raw files and every row, then the user.
 ```
 
 `status` is `pending`, `running`, `done` or `failed`; `finished_at` is null until the job ends.
+`mode` is `unlink` or `erase` for a user deletion, null for one provider's data.
 `provider` is null for a user deletion and names the provider for the erasure of one provider's
 data (below).
 

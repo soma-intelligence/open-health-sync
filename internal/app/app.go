@@ -379,10 +379,12 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 				etl.WithRowsWritten(workerMetrics.ETLRows))
 			goRole("etl "+tier, func() error { return w.Run(ctx) })
 		}
-		// The user's keys are shredded first, then provider grants are
-		// revoked best effort before the user's rows go. A deletion cut
-		// short by shutdown stays pending for the next start.
-		dw := deletion.NewWorker(pool, raw, collectDeps).WithVault(keyVault).WithShutdownGrace(opts.grace).
+		// An unlink first moves the person's data to a random subject,
+		// sealing it again under the subject's keys (etl.Sealer). Then the
+		// user's keys are shredded, provider grants are revoked best effort
+		// and the user's rows go. A deletion cut short by shutdown stays
+		// pending for the next start.
+		dw := deletion.NewWorker(pool, raw, collectDeps).WithVault(keyVault).WithRows(etl.Sealer{}).WithShutdownGrace(opts.grace).
 			WithHeartbeat(loops.Loop(loopDeletion, deletionPollEvery))
 		goRole("deletion", func() error { return dw.Run(ctx) })
 		// Records of a category whose consent was revoked are purged here.

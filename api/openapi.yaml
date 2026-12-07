@@ -267,13 +267,34 @@ paths:
       tags: [users]
       operationId: deleteUser
       x-required-scope: "data:delete"
-      summary: Hard-delete an end user
+      summary: Delete an end user
       description: |
         The user's status becomes `deleting` at once: reads of their data return 404 and
         the user's tokens stop working, so uploads get 401 (410 only for an upload whose
-        token was accepted just before). A background job then revokes provider connections (best effort),
-        deletes the user's raw files and every row of the user, then the user.
+        token was accepted just before). A background job then finishes the deletion;
         `GET /v1/deletions/{job_id}` tells when it is done.
+
+        `mode=unlink` (the default) deletes the person and keeps their health data without
+        them: the user row, `external_ref`, time zone, tokens, provider connections (revoked
+        best effort), consents, uploads, sync history, time tags, rejected records and the
+        user's vault keys are deleted. The health records, the coverage summary and the raw
+        provider payloads move to a new random subject id that is never returned and that
+        nothing stored links back to the user; they are sealed again under the subject's keys
+        before the user's keys are destroyed. The data then no longer answers to the user id
+        on any route. It is pseudonymous, not anonymous: see `docs/deletion-unlink.md`.
+
+        `mode=erase` deletes the user's raw files and every row of the user too, then the
+        user, as before.
+
+        Asking again while the job is unfinished returns the same job in the mode it was
+        queued with. Either mode ends with a `user.deleted` webhook whose `data.mode` says
+        which ran.
+      parameters:
+        - name: mode
+          in: query
+          required: false
+          description: "`unlink` (default): keep the health data under a random subject id. `erase`: delete it too."
+          schema: { type: string, enum: [unlink, erase], default: unlink }
       responses:
         "202":
           description: Deletion accepted.
@@ -281,9 +302,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [job_id]
+                required: [job_id, mode]
                 properties:
                   job_id: { type: string, format: uuid }
+                  mode:
+                    type: string
+                    enum: [unlink, erase]
+                    description: The mode of the job, the one asked or that of the unfinished job already queued.
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -7515,17 +7541,26 @@ components:
 
     DeletionJob:
       type: object
-      required: [job_id, user_id, provider, status, created_at, finished_at]
+      required: [job_id, user_id, provider, mode, status, created_at, finished_at]
       properties:
         job_id: { type: string, format: uuid }
         user_id: { type: string, format: uuid }
         provider:
           type: [string, "null"]
           description: The provider whose data the job erases; null when it deletes the whole user.
+        mode:
+          type: [string, "null"]
+          enum: [unlink, erase, null]
+          description: |
+            For a whole user, `unlink` (the data was kept under a random subject id) or `erase`.
+            Null for a provider's data, which is always erased.
         status:
           type: string
           enum: [pending, running, done, failed]
-          description: done once every raw file and row of the user (or of the user and provider) is deleted.
+          description: |
+            done once the user is gone: with `unlink`, their data moved to the subject and the
+            rest deleted; with `erase`, every raw file and row of the user (or of the user and
+            provider) deleted.
         created_at: { type: string, format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
 
@@ -7568,7 +7603,8 @@ components:
       description: |
         `data.written`: a sync wrote new or changed records. `data.deleted`: records the
         provider deleted were removed. `data.erased`: everything a user held from one provider
-        was erased on your request. `user.deleted`: a user and all their data were erased.
+        was erased on your request. `user.deleted`: a user was deleted; `data.mode` is `unlink`
+        (their health data was kept under a random subject id) or `erase` (it was erased too).
         `connection.needs_reauth`: a provider refused the user's grant; the user must connect again.
         `connection.broken`: a connection stopped syncing; `reason` says why and `action` what fixes
         it (`reconnect`: send the user through the connect flow; `wait`: it resumes by itself).

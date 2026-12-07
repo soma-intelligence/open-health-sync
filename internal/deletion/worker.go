@@ -56,6 +56,7 @@ type Worker struct {
 	raw     rawstore.Store
 	revoker ConnectionRevoker
 	vault   *vault.Vault
+	rows    RowMover // moves sealed rows on an unlink; nil moves clear rows only
 
 	interval time.Duration
 	backoff  time.Duration // first retry delay of a failing job; doubles, capped at maxBackoff
@@ -220,20 +221,22 @@ func (w *Worker) clearFailure(id uuid.UUID) {
 }
 
 // job is one deletion job: the whole user, or with provider set only the
-// user's data from that provider.
+// user's data from that provider. mode is ModeUnlink or ModeErase for a
+// whole user.
 type job struct {
 	id, tenant, user uuid.UUID
 	provider         *string
+	mode             string
 }
 
 // pick returns the oldest unfinished job not in skip, without locking it.
 func (w *Worker) pick(ctx context.Context, skip []string) (job, bool, error) {
 	var j job
 	err := w.pool.QueryRow(ctx, `
-		SELECT id, tenant_id, user_id, provider FROM ohs_core.deletion_jobs
+		SELECT id, tenant_id, user_id, provider, mode FROM ohs_core.deletion_jobs
 		WHERE status IN ('pending', 'running') AND id::text <> ALL($1::text[])
 		ORDER BY created_at
-		LIMIT 1`, skip).Scan(&j.id, &j.tenant, &j.user, &j.provider)
+		LIMIT 1`, skip).Scan(&j.id, &j.tenant, &j.user, &j.provider, &j.mode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return job{}, false, nil
 	}
@@ -251,6 +254,15 @@ func (w *Worker) run(ctx context.Context, j job) (bool, error) {
 	}
 	log := slog.With("job_id", j.id, "tenant_id", j.tenant, "user_id", j.user)
 
+	// An unlink moves the data first, while the user's keys still open it;
+	// what it leaves is erased below, as on an erase.
+	var moved unlinked
+	if j.mode == ModeUnlink {
+		var err error
+		if moved, err = w.unlink(ctx, j); err != nil {
+			return false, err
+		}
+	}
 	if w.vault != nil {
 		if err := w.shred(ctx, j); err != nil {
 			return false, err
@@ -332,20 +344,27 @@ func (w *Worker) run(ctx context.Context, j job) (bool, error) {
 		return false, fmt.Errorf("delete webhook deliveries: %w", err)
 	}
 	user := j.user
-	if _, err := webhook.Enqueue(ctx, tx, webhook.Event{Tenant: j.tenant, User: &user, Type: webhook.UserDeleted}); err != nil {
+	if _, err := webhook.Enqueue(ctx, tx, webhook.Event{Tenant: j.tenant, User: &user, Type: webhook.UserDeleted,
+		Data: map[string]any{"mode": j.mode}}); err != nil {
 		return false, err
 	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM ohs_core.end_users WHERE tenant_id = $1 AND id = $2`, j.tenant, j.user); err != nil {
 		return false, fmt.Errorf("delete user: %w", err)
 	}
-	// The audit log keeps the erasure, naming the user by id only.
+	// The audit log keeps the erasure, naming the user by id only, and for
+	// an unlink what moved, never the subject.
+	detail := map[string]any{"job_id": j.id.String(), "mode": j.mode}
+	if j.mode == ModeUnlink {
+		detail["rows_moved"], detail["rows_dropped"], detail["raw_objects_moved"] = moved.Rows, moved.Dropped, moved.RawObjects
+	}
 	if err := audit.Record(ctx, tx, audit.Event{Tenant: j.tenant, User: &user, ActorType: audit.System,
-		ActorID: "deletion worker", Action: audit.UserErased, Detail: map[string]any{"job_id": j.id.String()}}); err != nil {
+		ActorID: "deletion worker", Action: audit.UserErased, Detail: detail}); err != nil {
 		return false, err
 	}
+	// subject_id was the last stored link from the person to their data.
 	if _, err := tx.Exec(ctx,
-		`UPDATE ohs_core.deletion_jobs SET status = 'done', finished_at = now() WHERE id = $1`, j.id); err != nil {
+		`UPDATE ohs_core.deletion_jobs SET status = 'done', finished_at = now(), subject_id = NULL WHERE id = $1`, j.id); err != nil {
 		return false, fmt.Errorf("finish job: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
