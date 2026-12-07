@@ -377,9 +377,10 @@ func TestWriter_QuantitySupersedeInCompressedChunk(t *testing.T) {
 
 // Late Replaceable samples into a compressed period do not decompress the
 // user's batches across the window, sealed or clear: with a limit below the
-// window's compressed rows but above one batch (1000 rows), a changed figure
-// is replaced, new rows are written, and a later copy that changes nothing
-// moves the capture time. A window-wide UPDATE failed with SQLSTATE 53400.
+// window's compressed rows but above two batches (1000 rows each, a run can
+// meet two), a changed figure is replaced, new rows are written, and a later
+// copy that changes nothing moves the capture time, also for a re-pull of
+// every per-minute sample. A window-wide UPDATE failed with SQLSTATE 53400.
 func TestWriter_QuantityReplaceableIntoCompressedChunk(t *testing.T) {
 	eachMode(t, func(t *testing.T, e *env) {
 		base := time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC) // a chunk start
@@ -389,7 +390,7 @@ func TestWriter_QuantityReplaceableIntoCompressedChunk(t *testing.T) {
 		assert.Equal(t, 4001, c["quantity_samples"].Written)
 		e.compressQuantity()
 		e.exec(`DO $$ BEGIN EXECUTE format(
-			'ALTER DATABASE %I SET timescaledb.max_tuples_decompressed_per_dml_transaction = 1500', current_database()); END $$`)
+			'ALTER DATABASE %I SET timescaledb.max_tuples_decompressed_per_dml_transaction = 2500', current_database()); END $$`)
 		e.pool.Reset() // new connections pick up the database setting
 
 		minute := func(hash string, at time.Time, v float64) model.QuantitySample {
@@ -418,6 +419,19 @@ func TestWriter_QuantityReplaceableIntoCompressedChunk(t *testing.T) {
 		v, got := dayRow()
 		assert.EqualValues(t, 250, v)
 		assert.True(t, got.Equal(t2), "captured_at = %s, want %s", got, t2)
+		assert.Equal(t, 4003, e.count("quantity_samples"))
+
+		// A re-pull of all the per-minute points, captured later: more rows
+		// than the limit, so it passes only in runs.
+		repull := points(4000, base)
+		for i := range repull {
+			repull[i].Replaceable = true
+		}
+		t3 := t0.Add(3 * time.Hour)
+		c = e.writeAt(t3, &model.MapResult{QuantitySamples: repull})
+		assert.Equal(t, 0, c["quantity_samples"].Written)
+		assert.EqualValues(t, 4000, e.scalar(`SELECT count(*) FROM ohs_data.quantity_samples
+			WHERE quantity_type = 'heart_rate' AND captured_at = $1`, t3))
 		assert.Equal(t, 4003, e.count("quantity_samples"))
 	})
 }

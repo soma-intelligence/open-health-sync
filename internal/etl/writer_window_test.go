@@ -4,6 +4,7 @@ package etl
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,12 @@ func (v *valueRows) Close()     {}
 func (v *valueRows) Err() error { return nil }
 func (v *valueRows) Next() bool { v.i++; return v.i <= len(v.vals) }
 func (v *valueRows) Scan(dest ...any) error {
-	*dest[0].(*any) = v.vals[v.i-1]
+	switch d := dest[0].(type) {
+	case *time.Time:
+		*d = v.vals[v.i-1].(time.Time)
+	default:
+		*d.(*any) = v.vals[v.i-1]
+	}
 	return nil
 }
 
@@ -129,8 +135,9 @@ func TestUpdateStoredJoinsOnTypeAndGuardsOnCapture(t *testing.T) {
 	assert.Contains(t, sql, `t."quantity_type" = s."quantity_type"`)
 	assert.Contains(t, sql, "s.captured_at >= t.captured_at")
 	assert.Contains(t, sql, "captured_at = s.captured_at")
-	assert.Contains(t, sql, `t."start_date" = $3`, "one stored time per UPDATE, not the window")
+	assert.Contains(t, sql, `t."start_date" BETWEEN $3 AND $4`, "bounded by the run of stored times, not the window")
 	assert.Equal(t, at, args[2])
+	assert.Equal(t, at, args[3])
 	require.Len(t, tx.copied, 1)
 	assert.Equal(t, sc.captured, tx.copied[0][len(quantitySampleColumns)-1], "the staged row carries the capture time")
 }
@@ -147,6 +154,69 @@ func TestUpdateStoredRunsNoUpdateWhenNothingChanges(t *testing.T) {
 	for _, sql := range tx.sql {
 		assert.NotContains(t, sql, "UPDATE ohs_data.quantity_samples")
 	}
+}
+
+// A re-pull of a day of per-minute steps updates the stored rows in a few
+// runs, not one statement per minute.
+func TestUpdateStoredUpdatesRunsOfTimes(t *testing.T) {
+	sc := scope{tenant: uuid.New(), user: uuid.New(), provider: "dev"}
+	day := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
+	var in []model.QuantitySample
+	var found []any
+	for i := range 1440 {
+		at := day.Add(time.Duration(i) * time.Minute)
+		in = append(in, model.QuantitySample{QuantityType: "step_count", StartDate: at, ContentHash: fmt.Sprint(i), Value: 1, Replaceable: true})
+		found = append(found, at)
+	}
+	tx := &recordingTx{found: found}
+	_, _, err := NewWriter(WriterConfig{}).writeQuantitySamples(context.Background(), tx, sc, in)
+	require.NoError(t, err)
+	var bounds [][2]any
+	for i, sql := range tx.sql {
+		if strings.Contains(sql, "UPDATE ohs_data.quantity_samples") {
+			bounds = append(bounds, [2]any{tx.args[i][2], tx.args[i][3]})
+		}
+	}
+	require.Len(t, bounds, 8, "runs of at most 3 h")
+	assert.Equal(t, [2]any{day, day.Add(3 * time.Hour)}, bounds[0])
+	assert.Equal(t, day.Add(1439*time.Minute), bounds[7][1])
+}
+
+func TestRunsSplitOnGapAndSpan(t *testing.T) {
+	at := func(m int) time.Time {
+		return time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC).Add(time.Duration(m) * time.Minute)
+	}
+	var dense []time.Time
+	for m := 300; m <= 500; m++ {
+		dense = append(dense, at(m))
+	}
+	got := runs(append([]time.Time{at(0), at(15), at(31), at(100)}, dense...))
+	assert.Equal(t, []window{
+		{at(0), at(15)},  // 15 min apart: one run
+		{at(31), at(31)}, // 16 min after the last: a new run
+		{at(100), at(100)},
+		{at(300), at(480)}, // 3 h from its first time
+		{at(481), at(500)},
+	}, got)
+	assert.Empty(t, runs(nil))
+}
+
+// The rows a sealed upsert left as they were get their capture time moved one
+// run of stored times at a time, each statement bounded by its run.
+func TestAdvanceCapturedByRun(t *testing.T) {
+	sc := scope{tenant: uuid.New(), user: uuid.New(), captured: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)}
+	day := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
+	var adv advanceSet
+	adv.add(3, day.Add(10*time.Hour), "step_count") // out of order
+	adv.add(1, day, "step_count")
+	adv.add(2, day.Add(time.Minute), "heart_rate")
+	tx := &recordingTx{}
+	require.NoError(t, advanceCaptured(context.Background(), tx, sc, tQuantity, "start_date", "timestamptz", "quantity_type", adv))
+	require.Len(t, tx.sql, 2)
+	assert.Contains(t, tx.sql[0], `t."start_date" BETWEEN $4 AND $5`)
+	assert.Contains(t, tx.sql[0], `t."quantity_type" = a.kind`)
+	assert.Equal(t, []any{day, day.Add(time.Minute), []int64{1, 2}, []time.Time{day, day.Add(time.Minute)}, []string{"step_count", "heart_rate"}}, tx.args[0][3:])
+	assert.Equal(t, []any{day.Add(10 * time.Hour), day.Add(10 * time.Hour), []int64{3}, []time.Time{day.Add(10 * time.Hour)}, []string{"step_count"}}, tx.args[1][3:])
 }
 
 func TestLatestWinsGuardsOnCapture(t *testing.T) {

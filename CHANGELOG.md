@@ -297,7 +297,8 @@ release may change the API, the configuration or the database schema.
   `tuple decompression limit exceeded (SQLSTATE 53400)`. The stored copies were updated, and their capture time
   moved, by an `UPDATE` bounded by the batch's whole window, which decompresses every compressed batch of the
   user in it even when no row changes; each retry left those rows behind as dead tuples. The writer now reads
-  which stored times change and updates each exact time, so a batch that changes nothing runs no `UPDATE`.
+  which stored times change and updates them in runs of nearby times (a new run after a 15 minute gap or 3 hours),
+  each `UPDATE` bounded by its run, so a batch that changes nothing runs no `UPDATE`.
 - A retried or replayed job for an older raw object no longer overwrites a provider's newer
   revision of a sleep session, workout, nutrition log or daily summary.
 - The duplicate check of an upload reads only the stored samples of the types the upload carries.
