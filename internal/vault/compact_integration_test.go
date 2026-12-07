@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//go:build integration
+
+package vault
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// onDisk reports whether the files of relation (its main fork, after a
+// checkpoint) hold needle. The test database user is a superuser.
+func (e *storeEnv) onDisk(relation string, needle []byte) bool {
+	e.t.Helper()
+	ctx := context.Background()
+	_, err := e.pool.Exec(ctx, `CHECKPOINT`)
+	require.NoError(e.t, err)
+	var data []byte
+	require.NoError(e.t, e.pool.QueryRow(ctx, `SELECT coalesce(pg_read_binary_file(pg_relation_filepath($1::regclass)), ''::bytea)`,
+		relation).Scan(&data))
+	return bytes.Contains(data, needle)
+}
+
+// chunksOf lists the chunks of a hypertable of ohs_data and its compressed
+// chunks.
+func (e *storeEnv) chunksOf(table string) []string {
+	e.t.Helper()
+	ts, err := tableTargets(context.Background(), e.pool, "ohs_data."+table)
+	require.NoError(e.t, err)
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.Relation)
+	}
+	return out
+}
+
+// uncompressedRows counts the rows of a chunk outside its compressed
+// batches.
+func (e *storeEnv) uncompressedRows(chunk string) int {
+	return e.count(`SELECT count(*) FROM ONLY ` + chunk)
+}
+
+// After an update replaced a value, the old row version still sits in the
+// table's files (and, on a compressed chunk, in the old compressed batch).
+// Compact rewrites every relation, so the old value is gone from the live
+// files, and it compresses a partly decompressed chunk again.
+func TestCompactRemovesOldRowVersions(t *testing.T) {
+	ctx := context.Background()
+	e := newStoreEnv(t)
+	u := e.user("u-1")
+	old := []byte("canary-compact-sample-1")
+	at := time.Date(2025, 1, 2, 3, 0, 0, 0, time.UTC)
+	for i, rows := range []int{3, 1} {
+		for j := range rows {
+			_, err := e.pool.Exec(ctx, `INSERT INTO ohs_data.quantity_samples
+				(tenant_id, user_id, provider, quantity_type, unit, start_date, content_hash, sealed)
+				VALUES ($1, $2, 'oura', 'heart_rate', 'bpm', $3, $4, $5)`,
+				e.tenant, u, at.AddDate(0, i, 0).Add(time.Duration(j)*time.Minute), "h-"+string(rune('a'+i))+string(rune('a'+j)), old)
+			require.NoError(t, err)
+		}
+	}
+	// The first month's chunk is compressed, then one of its rows updated:
+	// the chunk becomes partly compressed and the old batch is dead.
+	var first string
+	require.NoError(t, e.pool.QueryRow(ctx, `SELECT format('%I.%I', chunk_schema, chunk_name)
+		FROM timescaledb_information.chunks WHERE hypertable_name = 'quantity_samples' ORDER BY range_start LIMIT 1`).Scan(&first))
+	_, err := e.pool.Exec(ctx, `SELECT compress_chunk($1::regclass)`, first)
+	require.NoError(t, err)
+	require.Zero(t, e.uncompressedRows(first))
+	_, err = e.pool.Exec(ctx, `UPDATE ohs_data.quantity_samples SET sealed = 'replaced'::bytea WHERE user_id = $1`, u)
+	require.NoError(t, err)
+	require.Positive(t, e.uncompressedRows(first), "the update moved rows out of their batches")
+
+	// Plain tables: an idempotency response and a share label replaced.
+	_, err = e.pool.Exec(ctx, `INSERT INTO ohs_core.idempotency_keys (tenant_id, key, request_hash, status_code, response_body)
+		VALUES ($1, 'k', 'h', 201, 'canary-compact-idem-1'::bytea)`, e.tenant)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `UPDATE ohs_core.idempotency_keys SET response_body = 'sealed'::bytea WHERE tenant_id = $1`, e.tenant)
+	require.NoError(t, err)
+
+	hyper := e.chunksOf("quantity_samples")
+	require.GreaterOrEqual(t, len(hyper), 2, "a chunk and its compressed chunk")
+	foundBefore := false
+	for _, rel := range hyper {
+		foundBefore = foundBefore || e.onDisk(rel, old)
+	}
+	require.True(t, foundBefore, "the old version is on disk before compact")
+	require.True(t, e.onDisk("ohs_core.idempotency_keys", []byte("canary-compact-idem-1")))
+
+	// Still clear rows: refused unless forced; a dry run changes nothing.
+	_, err = e.pool.Exec(ctx, `INSERT INTO ohs_data.time_tags (tenant_id, user_id, start_at, kind) VALUES ($1, $2, now(), 'illness')`, e.tenant, u)
+	require.NoError(t, err)
+	_, err = Compact(ctx, e.pool, CompactOptions{})
+	require.ErrorIs(t, err, ErrNotSealed)
+	_, err = e.pool.Exec(ctx, `DELETE FROM ohs_data.time_tags WHERE user_id = $1`, u)
+	require.NoError(t, err)
+
+	dry, err := Compact(ctx, e.pool, CompactOptions{DryRun: true})
+	require.NoError(t, err)
+	var partial *CompactTarget
+	for i, tgt := range dry.Targets {
+		if tgt.Relation == first {
+			partial = &dry.Targets[i]
+		}
+		require.Zero(t, tgt.After, "a dry run rewrites nothing")
+	}
+	require.NotNil(t, partial)
+	require.True(t, partial.Recompress, "a compressed chunk is compressed again")
+	require.Positive(t, dry.Before)
+
+	var steps []string
+	r, err := Compact(ctx, e.pool, CompactOptions{Progress: func(i, n int, tgt CompactTarget) {
+		steps = append(steps, tgt.Relation)
+	}})
+	require.NoError(t, err)
+	require.Len(t, steps, len(r.Targets), "progress after every relation")
+	require.Len(t, r.Targets, len(dry.Targets))
+
+	for _, rel := range e.chunksOf("quantity_samples") {
+		require.False(t, e.onDisk(rel, old), "the old version is gone from %s", rel)
+	}
+	require.False(t, e.onDisk("ohs_core.idempotency_keys", []byte("canary-compact-idem-1")))
+	require.Zero(t, e.uncompressedRows(first), "compressed again")
+	var n int
+	require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.quantity_samples WHERE user_id = $1 AND sealed = 'replaced'::bytea`, u).Scan(&n))
+	require.Equal(t, 4, n, "every row is still there")
+
+	// Limited to one table.
+	only, err := CompactPlan(ctx, e.pool, []string{"ohs_core.idempotency_keys"})
+	require.NoError(t, err)
+	require.Len(t, only, 1)
+	_, err = CompactPlan(ctx, e.pool, []string{"ohs_core.tenants"})
+	require.Error(t, err)
+}
