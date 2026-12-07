@@ -9,6 +9,16 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- Server-side import of more health files through the upload routes
+  ([how-to](docs/how-to/import-health-export-files.md)): Google Takeout Fit, Health Connect,
+  Samsung Health and Garmin export zips, FIT activity and monitoring files, GPX, TCX, CSV
+  (`timestamp,type,value,unit`) and JSON (Open mHealth or this server's samples), and a bare
+  Apple Health `export.xml`. An upload names its `format` or the server recognizes it from the
+  bytes; uploads and imports return `format`. Archives are checked for entry count, size,
+  compression ratio and unsafe paths before reading. Readings land under the new device
+  provider `file_import` (migration 0062 adds the `format` columns). New import error codes:
+  `unknown_format`, `format_mismatch`, `unreadable_file`, `archive_too_large`, `unsafe_path`,
+  `file_too_large`, `no_records`, `health_connect_database`.
 - Resumable upload and server-side import of an Apple Health `export.zip`
   ([how-to](docs/how-to/import-apple-health-export-from-a-browser.md)): `POST /v1/users/{id}/uploads`,
   `PUT`, `HEAD`, `GET` and `DELETE /v1/uploads/{upload_id}`, `POST /v1/uploads/{upload_id}/complete` and

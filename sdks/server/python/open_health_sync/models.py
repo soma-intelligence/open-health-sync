@@ -25,6 +25,17 @@ KeyScopes = List[KeyScope]
 # Setting name to its new value, or null to go back to the default.
 AdminSettingsPatch = Dict[str, Optional[str]]
 
+# The format of an uploaded file. `apple_health`: export.zip or export.xml.
+# `google_takeout`: a Takeout zip with a Fit folder (All Data, else Daily activity
+# metrics, and Activities). `health_connect`: a zip of NDJSON Health Connect record
+# lines. `samsung_health`: the Samsung Health export zip of CSV files. `garmin`: a Garmin
+# Connect export zip (its FIT, GPX and TCX files, nested archives one level deep).
+# `fit`: one FIT activity or monitoring file. `gpx`, `tcx`: one activity. `csv`: header
+# `timestamp,type,value,unit` (and optional `end_timestamp`, `source`), RFC 3339 or Unix
+# times. `json`: Open mHealth data points, or samples as `GET /v1/users/{id}/samples`
+# serves them, as an array, a `data` list or NDJSON.
+UploadFormat = Literal["apple_health", "google_takeout", "health_connect", "samsung_health", "garmin", "fit", "gpx", "tcx", "csv", "json"]
+
 # `data.written`: a sync wrote new or changed records. `data.deleted`: records the
 # provider deleted were removed. `data.erased`: everything a user held from one provider
 # was erased on your request. `user.deleted`: a user and all their data were erased.
@@ -744,19 +755,36 @@ class UserListItem(TypedDict):
     last_data_at: Optional[str]
 
 
-class CreateUploadRequest(TypedDict):
-    # What the file is. `apple_health_export` is the export.zip of the Health app.
-    source: Literal["apple_health_export"]
+class _CreateUploadRequestRequired(TypedDict):
     # The size of the file in bytes.
     size: int
     # The SHA-256 of the whole file, in hex.
     sha256: str
 
 
+class CreateUploadRequest(_CreateUploadRequestRequired, total=False):
+    # `apple_health_export` is the export of the Health app (format `apple_health`);
+    # `file` is any other file. Left out: `apple_health_export` for the `apple_health`
+    # format, `file` otherwise.
+    source: Literal["apple_health_export", "file"]
+    # The format of an uploaded file. `apple_health`: export.zip or export.xml.
+    # `google_takeout`: a Takeout zip with a Fit folder (All Data, else Daily activity
+    # metrics, and Activities). `health_connect`: a zip of NDJSON Health Connect record
+    # lines. `samsung_health`: the Samsung Health export zip of CSV files. `garmin`: a Garmin
+    # Connect export zip (its FIT, GPX and TCX files, nested archives one level deep).
+    # `fit`: one FIT activity or monitoring file. `gpx`, `tcx`: one activity. `csv`: header
+    # `timestamp,type,value,unit` (and optional `end_timestamp`, `source`), RFC 3339 or Unix
+    # times. `json`: Open mHealth data points, or samples as `GET /v1/users/{id}/samples`
+    # serves them, as an array, a `data` list or NDJSON.
+    format: UploadFormat
+
+
 class Upload(TypedDict):
     upload_id: str
     user_id: str
-    source: Literal["apple_health_export"]
+    source: Literal["apple_health_export", "file"]
+    # The format named at creation; null to recognize it once complete.
+    format: Union[UploadFormat, Any]
     size: int
     # The declared SHA-256 in lower case hex.
     sha256: str
@@ -778,9 +806,11 @@ class Import(TypedDict):
     import_id: str
     upload_id: str
     user_id: str
-    source: Literal["apple_health_export"]
+    source: Literal["apple_health_export", "file"]
+    # The format read, named or recognized; null until the import has looked.
+    format: Union[UploadFormat, Any]
     state: Literal["queued", "running", "done", "failed"]
-    # The share of export.xml read; 1 once done.
+    # The share of the file read (of export.xml for an Apple Health export); 1 once done.
     progress: float
     # Records of the export read so far.
     records_read: int
@@ -790,7 +820,7 @@ class Import(TypedDict):
     parts_stored: int
     # Of those, parts the server already held (an export imported before).
     parts_duplicate: int
-    # Lines stored by HealthKit type identifier.
+    # Lines stored by type (a HealthKit type for an Apple Health export; a quantity type, a file format or a Health Connect record type otherwise).
     counts: Dict[str, int]
     # Records of a type Open Health Sync does not store, by type. Filled at the end.
     skipped: Dict[str, int]
@@ -803,7 +833,14 @@ class Import(TypedDict):
     # once it is done. `batch_conflict`: part of the export was stored before with other
     # content. `cancelled`: `DELETE /v1/uploads/{upload_id}`. `internal_error`: the
     # server failed three times; the data already stored is kept, upload again later.
-    error_code: Optional[Literal["not_a_zip", "no_export_xml", "unreadable_export", "provider_off", "user_deleted", "provider_erasing", "batch_conflict", "cancelled", "internal_error"]]
+    # For the other formats: `unknown_format` (not a format the server reads),
+    # `format_mismatch` (the bytes are not the format named), `unreadable_file` (damaged
+    # or laid out otherwise), `archive_too_large` (more entries, bytes or compression than
+    # the server takes), `unsafe_path` (an entry with an absolute or `..` path),
+    # `file_too_large` (one file inside over 256 MiB), `no_records` (nothing to import),
+    # `health_connect_database` (the Android database export, not read yet). `error`
+    # holds a one line sentence for each.
+    error_code: Optional[Literal["not_a_zip", "no_export_xml", "unreadable_export", "provider_off", "user_deleted", "provider_erasing", "batch_conflict", "cancelled", "internal_error", "unknown_format", "format_mismatch", "unreadable_file", "archive_too_large", "unsafe_path", "file_too_large", "no_records", "health_connect_database"]]
     # A sentence for a person, for the error code.
     error: Optional[str]
     created_at: str
@@ -2975,6 +3012,7 @@ __all__ = [
     "UpdateUserRequest",
     "UpdateWebhookRequest",
     "Upload",
+    "UploadFormat",
     "User",
     "UserListItem",
     "UserToken",

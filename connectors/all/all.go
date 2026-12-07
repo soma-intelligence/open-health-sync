@@ -10,6 +10,7 @@ import (
 	_ "github.com/soma-intelligence/open-health-sync/connectors/bluetooth"
 	_ "github.com/soma-intelligence/open-health-sync/connectors/dexcom"
 	_ "github.com/soma-intelligence/open-health-sync/connectors/eightsleep"
+	_ "github.com/soma-intelligence/open-health-sync/connectors/fileimport"
 	_ "github.com/soma-intelligence/open-health-sync/connectors/fitbit"
 	_ "github.com/soma-intelligence/open-health-sync/connectors/garmin"
 	_ "github.com/soma-intelligence/open-health-sync/connectors/healthconnect"

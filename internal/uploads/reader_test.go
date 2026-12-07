@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/intake"
 )
 
 // split cuts data into chunks of size n and returns the refs and an open
@@ -126,5 +128,8 @@ func TestErrorMessagesCoverEveryCode(t *testing.T) {
 		ErrorUserDeleted, ErrorProviderErasing, ErrorBatchConflict, ErrorCancelled, ErrorInternal} {
 		assert.NotEmpty(t, ErrorMessages[code], code)
 	}
-	assert.Len(t, ErrorMessages, 9)
+	for code := range intake.Messages {
+		assert.NotEmpty(t, ErrorMessages[code], code)
+	}
+	assert.Len(t, ErrorMessages, 9+len(intake.Messages))
 }

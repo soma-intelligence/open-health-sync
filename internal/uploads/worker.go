@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth/export"
 	"github.com/soma-intelligence/open-health-sync/internal/collect"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
+	"github.com/soma-intelligence/open-health-sync/internal/intake"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
@@ -77,6 +79,13 @@ type Worker struct {
 	// MaxDecompressedBytes is the cap of the upload route
 	// (collect.UploadDeps.MaxDecompressedBytes).
 	MaxDecompressedBytes int64
+	// Connectors are the device connectors the parts of a file other than
+	// an Apple Health export are stored as, by slug: file_import,
+	// activity_files and health_connect. A part for a connector missing here
+	// fails the import with provider_off.
+	Connectors map[string]connector.DeviceConnector
+	// Limits bound the archives an import reads (zero: the defaults).
+	Limits intake.Limits
 
 	Poll, Heartbeat, Stale, SweepEvery, Retention time.Duration
 	MaxAttempts                                   int
@@ -262,6 +271,8 @@ func classify(err error, cr *chunkReader) string {
 		return ErrorNoExportXML
 	case errors.Is(err, errNotZip):
 		return ErrorNotAZip
+	case intake.CodeOf(err) != "":
+		return intake.CodeOf(err)
 	case errors.As(err, &syntax), errors.As(err, &corrupt), errors.Is(err, zip.ErrChecksum),
 		errors.Is(err, zip.ErrFormat), errors.Is(err, zip.ErrAlgorithm):
 		return ErrorUnreadableExport
@@ -271,7 +282,9 @@ func classify(err error, cr *chunkReader) string {
 
 var errNotZip = errors.New("uploads: not a zip archive")
 
-// convert reads the upload's archive and stores its parts.
+// convert reads the upload and stores its parts: an Apple Health export
+// through connectors/applehealth/export, any other format through
+// internal/intake.
 func (w *Worker) convert(ctx context.Context, j job, p *progress) (export.Stats, *chunkReader, error) {
 	u, err := w.Store.Get(ctx, j.tenant, &j.user, j.upload)
 	if errors.Is(err, ErrNotFound) {
@@ -296,41 +309,157 @@ func (w *Worker) convert(ctx context.Context, j job, p *progress) (export.Stats,
 	cr := newChunkReader(ctx, chunks, int64(u.ChunkSize), u.Size, func(ctx context.Context, c chunkRef) ([]byte, error) {
 		return w.Store.openChunk(ctx, keys, c)
 	})
-	e, err := export.NewReader(cr, u.Size)
+	kind, err := w.kindOf(u, cr)
 	if err != nil {
-		if errors.Is(err, export.ErrNoExportXML) || cr.failure() != nil {
+		return export.Stats{}, cr, err
+	}
+	if _, err := w.Store.Pool.Exec(ctx, `UPDATE ohs_sync.imports SET format = $4
+		WHERE tenant_id = $1 AND user_id = $2 AND id = $3`, j.tenant, j.user, j.id, kind.Format); err != nil {
+		return export.Stats{}, cr, fmt.Errorf("record import format: %w", err)
+	}
+	if kind.Format != intake.FormatAppleHealth {
+		stats, err := w.convertFile(ctx, j, p, u, cr, kind.Format)
+		return stats, cr, err
+	}
+	var e *export.Export
+	if kind.Zip {
+		zr, err := zip.NewReader(cr, u.Size)
+		if err != nil {
+			if cr.failure() != nil {
+				return export.Stats{}, cr, err
+			}
+			return export.Stats{}, cr, fmt.Errorf("%w: %w", errNotZip, err)
+		}
+		if err := w.Limits.CheckZip(zr); err != nil {
 			return export.Stats{}, cr, err
 		}
-		return export.Stats{}, cr, fmt.Errorf("%w: %w", errNotZip, err)
+		if e, err = export.NewReader(cr, u.Size); err != nil {
+			if errors.Is(err, export.ErrNoExportXML) || cr.failure() != nil {
+				return export.Stats{}, cr, err
+			}
+			return export.Stats{}, cr, fmt.Errorf("%w: %w", errNotZip, err)
+		}
+	} else {
+		e = export.NewXMLReader(cr, u.Size)
 	}
+	stats, err := w.convertApple(ctx, j, p, e)
+	return stats, cr, err
+}
+
+// kindOf is the format of an upload: the one it names, checked against the
+// bytes for an Apple Health export (a zip or an export.xml), else the one
+// the bytes show. An Apple Health upload that is neither is errNotZip, as
+// before other formats were taken.
+func (w *Worker) kindOf(u Upload, cr *chunkReader) (intake.Kind, error) {
+	k, err := intake.Detect(cr, u.Size, w.Limits)
+	if cr.failure() != nil {
+		return intake.Kind{}, cr.failure()
+	}
+	switch u.Format {
+	case "":
+		return k, err
+	case intake.FormatAppleHealth:
+		code := intake.CodeOf(err)
+		switch {
+		case err == nil && k.Format == intake.FormatAppleHealth:
+			return k, nil
+		case code == intake.CodeArchiveTooLarge || code == intake.CodeUnsafePath:
+			return intake.Kind{}, err
+		case err != nil && code == "":
+			return intake.Kind{}, err
+		case k.Zip || isZipHead(cr):
+			// A zip without export.xml: the export package names it.
+			return intake.Kind{Format: intake.FormatAppleHealth, Zip: true}, nil
+		}
+		return intake.Kind{}, errNotZip
+	}
+	return intake.Kind{Format: u.Format, Zip: k.Zip}, nil
+}
+
+func isZipHead(r io.ReaderAt) bool {
+	b := make([]byte, 4)
+	n, _ := r.ReadAt(b, 0)
+	return n == 4 && string(b) == "PK\x03\x04"
+}
+
+// convertApple converts an opened Apple Health export.
+func (w *Worker) convertApple(ctx context.Context, j job, p *progress, e *export.Export) (export.Stats, error) {
 	defer e.Close()
 	date, err := e.ExportDate()
 	if err != nil {
-		return export.Stats{}, cr, err
+		return export.Stats{}, err
 	}
 	xmlSize, err := e.XMLSize()
 	if err != nil {
-		return export.Stats{}, cr, err
+		return export.Stats{}, err
 	}
 	// The batch of `ohs import apple-health` with default options: the CLI
 	// and the browser import the same export as the same parts.
 	opts := export.Options{}
 	batch := export.BatchID(date, xmlSize, opts)
-	tag, err := w.Store.Pool.Exec(ctx, `UPDATE ohs_sync.imports
-		SET batch = $4, bytes_total = $5, bytes_read = 0, records_read = 0, lines = 0, parts_stored = 0,
-			parts_duplicate = 0, lines_by_type = '{}', heartbeat_at = now()
-		WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND state = 'running'`,
-		j.tenant, j.user, j.id, batch, xmlSize)
-	if err != nil {
-		return export.Stats{}, cr, fmt.Errorf("start import: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return export.Stats{}, cr, errStopped
+	if err := w.start(ctx, j, batch, xmlSize); err != nil {
+		return export.Stats{}, err
 	}
 
 	deps := collect.UploadDeps{Pool: w.Store.Pool, Raw: w.Store.Raw, Device: w.Device, Allowed: w.Allowed,
 		MaxDecompressedBytes: w.MaxDecompressedBytes, Vault: w.Store.Vault}
-	// The heartbeat runs on its own clock: a stretch of the export with no
+	var stats export.Stats
+	err = w.withHeartbeat(ctx, j, p, e.XMLRead, func(cctx context.Context) error {
+		var err error
+		stats, err = export.Convert(cctx, e, opts, func(part export.Part) error {
+			body, err := export.GzipPart(part)
+			if err != nil {
+				return err
+			}
+			day, err := time.Parse(time.DateOnly, part.Day)
+			if err != nil {
+				return fmt.Errorf("part %d: day: %w", part.Number, err)
+			}
+			b, n := export.PartAddress(batch, part.Number)
+			resp, err := collect.StorePart(cctx, deps, collect.Part{Tenant: j.tenant, User: j.user, Type: part.Type,
+				Day: day, Batch: b, Part: n, Body: body})
+			if err != nil {
+				return err
+			}
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.parts++
+			if resp.Duplicate {
+				p.dups++
+			}
+			p.lines += part.Lines
+			p.byType[part.Type] += part.Lines
+			p.records = max(p.records, part.RecordsRead)
+			return nil
+		})
+		return err
+	})
+	return stats, err
+}
+
+// start writes the batch and the size of an import that begins, and resets
+// its counts (a retry starts over). errStopped means it was cancelled.
+func (w *Worker) start(ctx context.Context, j job, batch string, total int64) error {
+	tag, err := w.Store.Pool.Exec(ctx, `UPDATE ohs_sync.imports
+		SET batch = $4, bytes_total = $5, bytes_read = 0, records_read = 0, lines = 0, parts_stored = 0,
+			parts_duplicate = 0, lines_by_type = '{}', heartbeat_at = now()
+		WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND state = 'running'`,
+		j.tenant, j.user, j.id, batch, total)
+	if err != nil {
+		return fmt.Errorf("start import: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errStopped
+	}
+	return nil
+}
+
+// withHeartbeat runs fn while a heartbeat writes the running totals; read
+// reports the bytes read so far. A cancelled import stops fn and returns
+// errStopped.
+func (w *Worker) withHeartbeat(ctx context.Context, j job, p *progress, read func() int64,
+	fn func(context.Context) error) error {
+	// The heartbeat runs on its own clock: a stretch of the file with no
 	// part to store (types the server does not keep) must not look stale.
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -346,7 +475,7 @@ func (w *Worker) convert(ctx context.Context, j job, p *progress) (export.Stats,
 				return
 			case <-t.C:
 			}
-			err := w.beat(cctx, j, p, e.XMLRead())
+			err := w.beat(cctx, j, p, read())
 			switch {
 			case errors.Is(err, errStopped):
 				stopped.Store(true)
@@ -357,38 +486,13 @@ func (w *Worker) convert(ctx context.Context, j job, p *progress) (export.Stats,
 			}
 		}
 	}()
-	stats, err := export.Convert(cctx, e, opts, func(part export.Part) error {
-		body, err := export.GzipPart(part)
-		if err != nil {
-			return err
-		}
-		day, err := time.Parse(time.DateOnly, part.Day)
-		if err != nil {
-			return fmt.Errorf("part %d: day: %w", part.Number, err)
-		}
-		b, n := export.PartAddress(batch, part.Number)
-		resp, err := collect.StorePart(cctx, deps, collect.Part{Tenant: j.tenant, User: j.user, Type: part.Type,
-			Day: day, Batch: b, Part: n, Body: body})
-		if err != nil {
-			return err
-		}
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.parts++
-		if resp.Duplicate {
-			p.dups++
-		}
-		p.lines += part.Lines
-		p.byType[part.Type] += part.Lines
-		p.records = max(p.records, part.RecordsRead)
-		return nil
-	})
+	err := fn(cctx)
 	cancel()
 	<-beats
 	if stopped.Load() {
-		return stats, cr, errStopped
+		return errStopped
 	}
-	return stats, cr, err
+	return err
 }
 
 func (w *Worker) checkActive(ctx context.Context, j job) error {

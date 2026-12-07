@@ -2635,9 +2635,15 @@ class OpenHealthSync:
 
         ``POST /v1/users/{id}/uploads``
 
-        Declares a file the server imports itself once it has arrived: today the Apple Health
-        `export.zip` ("Export All Health Data" in the Health app, often 0.5 to 5 GB), source
-        `apple_health_export`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of
+        Declares a file the server imports itself once it has arrived: an Apple Health
+        `export.zip` ("Export All Health Data" in the Health app, often 0.5 to 5 GB) or a bare
+        `export.xml`, a Google Takeout zip with Fit data, a Health Connect export zip, a
+        Samsung Health export zip, a Garmin Connect export zip, a FIT, GPX or TCX file, a CSV
+        file (header `timestamp,type,value,unit`) or a JSON file (Open mHealth data points or
+        this server's samples). Name the file's `format`, or leave it out and the server
+        recognizes it from the bytes once complete (zip entries, XML root element, the FIT
+        header, the CSV header). An import of a file it does not recognize fails with
+        `unknown_format`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of
         `chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.
 
         One upload or import at a time per user: a second one while another is open, or while
@@ -2646,8 +2652,9 @@ class OpenHealthSync:
         `OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger
         than the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload
         for any user of the tenant; a user token with scope `upload` only for its own user,
-        and another user is a 404. A 403 also answers when Apple Health is turned off for the
-        tenant.
+        and another user is a 404. A 403 also answers when the provider the named format is
+        stored as is turned off for the tenant (`apple_health`, `health_connect` or
+        `file_import`).
         """
         return self._request(
             "POST",
@@ -3257,6 +3264,29 @@ class OpenHealthSync:
         return self._request(
             "GET",
             "/v1/admin/processes",
+        )
+
+    def mint_admin_tenant_user_token(
+        self,
+        tenant_id: str,
+        user_id: str,
+        body: MintTokenRequest,
+    ) -> UserToken:
+        """Mint a user token (instance admin, one tenant).
+
+        ``POST /v1/admin/tenants/{tenant_id}/users/{id}/tokens``
+
+        `POST /v1/users/{id}/tokens` (`mintUserToken`) for the tenant of `tenant_id`, run with
+        an instance admin key: the same body and answer. The token is tied to the admin key,
+        not to a key of the tenant: revoking the tenant's keys leaves it working, revoking the
+        admin key revokes it. A portal uses it to upload or read as the user without minting a
+        tenant key. Recorded in the caller's audit log and, actor `admin`, in the tenant's.
+        See docs/admin-api.md.
+        """
+        return self._request(
+            "POST",
+            f"/v1/admin/tenants/{_path(tenant_id)}/users/{_path(user_id)}/tokens",
+            json_body=body,
         )
 
     def retry_admin_tenant_sync_run(self, tenant_id: str, user_id: str, run_id: int) -> SyncRun:

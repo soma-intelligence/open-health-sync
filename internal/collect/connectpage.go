@@ -582,6 +582,7 @@ var providerNames = map[string]string{
 	"bluetooth":      "Bluetooth devices",
 	"dexcom":         "Dexcom",
 	"eight_sleep":    "Eight Sleep",
+	"file_import":    "Imported files",
 	"fitbit":         "Fitbit",
 	"garmin":         "Garmin",
 	"health_connect": "Health Connect",

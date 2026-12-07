@@ -3499,7 +3499,7 @@
           "name": "Start a resumable upload of a file export",
           "request": {
             "method": "POST",
-            "description": "Start a resumable upload of a file export.\n\n`POST /v1/users/{id}/uploads`\n\nDeclares a file the server imports itself once it has arrived: today the Apple Health\n`export.zip` (\"Export All Health Data\" in the Health app, often 0.5 to 5 GB), source\n`apple_health_export`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of\n`chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.\n\nOne upload or import at a time per user: a second one while another is open, or while\nan import has not finished, is a 409 (cancel the open one with `DELETE`). An upload\nleft unfinished expires `expires_at`, which moves on with each chunk (the instance's\n`OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger\nthan the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload\nfor any user of the tenant; a user token with scope `upload` only for its own user,\nand another user is a 404. A 403 also answers when Apple Health is turned off for the\ntenant.",
+            "description": "Start a resumable upload of a file export.\n\n`POST /v1/users/{id}/uploads`\n\nDeclares a file the server imports itself once it has arrived: an Apple Health\n`export.zip` (\"Export All Health Data\" in the Health app, often 0.5 to 5 GB) or a bare\n`export.xml`, a Google Takeout zip with Fit data, a Health Connect export zip, a\nSamsung Health export zip, a Garmin Connect export zip, a FIT, GPX or TCX file, a CSV\nfile (header `timestamp,type,value,unit`) or a JSON file (Open mHealth data points or\nthis server's samples). Name the file's `format`, or leave it out and the server\nrecognizes it from the bytes once complete (zip entries, XML root element, the FIT\nheader, the CSV header). An import of a file it does not recognize fails with\n`unknown_format`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of\n`chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.\n\nOne upload or import at a time per user: a second one while another is open, or while\nan import has not finished, is a 409 (cancel the open one with `DELETE`). An upload\nleft unfinished expires `expires_at`, which moves on with each chunk (the instance's\n`OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger\nthan the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload\nfor any user of the tenant; a user token with scope `upload` only for its own user,\nand another user is a 404. A 403 also answers when the provider the named format is\nstored as is turned off for the tenant (`apple_health`, `health_connect` or\n`file_import`).",
             "header": [
               {
                 "key": "Idempotency-Key",
@@ -3532,7 +3532,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"sha256\": \"example\",\n  \"size\": 1,\n  \"source\": \"apple_health_export\"\n}",
+              "raw": "{\n  \"format\": \"apple_health\",\n  \"sha256\": \"example\",\n  \"size\": 1,\n  \"source\": \"apple_health_export\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -4368,6 +4368,54 @@
                 "admin",
                 "processes"
               ]
+            }
+          }
+        },
+        {
+          "name": "Mint a user token (instance admin, one tenant)",
+          "request": {
+            "method": "POST",
+            "description": "Mint a user token (instance admin, one tenant).\n\n`POST /v1/admin/tenants/{tenant_id}/users/{id}/tokens`\n\n`POST /v1/users/{id}/tokens` (`mintUserToken`) for the tenant of `tenant_id`, run with\nan instance admin key: the same body and answer. The token is tied to the admin key,\nnot to a key of the tenant: revoking the tenant's keys leaves it working, revoking the\nadmin key revokes it. A portal uses it to upload or read as the user without minting a\ntenant key. Recorded in the caller's audit log and, actor `admin`, in the tenant's.\nSee docs/admin-api.md.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/admin/tenants/:tenant_id/users/:id/tokens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "admin",
+                "tenants",
+                ":tenant_id",
+                "users",
+                ":id",
+                "tokens"
+              ],
+              "variable": [
+                {
+                  "key": "tenant_id",
+                  "value": "{{tenantId}}",
+                  "description": "The `id` of a tenant; any other value is a 404."
+                },
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopes\": [\n    \"upload\"\n  ],\n  \"ttl_seconds\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },

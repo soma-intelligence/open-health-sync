@@ -27,6 +27,10 @@ type Export struct {
 	files   map[string]*zip.File // zip entries by path relative to the export root
 	xmlPath string               // export.xml on disk, when not a zip
 	root    string               // the export root on disk, when not a zip
+	// xmlAt is a bare export.xml read through an io.ReaderAt (NewXMLReader):
+	// no sibling folders, so no routes and no electrocardiograms.
+	xmlAt   io.ReaderAt
+	xmlSize int64
 	// xmlRead counts the bytes of export.xml a conversion has read, for
 	// progress reports (XMLRead).
 	xmlRead atomic.Int64
@@ -72,6 +76,14 @@ func NewReader(r io.ReaderAt, size int64) (*Export, error) {
 	return fromZip(zr)
 }
 
+// NewXMLReader opens a bare export.xml of size bytes read through r, as the
+// server reads an uploaded export.xml from the raw store. Without the
+// export's folders, workout routes and electrocardiograms are left out.
+// Close does not close r.
+func NewXMLReader(r io.ReaderAt, size int64) *Export {
+	return &Export{xmlAt: r, xmlSize: size}
+}
+
 func fromZip(zr *zip.Reader) (*Export, error) {
 	e := &Export{zr: zr, files: map[string]*zip.File{}}
 	// The export root is the folder holding export.xml (normally
@@ -111,6 +123,9 @@ func (e *Export) XMLSize() (int64, error) {
 	if e.xml != nil {
 		return int64(e.xml.UncompressedSize64), nil
 	}
+	if e.xmlAt != nil {
+		return e.xmlSize, nil
+	}
 	st, err := os.Stat(e.xmlPath)
 	if err != nil {
 		return 0, err
@@ -122,6 +137,9 @@ func (e *Export) openXML() (io.ReadCloser, error) {
 	if e.xml != nil {
 		return e.xml.Open()
 	}
+	if e.xmlAt != nil {
+		return io.NopCloser(io.NewSectionReader(e.xmlAt, 0, e.xmlSize)), nil
+	}
 	return os.Open(e.xmlPath)
 }
 
@@ -129,6 +147,9 @@ func (e *Export) openXML() (io.ReadCloser, error) {
 // root, as a FileReference names it ("/workout-routes/route_x.gpx").
 func (e *Export) openFile(rel string) (io.ReadCloser, error) {
 	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
+	if e.xmlAt != nil {
+		return nil, os.ErrNotExist
+	}
 	if e.zr != nil {
 		f, ok := e.files[rel]
 		if !ok {
@@ -143,6 +164,9 @@ func (e *Export) openFile(rel string) (io.ReadCloser, error) {
 // export root.
 func (e *Export) ecgFiles() ([]string, error) {
 	var out []string
+	if e.xmlAt != nil {
+		return nil, nil
+	}
 	if e.zr != nil {
 		for rel := range e.files {
 			if path.Dir(rel) == "electrocardiograms" && strings.EqualFold(path.Ext(rel), ".csv") {

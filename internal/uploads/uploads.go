@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/soma-intelligence/open-health-sync/internal/intake"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
@@ -29,8 +30,12 @@ import (
 // SourceAppleHealthExport is the source of an Apple Health export.zip.
 const SourceAppleHealthExport = "apple_health_export"
 
+// SourceFile is the source of any other file: its format is named by the
+// upload or recognized from its bytes (internal/intake).
+const SourceFile = "file"
+
 // Sources are the sources an upload may declare.
-var Sources = []string{SourceAppleHealthExport}
+var Sources = []string{SourceAppleHealthExport, SourceFile}
 
 // Defaults of Store.
 const (
@@ -89,10 +94,13 @@ func (e *OffsetError) Error() string {
 
 // Upload is one upload session.
 type Upload struct {
-	ID        uuid.UUID
-	TenantID  uuid.UUID
-	UserID    uuid.UUID
-	Source    string
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+	Source   string
+	// Format is the format the client named (intake.Formats), "" to have it
+	// recognized from the bytes.
+	Format    string
 	Size      int64
 	SHA256    string
 	ChunkSize int
@@ -159,14 +167,14 @@ func UserPrefix(tenant, user uuid.UUID) string {
 	return fmt.Sprintf("uploads/%s/%s/", tenant, user)
 }
 
-const uploadCols = `u.id, u.tenant_id, u.user_id, u.source, u.size_bytes, u.sha256, u.chunk_size,
+const uploadCols = `u.id, u.tenant_id, u.user_id, u.source, coalesce(u.format, ''), u.size_bytes, u.sha256, u.chunk_size,
 	u.received_bytes, u.status, u.created_at, u.expires_at, u.hash_state,
 	(SELECT i.id FROM ohs_sync.imports i WHERE i.tenant_id = u.tenant_id AND i.user_id = u.user_id
 		AND i.upload_id = u.id ORDER BY i.created_at DESC LIMIT 1)`
 
 func scanUpload(row pgx.Row) (Upload, error) {
 	var u Upload
-	err := row.Scan(&u.ID, &u.TenantID, &u.UserID, &u.Source, &u.Size, &u.SHA256, &u.ChunkSize,
+	err := row.Scan(&u.ID, &u.TenantID, &u.UserID, &u.Source, &u.Format, &u.Size, &u.SHA256, &u.ChunkSize,
 		&u.Received, &u.Status, &u.CreatedAt, &u.ExpiresAt, &u.hashState, &u.ImportID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Upload{}, ErrNotFound
@@ -177,10 +185,33 @@ func scanUpload(row pgx.Row) (Upload, error) {
 // Create opens an upload of size bytes hashing to sha256 (64 hex
 // characters) for the user. The caller has checked the user may upload.
 func (s *Store) Create(ctx context.Context, tenant, user uuid.UUID, source string, size int64, sum string) (Upload, error) {
+	return s.CreateFormat(ctx, tenant, user, source, "", size, sum)
+}
+
+// CreateFormat is Create with the format of the file named (one of
+// intake.Formats), or "" to recognize it from the bytes once complete. An
+// empty source is SourceFile, or SourceAppleHealthExport for the
+// apple_health format; the apple_health_export source takes the
+// apple_health format only.
+func (s *Store) CreateFormat(ctx context.Context, tenant, user uuid.UUID, source, format string, size int64, sum string) (Upload, error) {
 	sum = strings.ToLower(strings.TrimSpace(sum))
+	format = strings.TrimSpace(format)
+	if source == "" {
+		source = SourceFile
+		if format == intake.FormatAppleHealth {
+			source = SourceAppleHealthExport
+		}
+	}
+	if source == SourceAppleHealthExport && format == "" {
+		format = intake.FormatAppleHealth
+	}
 	switch {
 	case !validSource(source):
 		return Upload{}, fmt.Errorf("%w: source must be one of %s", ErrInvalid, strings.Join(Sources, ", "))
+	case format != "" && !intake.ValidFormat(format):
+		return Upload{}, fmt.Errorf("%w: format must be one of %s", ErrInvalid, strings.Join(intake.Formats, ", "))
+	case source == SourceAppleHealthExport && format != intake.FormatAppleHealth:
+		return Upload{}, fmt.Errorf("%w: the apple_health_export source takes the apple_health format only", ErrInvalid)
 	case size <= 0:
 		return Upload{}, fmt.Errorf("%w: size must be a positive number of bytes", ErrInvalid)
 	case size > s.maxBytes():
@@ -221,11 +252,11 @@ func (s *Store) Create(ctx context.Context, tenant, user uuid.UUID, source strin
 	}
 	u, err := scanUpload(tx.QueryRow(ctx, `
 		WITH u AS (
-			INSERT INTO ohs_sync.uploads (tenant_id, user_id, source, size_bytes, sha256, chunk_size, hash_state, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8 * interval '1 second')
+			INSERT INTO ohs_sync.uploads (tenant_id, user_id, source, format, size_bytes, sha256, chunk_size, hash_state, expires_at)
+			VALUES ($1, $2, $3, nullif($9, ''), $4, $5, $6, $7, now() + $8 * interval '1 second')
 			RETURNING *)
 		SELECT `+uploadCols+` FROM u`,
-		tenant, user, source, size, sum, s.chunkSize(), state, int64(s.ttl()/time.Second)))
+		tenant, user, source, size, sum, s.chunkSize(), state, int64(s.ttl()/time.Second), format))
 	if isUniqueViolation(err) {
 		return Upload{}, ErrBusy
 	}
@@ -408,11 +439,14 @@ func (s *Store) seal(ctx context.Context, u Upload, data []byte) ([]byte, error)
 
 // Import is one import job.
 type Import struct {
-	ID             uuid.UUID
-	TenantID       uuid.UUID
-	UserID         uuid.UUID
-	UploadID       uuid.UUID
-	Source         string
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+	UploadID uuid.UUID
+	Source   string
+	// Format is the format read: named by the upload, else recognized
+	// ("" until the import has looked).
+	Format         string
 	State          string
 	Batch          *string
 	RecordsRead    int64
@@ -449,13 +483,13 @@ func (i Import) Progress() float64 {
 	return min(float64(i.BytesRead)/float64(i.BytesTotal), 0.999)
 }
 
-const importCols = `id, tenant_id, user_id, upload_id, source, state, batch, records_read, lines,
+const importCols = `id, tenant_id, user_id, upload_id, source, coalesce(format, ''), state, batch, records_read, lines,
 	parts_stored, parts_duplicate, lines_by_type, skipped_by_type, invalid_by_type, bytes_total, bytes_read,
 	error_code, created_at, started_at, finished_at`
 
 func scanImport(row pgx.Row) (Import, error) {
 	var i Import
-	err := row.Scan(&i.ID, &i.TenantID, &i.UserID, &i.UploadID, &i.Source, &i.State, &i.Batch, &i.RecordsRead,
+	err := row.Scan(&i.ID, &i.TenantID, &i.UserID, &i.UploadID, &i.Source, &i.Format, &i.State, &i.Batch, &i.RecordsRead,
 		&i.Lines, &i.PartsStored, &i.PartsDuplicate, &i.LinesByType, &i.SkippedByType, &i.InvalidByType,
 		&i.BytesTotal, &i.BytesRead, &i.ErrorCode, &i.CreatedAt, &i.StartedAt, &i.FinishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -523,8 +557,8 @@ func (s *Store) Complete(ctx context.Context, u Upload) (Import, error) {
 		}
 		return Import{}, ErrClosed
 	}
-	imp, err := scanImport(tx.QueryRow(ctx, `INSERT INTO ohs_sync.imports (tenant_id, user_id, upload_id, source)
-		VALUES ($1, $2, $3, $4) RETURNING `+importCols, u.TenantID, u.UserID, u.ID, u.Source))
+	imp, err := scanImport(tx.QueryRow(ctx, `INSERT INTO ohs_sync.imports (tenant_id, user_id, upload_id, source, format)
+		VALUES ($1, $2, $3, $4, nullif($5, '')) RETURNING `+importCols, u.TenantID, u.UserID, u.ID, u.Source, u.Format))
 	if err != nil {
 		return Import{}, fmt.Errorf("insert import: %w", err)
 	}

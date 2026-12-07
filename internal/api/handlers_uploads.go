@@ -15,6 +15,7 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 	"github.com/soma-intelligence/open-health-sync/internal/collect"
+	"github.com/soma-intelligence/open-health-sync/internal/intake"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/uploads"
@@ -68,6 +69,7 @@ func (s *server) mountUploads(mux *http.ServeMux) {
 
 type createUploadRequest struct {
 	Source string `json:"source"`
+	Format string `json:"format"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
 }
@@ -76,6 +78,7 @@ type uploadOut struct {
 	UploadID      uuid.UUID  `json:"upload_id"`
 	UserID        uuid.UUID  `json:"user_id"`
 	Source        string     `json:"source"`
+	Format        *string    `json:"format"`
 	Size          int64      `json:"size"`
 	SHA256        string     `json:"sha256"`
 	ChunkSize     int        `json:"chunk_size"`
@@ -87,9 +90,17 @@ type uploadOut struct {
 }
 
 func toUploadOut(u uploads.Upload) uploadOut {
-	return uploadOut{UploadID: u.ID, UserID: u.UserID, Source: u.Source, Size: u.Size, SHA256: u.SHA256,
-		ChunkSize: u.ChunkSize, ReceivedBytes: u.Received, Status: u.Status, ImportID: u.ImportID,
+	return uploadOut{UploadID: u.ID, UserID: u.UserID, Source: u.Source, Format: optString(u.Format), Size: u.Size,
+		SHA256: u.SHA256, ChunkSize: u.ChunkSize, ReceivedBytes: u.Received, Status: u.Status, ImportID: u.ImportID,
 		CreatedAt: u.CreatedAt.UTC(), ExpiresAt: u.ExpiresAt.UTC()}
+}
+
+// optString is nil for "".
+func optString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 type importOut struct {
@@ -97,6 +108,7 @@ type importOut struct {
 	UploadID       uuid.UUID      `json:"upload_id"`
 	UserID         uuid.UUID      `json:"user_id"`
 	Source         string         `json:"source"`
+	Format         *string        `json:"format"`
 	State          string         `json:"state"`
 	Progress       float64        `json:"progress"`
 	RecordsRead    int64          `json:"records_read"`
@@ -114,7 +126,8 @@ type importOut struct {
 }
 
 func toImportOut(i uploads.Import) importOut {
-	out := importOut{ImportID: i.ID, UploadID: i.UploadID, UserID: i.UserID, Source: i.Source, State: i.State,
+	out := importOut{ImportID: i.ID, UploadID: i.UploadID, UserID: i.UserID, Source: i.Source,
+		Format: optString(i.Format), State: i.State,
 		Progress: i.Progress(), RecordsRead: i.RecordsRead, Lines: i.Lines, PartsStored: i.PartsStored,
 		PartsDuplicate: i.PartsDuplicate, Counts: nonNil(i.LinesByType), Skipped: nonNil(i.SkippedByType),
 		Invalid: nonNil(i.InvalidByType), ErrorCode: i.ErrorCode, CreatedAt: i.CreatedAt.UTC()}
@@ -161,11 +174,12 @@ func (s *server) createUpload(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req, false) {
 		return
 	}
-	if !s.providerAllowed(p.TenantID, s.d.Device.Slug()) {
+	if slug := intake.ProviderOf(req.Format, req.Source == uploads.SourceAppleHealthExport); slug != "" &&
+		!s.providerAllowed(p.TenantID, slug) {
 		problem(w, http.StatusForbidden, collect.ProviderOffDetail)
 		return
 	}
-	u, err := s.d.Uploads.Create(r.Context(), p.TenantID, user, req.Source, req.Size, req.SHA256)
+	u, err := s.d.Uploads.CreateFormat(r.Context(), p.TenantID, user, req.Source, req.Format, req.Size, req.SHA256)
 	if err != nil {
 		s.uploadError(w, r, err, uploads.Upload{})
 		return

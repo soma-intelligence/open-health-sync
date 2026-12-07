@@ -30,6 +30,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/connectors/activityfiles"
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth"
 	"github.com/soma-intelligence/open-health-sync/connectors/bluetooth"
+	"github.com/soma-intelligence/open-health-sync/connectors/fileimport"
 	"github.com/soma-intelligence/open-health-sync/connectors/healthconnect"
 	"github.com/soma-intelligence/open-health-sync/connectors/labs"
 	"github.com/soma-intelligence/open-health-sync/connectors/selfreport"
@@ -491,7 +492,15 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			deps.Uploads = &uploads.Store{Pool: pool, Raw: raw, Vault: keyVault,
 				MaxBytes: int64(cfg.UploadMaxMiB) << 20, TTL: time.Duration(cfg.UploadExpiryHours) * time.Hour}
 			iw := &uploads.Worker{Store: deps.Uploads, Device: deps.Device, Allowed: tenantProviders.Allowed,
-				MaxDecompressedBytes: deps.IngestMaxDecompressedBytes}
+				MaxDecompressedBytes: deps.IngestMaxDecompressedBytes, Connectors: map[string]connector.DeviceConnector{}}
+			// The other formats store their parts as these providers.
+			for _, slug := range []string{fileimport.Slug, activityfiles.Slug, healthconnect.Slug} {
+				if c, ok := providers.Lookup(slug); ok {
+					if d, ok := connector.AsDevice(c); ok {
+						iw.Connectors[slug] = d
+					}
+				}
+			}
 			goRole("imports", func() error { return iw.Run(ctx) })
 		}
 		if c, ok := providers.Lookup(selfreport.Slug); ok {

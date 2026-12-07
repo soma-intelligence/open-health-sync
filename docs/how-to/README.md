@@ -10,6 +10,7 @@ answer, then the commands, run against an Open Health Sync instance you start wi
 |---|---|
 | [Import Apple Health data into PostgreSQL](apple-health-to-postgres.md) | your Health app export as clean tables, and the SQL to query them |
 | [Import an Apple Health export from a browser or an app](import-apple-health-export-from-a-browser.md) | the Health app's `export.zip` uploaded in resumable chunks and imported on the server, with its progress |
+| [Import a health export file from a browser or an app](import-health-export-files.md) | Google Takeout, Health Connect, Samsung Health and Garmin exports, FIT, GPX, TCX, CSV and JSON files, with the format named or recognized |
 | [Convert an Apple Health export to CSV](apple-health-to-csv.md) | your Health app export as CSV or Parquet files, one per kind of data, ready for a spreadsheet |
 | [Connect Claude to your Apple Health data](apple-health-mcp.md) | an AI assistant answering questions from your own numbers, through a read-only token |
 | [Sync HealthKit data from your iOS app to your own backend](healthkit-ios-app-sync.md) | new HealthKit data uploaded by your app with the Swift SDK, deletions and edits included |

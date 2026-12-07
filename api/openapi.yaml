@@ -2696,9 +2696,15 @@ paths:
       x-required-scope: "data:write"
       summary: Start a resumable upload of a file export
       description: |
-        Declares a file the server imports itself once it has arrived: today the Apple Health
-        `export.zip` ("Export All Health Data" in the Health app, often 0.5 to 5 GB), source
-        `apple_health_export`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of
+        Declares a file the server imports itself once it has arrived: an Apple Health
+        `export.zip` ("Export All Health Data" in the Health app, often 0.5 to 5 GB) or a bare
+        `export.xml`, a Google Takeout zip with Fit data, a Health Connect export zip, a
+        Samsung Health export zip, a Garmin Connect export zip, a FIT, GPX or TCX file, a CSV
+        file (header `timestamp,type,value,unit`) or a JSON file (Open mHealth data points or
+        this server's samples). Name the file's `format`, or leave it out and the server
+        recognizes it from the bytes once complete (zip entries, XML root element, the FIT
+        header, the CSV header). An import of a file it does not recognize fails with
+        `unknown_format`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of
         `chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.
 
         One upload or import at a time per user: a second one while another is open, or while
@@ -2707,8 +2713,9 @@ paths:
         `OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger
         than the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload
         for any user of the tenant; a user token with scope `upload` only for its own user,
-        and another user is a 404. A 403 also answers when Apple Health is turned off for the
-        tenant.
+        and another user is a 404. A 403 also answers when the provider the named format is
+        stored as is turned off for the tenant (`apple_health`, `health_connect` or
+        `file_import`).
       security:
         - tenantKey: []
         - userToken: [upload]
@@ -7341,12 +7348,17 @@ components:
     CreateUploadRequest:
       type: object
       additionalProperties: false
-      required: [source, size, sha256]
+      required: [size, sha256]
       properties:
         source:
           type: string
-          enum: [apple_health_export]
-          description: What the file is. `apple_health_export` is the export.zip of the Health app.
+          enum: [apple_health_export, file]
+          description: |
+            `apple_health_export` is the export of the Health app (format `apple_health`);
+            `file` is any other file. Left out: `apple_health_export` for the `apple_health`
+            format, `file` otherwise.
+        format:
+          $ref: "#/components/schemas/UploadFormat"
         size:
           type: integer
           format: int64
@@ -7357,13 +7369,32 @@ components:
           pattern: "^[0-9a-fA-F]{64}$"
           description: The SHA-256 of the whole file, in hex.
 
+    UploadFormat:
+      type: string
+      enum: [apple_health, google_takeout, health_connect, samsung_health, garmin, fit, gpx, tcx, csv, json]
+      description: |
+        The format of an uploaded file. `apple_health`: export.zip or export.xml.
+        `google_takeout`: a Takeout zip with a Fit folder (All Data, else Daily activity
+        metrics, and Activities). `health_connect`: a zip of NDJSON Health Connect record
+        lines. `samsung_health`: the Samsung Health export zip of CSV files. `garmin`: a Garmin
+        Connect export zip (its FIT, GPX and TCX files, nested archives one level deep).
+        `fit`: one FIT activity or monitoring file. `gpx`, `tcx`: one activity. `csv`: header
+        `timestamp,type,value,unit` (and optional `end_timestamp`, `source`), RFC 3339 or Unix
+        times. `json`: Open mHealth data points, or samples as `GET /v1/users/{id}/samples`
+        serves them, as an array, a `data` list or NDJSON.
+
     Upload:
       type: object
-      required: [upload_id, user_id, source, size, sha256, chunk_size, received_bytes, status, import_id, created_at, expires_at]
+      required: [upload_id, user_id, source, format, size, sha256, chunk_size, received_bytes, status, import_id, created_at, expires_at]
       properties:
         upload_id: { type: string, format: uuid }
         user_id: { type: string, format: uuid }
-        source: { type: string, enum: [apple_health_export] }
+        source: { type: string, enum: [apple_health_export, file] }
+        format:
+          oneOf:
+            - $ref: "#/components/schemas/UploadFormat"
+            - type: "null"
+          description: The format named at creation; null to recognize it once complete.
         size: { type: integer, format: int64 }
         sha256: { type: string, description: The declared SHA-256 in lower case hex. }
         chunk_size:
@@ -7391,13 +7422,18 @@ components:
 
     Import:
       type: object
-      required: [import_id, upload_id, user_id, source, state, progress, records_read, lines, parts_stored,
+      required: [import_id, upload_id, user_id, source, format, state, progress, records_read, lines, parts_stored,
         parts_duplicate, counts, skipped, invalid, error_code, error, created_at, started_at, finished_at]
       properties:
         import_id: { type: string, format: uuid }
         upload_id: { type: string, format: uuid }
         user_id: { type: string, format: uuid }
-        source: { type: string, enum: [apple_health_export] }
+        source: { type: string, enum: [apple_health_export, file] }
+        format:
+          oneOf:
+            - $ref: "#/components/schemas/UploadFormat"
+            - type: "null"
+          description: The format read, named or recognized; null until the import has looked.
         state:
           type: string
           enum: [queued, running, done, failed]
@@ -7405,7 +7441,7 @@ components:
           type: number
           minimum: 0
           maximum: 1
-          description: The share of export.xml read; 1 once done.
+          description: The share of the file read (of export.xml for an Apple Health export); 1 once done.
         records_read: { type: integer, format: int64, description: Records of the export read so far. }
         lines:
           type: integer
@@ -7420,7 +7456,7 @@ components:
         counts:
           type: object
           additionalProperties: { type: integer }
-          description: Lines stored by HealthKit type identifier.
+          description: Lines stored by type (a HealthKit type for an Apple Health export; a quantity type, a file format or a Health Connect record type otherwise).
         skipped:
           type: object
           additionalProperties: { type: integer }
@@ -7432,7 +7468,8 @@ components:
         error_code:
           type: [string, "null"]
           enum: [not_a_zip, no_export_xml, unreadable_export, provider_off, user_deleted, provider_erasing,
-            batch_conflict, cancelled, internal_error, null]
+            batch_conflict, cancelled, internal_error, unknown_format, format_mismatch, unreadable_file,
+            archive_too_large, unsafe_path, file_too_large, no_records, health_connect_database, null]
           description: |
             Why a failed import failed. `not_a_zip`, `no_export_xml` and `unreadable_export`:
             the file is not a whole Apple Health export, export again. `provider_off`: Apple
@@ -7441,6 +7478,13 @@ components:
             once it is done. `batch_conflict`: part of the export was stored before with other
             content. `cancelled`: `DELETE /v1/uploads/{upload_id}`. `internal_error`: the
             server failed three times; the data already stored is kept, upload again later.
+            For the other formats: `unknown_format` (not a format the server reads),
+            `format_mismatch` (the bytes are not the format named), `unreadable_file` (damaged
+            or laid out otherwise), `archive_too_large` (more entries, bytes or compression than
+            the server takes), `unsafe_path` (an entry with an absolute or `..` path),
+            `file_too_large` (one file inside over 256 MiB), `no_records` (nothing to import),
+            `health_connect_database` (the Android database export, not read yet). `error`
+            holds a one line sentence for each.
         error:
           type: [string, "null"]
           description: A sentence for a person, for the error code.

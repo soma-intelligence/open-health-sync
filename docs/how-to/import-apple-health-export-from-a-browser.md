@@ -32,7 +32,10 @@ curl -s -X POST "$OHS_URL/v1/users/$OHS_USER/uploads" \
 # 201 {"upload_id":"...","chunk_size":8388608,"received_bytes":0,"status":"open","expires_at":"...", ...}
 ```
 
-`source` is `apple_health_export`, the only source today. `size` is in bytes and at most
+`source` is `apple_health_export` for a Health app export (a bare `export.xml` works too). Other
+files (Google Takeout, Health Connect, Samsung Health and Garmin exports, FIT, GPX, TCX, CSV and
+JSON files) go through the same routes with a `format`: see
+[import a health export file](import-health-export-files.md). `size` is in bytes and at most
 `OHS_UPLOAD_MAX_MIB` ([self-hosting](../self-hosting.md)). `sha256` is 64 lower case hex
 characters. The route takes an `Idempotency-Key`, so a retried create returns the same upload.
 
