@@ -200,6 +200,18 @@ release may change the API, the configuration or the database schema.
 - A `deploy-render` CI job (`scripts/check-deploy-render.sh`) lints and renders the Helm chart
   against Kubernetes schemas, validates the Caddyfile and checks the compose files.
 - [What the hosted beta does with data](docs/hosted-beta.md).
+- Console: toasts offer Undo where the change can be reversed (a provider turned on or off, a webhook endpoint
+  paused or resumed), can be dismissed, wait while hovered, and errors stay until closed. The healthz pill reads
+  Offline, API unreachable or API degraded instead of staying green, and the pipeline says Offline, last known.
+  Errors say what to check, when a rate limit ends (`Retry-After`) and who to ask. Empty states carry a sentence and
+  the next step, short motion follows `prefers-reduced-motion`, and the sidebar and sign-in page link to the docs,
+  the developer portal, the site and GitHub.
+- Docs site: the header links to the developer portal and its sign-in page (the old Console link opened the portal
+  anyway), a footer line under every page, a search that says when its index failed to load, one icon weight and
+  reduced motion support.
+- [hosted-beta.md](docs/hosted-beta.md) names the operator (Soma Labs Inc.), the contacts, the region (Azure
+  westus2, United States), the backup schedule (nightly at 02:30 UTC, kept 30 days), the sub-processors and how to
+  delete a project or an account.
 
 ### Changed
 

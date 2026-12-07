@@ -10,6 +10,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* one icon set (lucide) at one weight, the stroke of the console's own icons */
+svg.lucide {
+  stroke-width: 1.6;
+}
+
 :focus-visible {
   outline: 2px solid var(--op-focus);
   outline-offset: 2px;
@@ -254,6 +259,7 @@ kbd {
 }
 @media (max-width: 639px) {
   .ohs-search-btn,
+  .ohs-signin,
   .ohs-signup {
     display: none;
   }
@@ -385,7 +391,7 @@ kbd {
   width: 14px;
   height: 14px;
   flex: none;
-  transition: transform 150ms ease;
+  transition: transform var(--op-dur-1) var(--op-ease);
 }
 [aria-expanded="true"] > .ohs-caret,
 details[open] > summary .ohs-caret {
@@ -563,12 +569,46 @@ details[open] > summary .ohs-caret {
   text-decoration: none;
 }
 
+.ohs-drawer-auth {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--op-s2);
+}
+
 .ohs-drawer :is(.ohs-nav-item, .ohs-nav-group-btn, .ohs-nav-section-btn, .ohs-root) {
   min-height: 44px;
   box-sizing: border-box;
 }
 .ohs-drawer .ohs-btn {
   min-height: 44px;
+}
+
+/* ---------- site footer: one quiet line under every page ---------- */
+
+.ohs-site-foot {
+  padding: var(--op-s5) var(--op-s6) var(--op-s6);
+  border-top: 1px solid var(--op-line);
+  color: var(--op-fg-2);
+  font: var(--op-text-small);
+}
+.ohs-site-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--op-s1) var(--op-s5);
+}
+.ohs-site-foot a {
+  color: inherit;
+  text-decoration: none;
+}
+.ohs-site-foot a:hover {
+  color: var(--op-fg);
+  text-decoration: underline;
+}
+@media (max-width: 639px) {
+  .ohs-site-foot {
+    padding: var(--op-s5) var(--op-s4);
+  }
 }
 
 /* ---------- page ---------- */
@@ -623,6 +663,14 @@ details[open] > summary .ohs-caret {
   list-style: none;
   color: var(--op-fg-2);
   font: var(--op-text-small);
+}
+.ohs-crumbs a {
+  color: inherit;
+  text-decoration: none;
+}
+.ohs-crumbs a:hover {
+  color: var(--op-fg);
+  text-decoration: underline;
 }
 .ohs-crumbs li + li::before {
   content: "›";
@@ -779,12 +827,20 @@ details[open] > summary .ohs-caret {
 
 /* ---------- prose ---------- */
 
+/* reading text a step above the UI's 14 px: body 15, h2 20, h3 17 */
 .ohs-prose.prose {
   max-width: none;
   color: var(--op-fg);
   font: var(--op-text-body);
+  font-size: 15px;
+  line-height: 1.6;
 }
-.ohs-prose.prose :where(p, li, td, th) {
+.ohs-prose.prose :where(p, li) {
+  font: var(--op-text-body);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.ohs-prose.prose :where(td, th) {
   font: var(--op-text-body);
 }
 .ohs-prose.prose :where(p) {
@@ -794,12 +850,19 @@ details[open] > summary .ohs-caret {
   margin: var(--op-s6) 0 var(--op-s3);
   font: var(--op-text-card-title);
   font-family: var(--op-font-display);
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.ohs-prose.prose :where(h3, h4) {
+.ohs-prose.prose :where(h3) {
+  margin: var(--op-s5) 0 var(--op-s2);
+  font: var(--op-text-card-title);
+  font-weight: 700;
+}
+.ohs-prose.prose :where(h4) {
   margin: var(--op-s5) 0 var(--op-s2);
   font: var(--op-text-body);
+  font-size: 15px;
   font-weight: 700;
 }
 /* heading self-links: at least 24 px tall (WCAG 2.5.8) */
@@ -834,6 +897,16 @@ details[open] > summary .ohs-caret {
 .ohs-prose.prose :where(th) {
   color: var(--op-fg-2);
   font: var(--op-text-caption);
+}
+
+/* the pipeline diagram and screenshots: cards on the card surface, no border, no shadow */
+.ohs-pipe-box,
+.ohs-shot {
+  border-radius: var(--op-r-card);
+  background: var(--op-card);
+}
+.ohs-pipe-box {
+  padding: var(--op-s3) var(--op-s4);
 }
 
 /* code blocks of fumadocs, in the token surfaces */
@@ -914,15 +987,11 @@ details[open] > summary .ohs-caret {
 a.ohs-tile:hover {
   box-shadow: 0 0 0 2px var(--op-accent);
 }
+/* a plain icon above the title: no tinted square */
 .ohs-tile-icon {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: var(--op-s2);
-  border-radius: var(--op-r-control);
-  background: var(--op-accent-wash);
-  color: var(--op-accent-text);
+  display: flex;
+  margin-bottom: var(--op-s1);
+  color: var(--op-fg-2);
 }
 .ohs-tile-icon svg {
   width: 20px;
@@ -1098,6 +1167,16 @@ a.ohs-tile:hover {
   font: var(--op-text-body);
   text-align: center;
 }
+.ohs-search-empty p {
+  margin: 0;
+}
+.ohs-search-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--op-s2);
+  margin-top: var(--op-s4);
+}
 .ohs-search-hit {
   display: flex;
   align-items: flex-start;
@@ -1256,6 +1335,14 @@ a.ohs-tile:hover {
   width: 16px;
   height: 16px;
 }
+.ohs-copy-failed {
+  margin-left: auto;
+  color: var(--op-bad);
+  font: var(--op-text-small);
+}
+.ohs-copy-failed + .ohs-copy-btn {
+  margin-left: 0;
+}
 /* request and response wrap instead of hiding the end of a long URL or token behind a scroll */
 .ohs-code-panel figure.shiki :is(pre, code, .line) {
   white-space: pre-wrap;
@@ -1407,4 +1494,91 @@ a.ohs-tile:hover {
 .ohs-home-cta {
   justify-items: center;
   text-align: center;
+}
+
+/* ---------- motion: transform and opacity only, never on page load for regular content ---------- */
+
+/* a press shrinks a button a little */
+:is(.ohs-btn, .ohs-icon-btn, .ohs-copy-btn, .ohs-search-btn, .ohs-seg, .ohs-segmented button, .ohs-status) {
+  transition: transform var(--op-dur-1) var(--op-ease);
+}
+:is(.ohs-btn, .ohs-icon-btn, .ohs-copy-btn, .ohs-search-btn, .ohs-seg, .ohs-segmented button, .ohs-status):active {
+  transform: scale(0.98);
+}
+.ohs-docs figure.shiki > .absolute button {
+  transition: transform var(--op-dur-1) var(--op-ease);
+}
+.ohs-docs figure.shiki > .absolute button:active {
+  transform: scale(0.98);
+}
+
+/* the search dialog grows in over a fading scrim */
+.ohs-search-scrim {
+  transition: opacity var(--op-dur-2) var(--op-ease);
+}
+.ohs-search {
+  transition:
+    opacity var(--op-dur-2) var(--op-ease),
+    transform var(--op-dur-2) var(--op-ease);
+}
+@starting-style {
+  .ohs-search-scrim {
+    opacity: 0;
+  }
+  .ohs-search {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* the mobile sidebar and the menus that open in place: a fade and 4 px. Only what is drawn on a
+   click: the sidebar groups open at load are left still, since @starting-style also runs then. */
+.ohs-drawer-scrim {
+  transition: opacity var(--op-dur-2) var(--op-ease);
+}
+.ohs-drawer {
+  transition:
+    opacity var(--op-dur-2) var(--op-ease),
+    transform var(--op-dur-2) var(--op-ease);
+}
+.ohs-toc-inline[open] .ohs-toc-list {
+  transition:
+    opacity var(--op-dur-2) var(--op-ease),
+    transform var(--op-dur-2) var(--op-ease);
+}
+@starting-style {
+  .ohs-drawer-scrim {
+    opacity: 0;
+  }
+  .ohs-drawer {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  .ohs-toc-inline[open] .ohs-toc-list {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* copy feedback: the check, or the failure, fades in; the copy icon drawn at load stays still */
+:is(.ohs-copy-btn, .ohs-page-actions .ohs-btn, .ohs-docs figure.shiki > .absolute button)
+:is(.lucide-check, .lucide-x, .ohs-copy-failed) {
+  transition: opacity var(--op-dur-1) var(--op-ease);
+}
+@starting-style {
+  :is(.ohs-copy-btn, .ohs-page-actions .ohs-btn, .ohs-docs figure.shiki > .absolute button)
+    :is(.lucide-check, .lucide-x, .ohs-copy-failed) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion wins over every component's own transition */
+    transition: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: the same, for the animations of fumadocs */
+    animation: none !important;
+  }
 }

@@ -2,6 +2,7 @@ import { NavLink } from "react-router";
 
 import type { KeyList, Pipeline } from "../api/types";
 import { formatCount } from "../lib/format";
+import { LINKS } from "../lib/links";
 import { useKeysQuery } from "../pages/keys/api";
 import { usePipelineQuery } from "../pages/overview/api";
 import { signOutFailure } from "../session/signOutFailure";
@@ -91,6 +92,14 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+/** The other surfaces, so the console is never a dead end: the guides, the hosted portal, the site and the code. */
+export const OUT_LINKS: { label: string; href: string; icon: IconName }[] = [
+  { label: "Docs", href: LINKS.docs, icon: "book" },
+  { label: "Developer portal", href: LINKS.portal, icon: "layout" },
+  { label: "openhealthsync.com", href: LINKS.site, icon: "globe" },
+  { label: "GitHub", href: LINKS.github, icon: "code" },
+];
+
 export function NavPane({ id }: { id: string }) {
   const { session, signOut } = useSession();
   const toast = useToast();
@@ -151,6 +160,17 @@ export function NavPane({ id }: { id: string }) {
           </div>
         );
       })}
+      <ul className="nav-out" aria-label="Open Health Sync elsewhere">
+        {OUT_LINKS.map((l) => (
+          <li key={l.href}>
+            <a href={l.href} target="_blank" rel="noreferrer">
+              <Icon name={l.icon} size="sm" />
+              <span>{l.label}</span>
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </li>
+        ))}
+      </ul>
       <div className="nav-foot">
         <ThemeControl />
         <Button

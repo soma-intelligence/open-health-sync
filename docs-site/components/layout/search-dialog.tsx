@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { asset } from "@/lib/asset";
 import { type SearchTag, searchTags } from "@/lib/search-tags";
+import { docsHref, repoUrl } from "@/lib/shared";
 
 const icons = { page: FileText, heading: Hash, text: TextIcon } as const;
 
@@ -56,7 +57,11 @@ function highlight(text: string, query: string): ReactNode {
 /** The search dialog: one field, a filter per part of the site, results by page and heading. */
 export function SearchDialog({ open, onOpenChange }: SharedProps) {
   const [tag, setTag] = useState<SearchTag | undefined>(undefined);
-  const { search, setSearch, query } = useDocsSearch({ type: "static", from: asset("/api/search"), tag }, [tag]);
+  // fumadocs keeps a failed index load in its cache, keyed by address: a retry asks again under a
+  // new query string, which the static host ignores.
+  const [attempt, setAttempt] = useState(0);
+  const from = asset("/api/search") + (attempt ? `?retry=${attempt}` : "");
+  const { search, setSearch, query } = useDocsSearch({ type: "static", from, tag }, [tag, from]);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -169,8 +174,39 @@ export function SearchDialog({ open, onOpenChange }: SharedProps) {
             <p className="ohs-search-empty">Search guides, connectors and every API route.</p>
           ) : query.isLoading && results.length === 0 ? (
             <p className="ohs-search-empty">Searching…</p>
+          ) : query.error && results.length === 0 ? (
+            <div className="ohs-search-empty" role="alert">
+              <p>The search index did not load. Check your connection, then try again.</p>
+              <div className="ohs-search-empty-actions">
+                <button type="button" className="ohs-btn ohs-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
+                  Try again
+                </button>
+              </div>
+            </div>
           ) : results.length === 0 ? (
-            <p className="ohs-search-empty">No results for “{search}”.</p>
+            <div className="ohs-search-empty" role="status">
+              <p>
+                Nothing matches “{search}”{tag ? " in this section" : ""}. Try fewer or other words, or start from one
+                of these.
+              </p>
+              <div className="ohs-search-empty-actions">
+                {tag ? (
+                  <button type="button" className="ohs-btn ohs-btn-secondary" onClick={() => setTag(undefined)}>
+                    Search all sections
+                  </button>
+                ) : null}
+                <Link
+                  href={docsHref("/documentation/api-reference")}
+                  className="ohs-btn ohs-btn-secondary"
+                  onClick={() => onOpenChange(false)}
+                >
+                  API reference
+                </Link>
+                <a href={`${repoUrl}/discussions`} className="ohs-btn ohs-btn-ghost">
+                  Ask on GitHub
+                </a>
+              </div>
+            </div>
           ) : (
             <ul ref={list} id={listId} aria-label="Results">
               {results.map((item, i) => {

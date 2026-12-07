@@ -3,7 +3,8 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import type { NavRoot } from "@/lib/nav-model";
 import { siteUrl } from "@/lib/shared";
-import { Header, headerLinks, signupHref } from "./header";
+import { SiteFooter } from "./footer";
+import { Header, headerLinks, signinHref, signupHref } from "./header";
 import { Sidebar } from "./sidebar";
 
 /**
@@ -41,7 +42,10 @@ export function DocsFrame({ nav, children }: { nav: NavRoot[]; children: ReactNo
           <Sidebar nav={nav} />
           <SidebarFoot />
         </aside>
-        <div className="ohs-docs-main">{children}</div>
+        <div className="ohs-docs-main">
+          {children}
+          <SiteFooter />
+        </div>
       </div>
       {open ? (
         // biome-ignore lint/a11y/noStaticElementInteractions: a click on the scrim closes, Escape does it from the keyboard
@@ -54,9 +58,14 @@ export function DocsFrame({ nav, children }: { nav: NavRoot[]; children: ReactNo
                 </a>
               ))}
             </nav>
-            <a href={signupHref} className="ohs-btn ohs-btn-primary ohs-btn-block">
-              Sign up
-            </a>
+            <div className="ohs-drawer-auth">
+              <a href={signinHref} className="ohs-btn ohs-btn-secondary">
+                Sign in
+              </a>
+              <a href={signupHref} className="ohs-btn ohs-btn-primary">
+                Sign up
+              </a>
+            </div>
             <Sidebar nav={nav} onNavigate={() => setOpen(false)} />
             <SidebarFoot />
           </div>

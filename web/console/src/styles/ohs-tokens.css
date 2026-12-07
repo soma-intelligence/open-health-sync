@@ -64,6 +64,11 @@
   --op-r-chip: 999px;
   --op-r-card: 18px;
   --op-r-dialog: 24px;
+
+  /* Motion: short and quick, transform and opacity only; prefers-reduced-motion turns it off */
+  --op-ease: cubic-bezier(.2, .8, .2, 1);
+  --op-dur-1: 150ms;  /* press, hover, small state changes */
+  --op-dur-2: 220ms;  /* enter and exit: dialogs, menus, toasts, rows */
 }
 
 @media (prefers-color-scheme: dark) {

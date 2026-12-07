@@ -115,7 +115,11 @@ export function KeysTable({ rows, sessionPrefix, selectedId, onSelect, onRevoke 
       rowKey={(k) => k.id}
       selectedKey={selectedId}
       onSelect={onSelect}
-      empty={<EmptyState title="No key yet">Create one to call the API.</EmptyState>}
+      empty={
+        <EmptyState icon="key" title="No key yet">
+          A key lets a service call the API for this tenant. Make one with New API key; it is shown once, so keep it in your secret store.
+        </EmptyState>
+      }
     />
   );
 }

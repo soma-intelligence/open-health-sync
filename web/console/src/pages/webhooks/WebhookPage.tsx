@@ -274,7 +274,13 @@ function Detail({ hook }: { hook: Webhook }) {
           danger={on}
           onConfirm={async () => {
             await update.mutateAsync({ enabled: !on });
-            toast(on ? "Endpoint paused." : "Endpoint resumed.");
+            toast(on ? "Endpoint paused. Its pending deliveries wait until you resume it." : "Endpoint resumed.", "ok", {
+              action: {
+                label: "Undo",
+                run: () => update.mutateAsync({ enabled: on }),
+                done: on ? "Endpoint resumed." : "Endpoint paused again.",
+              },
+            });
           }}
           onClose={close}
         />

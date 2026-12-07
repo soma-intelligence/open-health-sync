@@ -1,4 +1,5 @@
-import { screen, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 
@@ -152,6 +153,34 @@ describe("overview", () => {
     view({ body: quiet });
     expect(await screen.findByText("API live")).toBeInTheDocument();
     expect(await screen.findByText("Ready")).toBeInTheDocument();
+  });
+
+  it("turns API live and Live grey while the browser is offline", async () => {
+    view({ body: quiet });
+    expect(await screen.findByText("API live")).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Pipeline, live" });
+    act(() => {
+      onlineManager.setOnline(false);
+    });
+    try {
+      expect(screen.queryByText("API live")).not.toBeInTheDocument();
+      expect(screen.getByText("Offline")).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Pipeline, last known" })).toHaveTextContent("Offline, last known");
+    } finally {
+      act(() => {
+        onlineManager.setOnline(true);
+      });
+    }
+  });
+
+  it("says the API is unreachable when the probe gets no answer", async () => {
+    view({ body: quiet }, {
+        // No answer at all: fetch rejects, as it does when the server is down.
+        "GET /healthz": (() => {
+          throw new TypeError("Failed to fetch");
+        }) as unknown as FakeReply,
+      });
+    expect(await screen.findByText("API unreachable")).toBeInTheDocument();
   });
 
   it("shows a probe that fails", async () => {

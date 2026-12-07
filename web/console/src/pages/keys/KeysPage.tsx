@@ -28,7 +28,7 @@ function RevokeKey({ target, onClose }: { target: APIKey; onClose: () => void })
       typed={target.prefix}
       onConfirm={async () => {
         await revoke.mutateAsync();
-        toast("Key revoked.");
+        toast("Key revoked. Calls with it are refused from now on.");
       }}
       onClose={onClose}
     />
@@ -105,7 +105,7 @@ export function KeysPage() {
         <CreateKeyDialog
           onCreated={(value) => {
             setSecret(value);
-            toast("Key created.");
+            toast("Key created. Copy it now: it is shown once.");
           }}
           onClose={() => {
             setCreating(false);

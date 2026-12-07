@@ -14,21 +14,26 @@ export function TenantSwitcher() {
   const toast = useToast();
   const [tenants, setTenants] = useState<AdminTenant[]>([]);
   const [busy, setBusy] = useState(false);
+  // Said under the picker, once: the page shows its own error, so a toast here would say it twice.
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
     api
       .get<AdminTenantList>("/v1/admin/tenants")
       .then((page) => {
-        if (live) setTenants(page.data);
+        if (!live) return;
+        setTenants(page.data);
+        setFailed(null);
       })
       .catch((e: unknown) => {
-        if (live) toast(`The tenant list could not be loaded. ${errorLine(e, "")}`.trim(), "bad");
+        if (live) setFailed(errorLine(e, "The request failed."));
       });
     return () => {
       live = false;
     };
-  }, [api, toast]);
+  }, [api, attempt]);
 
   if (!session) return null;
   const acting = session.acting_tenant;
@@ -65,6 +70,20 @@ export function TenantSwitcher() {
           </option>
         ))}
       </select>
+      {failed ? (
+        <p className="tenant-switch-error" role="status">
+          {`The other tenants did not load. ${failed}`}{" "}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -23,8 +23,10 @@ const branch = "main";
 
 /** Sign-up page of the hosted beta, in the developer portal. */
 export const signupUrl = "https://app.openhealthsync.com/portal/signup";
-/** The console of the hosted beta, the same one an instance serves at /console. */
-export const consoleUrl = "https://app.openhealthsync.com/console";
+/** The developer portal of the hosted beta: projects, keys and usage. Not the admin console an instance serves at /console. */
+export const portalUrl = "https://app.openhealthsync.com/portal";
+/** Sign-in page of the hosted beta, in the developer portal. */
+export const signinUrl = "https://app.openhealthsync.com/portal/signin";
 /** The project's site, which forwards /open-health-sync/documentation to these docs. */
 export const siteUrl = "https://openhealthsync.com";
 
