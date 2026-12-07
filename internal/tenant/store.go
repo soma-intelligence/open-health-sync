@@ -924,7 +924,7 @@ func (s *Store) Idempotent(ctx context.Context, tenantID uuid.UUID, key, request
 // idempotencyIdentity binds a stored response to its row: the key, which
 // holds no NUL (Idempotent refuses one), then the request hash.
 func idempotencyIdentity(key, requestHash string) []byte {
-	return append(append([]byte(key), 0x00), requestHash...)
+	return vault.IdempotencyIdentity(key, requestHash)
 }
 
 // sealResponse is the response_body stored for a response: sealed under the

@@ -170,7 +170,7 @@ func runVaultStatus(ctx context.Context, args []string, out io.Writer) error {
 		_, err := fmt.Fprintln(out, "vault: nothing is stored clear")
 		return err
 	}
-	fmt.Fprintf(out, "vault: %d rows and %d raw objects are still stored clear\n", st.ClearRows(), st.RawObjects)
+	fmt.Fprintf(out, "vault: %s are still stored clear\n", clearSummary(st))
 	for _, t := range sortedKeys(st.Tables) {
 		if st.Tables[t] == 0 {
 			continue
@@ -185,6 +185,12 @@ func runVaultStatus(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if st.RawObjects > 0 {
 		fmt.Fprintf(out, "  %-20s %d\n", "raw objects", st.RawObjects)
+	}
+	if st.ShareLabels > 0 {
+		fmt.Fprintf(out, "  %-20s %d\n", "share labels", st.ShareLabels)
+	}
+	if st.IdempotentResponses > 0 {
+		fmt.Fprintf(out, "  %-20s %d (stored Idempotency-Key responses)\n", "idempotent responses", st.IdempotentResponses)
 	}
 	fmt.Fprintln(out, "run `ohs vault seal` to seal them")
 	if *check {
@@ -315,9 +321,20 @@ func runVaultSeal(ctx context.Context, args []string, out io.Writer, reseal bool
 		_, err = fmt.Fprintln(out, "vault: nothing is stored clear")
 		return err
 	}
-	_, err = fmt.Fprintf(out, "vault: %d rows and %d raw objects are still stored clear (users being deleted, or raw objects the store no longer holds): see `ohs vault status`\n",
-		st.ClearRows(), st.RawObjects)
+	_, err = fmt.Fprintf(out, "vault: %s are still stored clear (users being deleted, or raw objects the store no longer holds): see `ohs vault status`\n",
+		clearSummary(st))
 	return err
+}
+
+// clearSummary counts what Status found clear: rows and raw objects, then
+// the other values (share labels, stored Idempotency-Key responses) when
+// there are any.
+func clearSummary(st vault.StatusReport) string {
+	s := fmt.Sprintf("%d rows and %d raw objects", st.ClearRows(), st.RawObjects)
+	if n := st.ShareLabels + st.IdempotentResponses; n > 0 {
+		s += fmt.Sprintf(", with %d other values (share labels, idempotent responses)", n)
+	}
+	return s
 }
 
 func printSealReport(out io.Writer, name string, r vault.SealReport, dry, reseal bool) {
@@ -326,11 +343,16 @@ func printSealReport(out io.Writer, name string, r vault.SealReport, dry, reseal
 	case dry && reseal:
 		fmt.Fprintf(&b, "reseal --dry-run: %d users still have data under an older key version\n", r.Users)
 	case dry:
-		fmt.Fprintf(&b, "seal --dry-run: %d rows and %d raw objects to seal\n", r.TotalRows(), r.RawObjects)
+		fmt.Fprintf(&b, "seal --dry-run: %d rows and %d raw objects to seal", r.TotalRows(), r.RawObjects)
+		if r.ShareLabels+r.IdempotentResponses > 0 {
+			fmt.Fprintf(&b, ", with %d share labels and %d idempotent responses", r.ShareLabels, r.IdempotentResponses)
+		}
+		b.WriteString("\n")
 	default:
 		fmt.Fprintf(&b, "%s: %d users, %d rows, %d raw objects", name, r.Users, r.TotalRows(), r.RawObjects)
 		if !reseal {
-			fmt.Fprintf(&b, ", %d hourly buckets rebuilt", r.Hours)
+			fmt.Fprintf(&b, ", %d hourly buckets rebuilt, %d share labels, %d idempotent responses",
+				r.Hours, r.ShareLabels, r.IdempotentResponses)
 		}
 		if reseal {
 			fmt.Fprintf(&b, ", %d old key versions retired", r.KeysRetired)
@@ -545,7 +567,7 @@ func doctorVault(ctx context.Context, out io.Writer) (failed bool) {
 	case st.Sealed():
 		fmt.Fprintln(out, "ok    vault (nothing is stored clear)")
 	default:
-		fmt.Fprintf(out, "warn  vault: %d rows and %d raw objects are still stored clear: run `ohs vault seal`\n", st.ClearRows(), st.RawObjects)
+		fmt.Fprintf(out, "warn  vault: %s are still stored clear: run `ohs vault seal`\n", clearSummary(st))
 	}
 	return false
 }
