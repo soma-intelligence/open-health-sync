@@ -355,7 +355,7 @@ var glucoseLocations = map[int]string{
 
 var glucoseStatus = []string{
 	"device_battery_low", "sensor_malfunction", "sample_size_insufficient", "strip_insertion_error",
-	"strip_type_incorrect", "result_lower_than_device_range", "result_higher_than_device_range",
+	"strip_type_incorrect", "result_higher_than_device_range", "result_lower_than_device_range",
 	"temperature_too_high", "temperature_too_low", "read_interrupted", "general_device_fault", "time_fault",
 }
 
