@@ -201,3 +201,29 @@ func TestCheckMigrationFiles(t *testing.T) {
 		})
 	}
 }
+
+// The guard of 0061 is found in the embedded file, closed, and checks what
+// `ohs vault status` counts.
+func TestVaultDropClearHasAGuard(t *testing.T) {
+	g, name, err := embeddedGuard(VaultDropClear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "0061_vault_drop_clear" {
+		t.Fatalf("migration %d is %s", VaultDropClear, name)
+	}
+	for _, want := range []string{"sealed IS NULL", "heartbeat_samples", "raw_objects", "shares", "idempotency_keys", "ohs vault seal"} {
+		if !strings.Contains(g, want) {
+			t.Fatalf("the guard does not mention %q", want)
+		}
+	}
+	if !strings.HasSuffix(g, guardEnd) {
+		t.Fatal("the guard is not closed")
+	}
+	if g2, _ := guardOf("SELECT 1;"); g2 != "" {
+		t.Fatal("a migration without a guard has one")
+	}
+	if _, err := guardOf("DO $guard$ BEGIN END"); err == nil {
+		t.Fatal("an unclosed guard must be an error")
+	}
+}

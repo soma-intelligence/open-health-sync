@@ -1,6 +1,6 @@
 # Spec: health data vault
 
-Status: built in 0.3.0 (release N, migration `0050_vault`). The release N+1 migration that drops the clear columns is not built yet. Plan: [plans/vault.md](../plans/vault.md).
+Status: built in 0.3.0 (release N, migration `0050_vault`). Release N+1 is built: migration `0061_vault_drop_clear` drops the clear columns, and `ohs vault compact` rewrites the old row versions. Plan: [plans/vault.md](../plans/vault.md).
 
 ## Problem
 
@@ -302,11 +302,24 @@ The vault is always on, so an upgrade must convert existing data without downtim
    row, recompute `content_hash` as an HMAC, fill `worn` and `content_mac`, null the clear
    columns, in one transaction per batch. Raw objects are rewritten sealed. The hourly table is
    rebuilt for each converted user. `ohs vault status` reports what is left.
-3. **Release N+1** drops the clear columns and the continuous aggregate. Its migration refuses
-   to run while `ohs vault status` would report a clear row, with a message naming the command.
+3. **Release N+1** drops the clear columns and the continuous aggregate, and makes `sealed`
+   NOT NULL. Its migration refuses to run while `ohs vault status` would report a clear row,
+   with a message naming the command. `ohs migrate up` runs that guard before any migration,
+   so a refusal leaves the schema clean at its version.
+4. `ohs vault compact` rewrites every chunk and the plain tables that held clear values
+   (`VACUUM FULL`, a compressed chunk compressed again), so the dead row versions and the
+   dropped columns leave the table files. WAL archives and older backups keep them until they
+   expire.
 
 Migration numbers were assigned when the branch merged: release N is `0050_vault`, after the
-pre-0.3 migrations 0045 to 0049; release N+1 takes the next free number.
+pre-0.3 migrations 0045 to 0049; release N+1 is `0061_vault_drop_clear`.
+
+Values outside `ohs_data` follow the same steps: a stored `Idempotency-Key` response is sealed
+under a key derived from the tenant key (HKDF-SHA-256, info `ohs.vault.tenant.value.v1`), a
+share label under the user's data key, each with an additional data of its own
+(`ohs.vault.value.v1`, tenant, user, purpose, identity). `ohs_core.end_users.metadata`, which no
+release wrote, is dropped by 0061. After 0061 the statistics read the sealed hourly table, or
+the samples opened one by one when it does not cover the range.
 
 ## Errors
 

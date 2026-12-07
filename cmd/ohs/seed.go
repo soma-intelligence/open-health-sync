@@ -107,9 +107,10 @@ func runSeed(rest []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if v != nil {
-		store = store.WithVault(v)
+	if v == nil {
+		return errSeedNeedsKey
 	}
+	store = store.WithVault(v)
 
 	tenantID, key := o.tenant, ""
 	if tenantID == uuid.Nil {
@@ -148,10 +149,16 @@ func runSeed(rest []string, out io.Writer) error {
 var errSeedNeedsVault = errors.New("this instance holds vault keys, so demo rows must be sealed: " +
 	"configure its key provider for this command as for the server (OHS_ENCRYPTION_KEY and the OHS_VAULT_* settings)")
 
+// errSeedNeedsKey refuses a demo seed without a key provider: since
+// migration 0061 the tables hold sealed values only.
+var errSeedNeedsKey = errors.New("demo rows are stored sealed, so this command needs the key provider of the server: " +
+	"run it with the same OHS_ENCRYPTION_KEY and OHS_VAULT_* settings")
+
 // seedVault opens the instance's vault from the configuration, so the demo
 // user gets its keys and its rows are sealed as the API's demo user's are.
-// With no encryption key configured it returns nil and the rows are written
-// clear, which only an instance that holds no vault key yet accepts. Any other
+// With no encryption key configured it returns nil on an instance that holds
+// no vault key yet (a command that only creates a user accepts that; a demo
+// seed does not) and errSeedNeedsVault on one that does. Any other
 // configuration error is returned.
 func seedVault(ctx context.Context, pool *pgxpool.Pool) (*vault.Vault, error) {
 	cfg, err := config.Load(os.LookupEnv, os.Environ())

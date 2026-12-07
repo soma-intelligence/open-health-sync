@@ -20,9 +20,9 @@ func TestRetentionPrunesLabResults(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
 	insert := func(ts time.Time, ext string) {
-		e.exec(`INSERT INTO ohs_data.observations (tenant_id, user_id, provider, ts, canonical_code, value_num,
+		e.exec(`INSERT INTO ohs_data.observations (tenant_id, user_id, provider, ts, canonical_code, sealed,
 				content_hash, external_id, report_id, captured_at)
-			VALUES ($1, $2, 'labs', $3, 'lab:loinc:2093-3', 5.1, $4, $4, 'r-1', $5)`, e.tenant, e.user, ts, ext, now)
+			VALUES ($1, $2, 'labs', $3, 'lab:loinc:2093-3', '\x02', $4, $4, 'r-1', $5)`, e.tenant, e.user, ts, ext, now)
 	}
 	insert(now.AddDate(0, 0, -400), "old")
 	insert(now.AddDate(0, 0, -3), "new")

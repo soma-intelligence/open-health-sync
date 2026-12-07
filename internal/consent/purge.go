@@ -293,20 +293,15 @@ func purge(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, user uuid
 		}
 	}
 	// The figures of cat that records of other categories carry go too; the
-	// records stay, so they are not counted as deleted. A clear row loses
-	// the column; a sealed row holds the figure inside its sealed value, where
-	// an UPDATE of the (NULL) column changes nothing, so it is opened, the
-	// figure dropped, and the row sealed again (sealedFigures).
+	// records stay, so they are not counted as deleted. A row holds the
+	// figure inside its sealed value (migration 0061 dropped the clear
+	// columns), so it is opened, the figure dropped, and the row sealed
+	// again (sealedFigures).
 	var tables []string
 	cols := map[string][]string{}
 	for _, f := range figures {
 		if f.category != cat {
 			continue
-		}
-		if _, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s = NULL
-			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND %s IS NOT NULL`, f.table, f.column, f.column),
-			tenant, user, provider); err != nil {
-			return 0, fmt.Errorf("consent: purge %s figure %s.%s: %w", cat, f.table, f.column, err)
 		}
 		if _, ok := cols[f.table]; !ok {
 			tables = append(tables, f.table)

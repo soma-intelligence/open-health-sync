@@ -80,7 +80,7 @@ func (e *srEnv) processAll() int {
 			return n
 		}
 		for _, j := range jobs {
-			_, err := etl.Process(ctx, e.pool, e.raw, j)
+			_, err := etl.ProcessWith(ctx, e.pool, e.raw, j, etl.Options{Vault: e.v})
 			require.NoError(e.t, err)
 			require.NoError(e.t, q.Complete(ctx, j))
 			n++
@@ -180,7 +180,6 @@ func TestSelfReportsRoundTrip(t *testing.T) {
 	assert.Equal(t, time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), feel[0].StartDate.UTC())
 
 	// The daily mean of a rating, in the person's zone.
-	e.refreshHourly()
 	st := e.stats("/v1/users/" + u.String() + "/samples/stats?type=reported_feeling&interval=day&tz=Europe/Paris&start=2026-03-01&end=2026-03-02")
 	require.Len(t, st.Buckets, 1)
 	assert.Equal(t, 3.0, st.Buckets[0].Avg)

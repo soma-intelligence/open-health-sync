@@ -39,7 +39,9 @@ type hrvJSON struct {
 }
 
 // beats writes one heartbeat series of n intervals alternating 790 and 810
-// ms, its first beat at start, and returns the time of its last beat.
+// ms, its first beat at start, and returns the time of its last beat. The
+// beats are written clear, on a newClearEnv; seal moves them into the
+// series' sealed blob.
 func (e *env) beats(tn, u uuid.UUID, series string, start time.Time, n int) time.Time {
 	e.t.Helper()
 	at := start
@@ -58,7 +60,7 @@ func (e *env) beats(tn, u uuid.UUID, series string, start time.Time, n int) time
 }
 
 func TestRRIntervalsAndHRV(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	// "late-night" starts before the window and ends inside it; "morning"
@@ -67,6 +69,7 @@ func TestRRIntervalsAndHRV(t *testing.T) {
 	e.beats(e.tenantA, u, "morning", day.Add(7*time.Hour), 30)
 	last := e.beats(e.tenantA, u, "evening", day.Add(23*time.Hour+59*time.Minute+50*time.Second), 30)
 	require.True(t, last.After(day.Add(24*time.Hour)), "the evening series runs past the window")
+	e.seal()
 	base := "/v1/users/" + u.String()
 
 	// RR intervals page by beat time without skipping or repeating one.

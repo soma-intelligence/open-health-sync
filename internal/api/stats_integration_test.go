@@ -5,6 +5,7 @@
 package api_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -12,6 +13,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/etl"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 type statsJSON struct {
@@ -35,7 +39,8 @@ type statsJSON struct {
 	} `json:"buckets"`
 }
 
-// sample inserts one quantity sample recorded by source.
+// statSample inserts one quantity sample recorded by source, clear: on a
+// newClearEnv, before seal, which builds the sealed hourly statistics.
 func (e *env) statSample(tn, u uuid.UUID, qt, source string, value float64, at string) {
 	e.t.Helper()
 	e.exec(`INSERT INTO ohs_data.quantity_samples
@@ -44,9 +49,22 @@ func (e *env) statSample(tn, u uuid.UUID, qt, source string, value float64, at s
 		tn, u, source, qt, value, at)
 }
 
-func (e *env) refreshHourly() {
+// writeSample writes one quantity sample of provider recorded by source
+// through the sealed write path, which keeps the hourly statistics.
+func (e *env) writeSample(tn, u uuid.UUID, provider, qt, source string, value float64, at string) {
 	e.t.Helper()
-	e.exec(`CALL refresh_continuous_aggregate('ohs_data.quantity_hourly', NULL, NULL)`)
+	ts, err := time.Parse(time.RFC3339, at)
+	require.NoError(e.t, err)
+	unit := "count/min"
+	if qt == "step_count" {
+		unit = "count"
+	}
+	s := model.QuantitySample{Provider: provider, SourceName: source, QuantityType: qt, Value: value,
+		Unit: unit, StartDate: ts, EndDate: ts}
+	s.ContentHash = model.ComputeContentHash(map[string]string{"source": source, "type": qt, "at": at})
+	_, err = etl.WriteSynthetic(context.Background(), e.pool, e.v, tn, u, provider,
+		&model.MapResult{QuantitySamples: []model.QuantitySample{s}})
+	require.NoError(e.t, err)
 }
 
 func (e *env) stats(path string) statsJSON {
@@ -73,7 +91,7 @@ func daySums(s statsJSON) []daySum {
 }
 
 func TestSampleStatsDailyInTimeZone(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "stats-1")
 	// Paris is UTC+1 in March until the 29th. 23:30Z on March 1st is 00:30 on
 	// March 2nd in Paris: it counts for the 2nd.
@@ -83,6 +101,8 @@ func TestSampleStatsDailyInTimeZone(t *testing.T) {
 	e.statSample(e.tenantA, u, "step_count", "watch", 120, "2026-03-01T08:05:00Z")
 	e.statSample(e.tenantA, u, "step_count", "watch", 7, "2026-03-02T12:00:00Z")
 	e.statSample(e.tenantA, u, "step_count", "phone", 999, "2026-03-03T12:00:00Z") // outside the range
+	// Sealing builds the hourly statistics of the samples.
+	e.seal()
 
 	path := "/v1/users/" + u.String() + "/samples/stats?type=step_count&interval=day&tz=Europe/Paris&start=2026-03-01&end=2026-03-03&view=all"
 	want := []daySum{
@@ -91,13 +111,10 @@ func TestSampleStatsDailyInTimeZone(t *testing.T) {
 		{"2026-03-02T00:00:00+01:00", "phone", 1, 30},
 		{"2026-03-02T00:00:00+01:00", "watch", 1, 7},
 	}
-	// Nothing materialized yet (real time), then materialized: same answer.
 	s := e.stats(path)
 	assert.Equal(t, want, daySums(s))
 	assert.Equal(t, "Europe/Paris", s.TZ)
 	assert.Equal(t, "2026-03-01T00:00:00+01:00", s.Start.Format(time.RFC3339))
-	e.refreshHourly()
-	assert.Equal(t, want, daySums(e.stats(path)))
 
 	// A zone with a half-hour offset is read from the samples: in Kolkata
 	// (UTC+5:30) 22:30Z and 23:30Z are on March 2nd.
@@ -123,14 +140,15 @@ func TestSampleStatsDailyInTimeZone(t *testing.T) {
 		{"2026-03-02T00:00:00+05:30", "watch", 1, 7},
 	}, daySums(mk), "the samples path ranks the same way")
 
-	// Late data in a materialized hour shows once the aggregate refreshes
-	// (the policy does it every 5 minutes); a deletion likewise.
-	e.statSample(e.tenantA, u, "step_count", "phone", 1, "2026-03-01T08:10:00Z")
-	e.exec(`DELETE FROM ohs_data.quantity_samples WHERE tenant_id = $1 AND user_id = $2 AND source_name = 'watch'`, e.tenantA, u)
-	// Until then the answer comes from the materialized hours: the aggregate
-	// is what serves this zone.
-	assert.Equal(t, want, daySums(e.stats(path)))
-	e.refreshHourly()
+	// Late data in an hour already counted shows at once (the writer keeps
+	// the hourly statistics); a deletion likewise (a stream no sample of
+	// its hour carries any more sends the read to the samples).
+	e.writeSample(e.tenantA, u, "apple_health", "step_count", "phone", 1, "2026-03-01T08:10:00Z")
+	for _, r := range e.rows(e.tenantA, u, "quantity_samples", "id, source_name", "") {
+		if r["source_name"] == "watch" {
+			e.exec(`DELETE FROM ohs_data.quantity_samples WHERE id = $1`, r["id"])
+		}
+	}
 	assert.Equal(t, []daySum{
 		{"2026-03-01T00:00:00+01:00", "phone", 3, 151},
 		{"2026-03-02T00:00:00+01:00", "phone", 1, 30},
@@ -138,7 +156,7 @@ func TestSampleStatsDailyInTimeZone(t *testing.T) {
 }
 
 func TestSampleStatsHourlyFigures(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "stats-2")
 	for _, v := range []struct {
 		at string
@@ -146,7 +164,7 @@ func TestSampleStatsHourlyFigures(t *testing.T) {
 	}{{"2026-03-01T08:00:00Z", 60}, {"2026-03-01T08:30:00Z", 90}, {"2026-03-01T09:15:00Z", 70}} {
 		e.statSample(e.tenantA, u, "heart_rate", "watch", v.hr, v.at)
 	}
-	e.refreshHourly()
+	e.seal()
 	s := e.stats("/v1/users/" + u.String() + "/samples/stats?type=heart_rate&interval=hour&start=2026-03-01T08:20:00Z&end=2026-03-01T09:20:00Z")
 	// The range widens to whole hours: [08:00, 10:00).
 	assert.Equal(t, "2026-03-01T08:00:00Z", s.Start.Format(time.RFC3339))

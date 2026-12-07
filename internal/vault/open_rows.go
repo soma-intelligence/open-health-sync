@@ -63,17 +63,15 @@ type Scanner interface {
 	Scan(dest ...any) error
 }
 
-// Columns is a select list over one sealed table that reads a row whether
-// it is sealed or still clear: the caller's columns, then the identity
-// columns of the table and its sealed column. Scan fills the caller's
-// destinations from the clear columns of a clear row and from the opened
-// value of a sealed one, so the code above it keeps its structs.
+// Columns is a select list over one sealed table: the caller's columns,
+// then the identity columns of the table and its sealed column. A sealed
+// column of the caller's list exists only inside the sealed value (migration
+// 0061 dropped the clear ones), so it is selected as a typed NULL and Scan
+// fills the destination from the opened value: the code above it keeps its
+// structs.
 type Columns struct {
 	t     Table
 	items []columnItem
-	// sealedOnly is a table born sealed: its sealed columns exist only
-	// inside the sealed value, and are selected as NULL.
-	sealedOnly bool
 }
 
 type columnItem struct {
@@ -110,15 +108,6 @@ func Select(table, cols string) *Columns {
 	return c
 }
 
-// SelectSealedOnly is Select for a table that never had clear value
-// columns (quantity_hourly_sealed): its sealed columns live only inside the
-// sealed value, so every row opens.
-func SelectSealedOnly(table, cols string) *Columns {
-	c := Select(table, cols)
-	c.sealedOnly = true
-	return c
-}
-
 // nullOf is the typed NULL selected in place of a sealed column of kind k
 // that the table does not have.
 func nullOf(k Kind) string {
@@ -152,7 +141,7 @@ func (c *Columns) List(alias string) string {
 	parts := make([]string, 0, len(c.items)+len(c.t.Identity)+1)
 	for _, it := range c.items {
 		switch {
-		case c.sealedOnly && it.sealed >= 0:
+		case it.sealed >= 0:
 			parts = append(parts, nullOf(c.t.Sealed[it.sealed].Kind))
 		case it.plain:
 			parts = append(parts, prefix+it.expr)

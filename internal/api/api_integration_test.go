@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,6 +36,8 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/tenantproviders"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
 type env struct {
@@ -50,20 +53,47 @@ type env struct {
 	// switches are the providers turned off per tenant, as the router
 	// sees them.
 	switches *tenantproviders.Set
+	// url is the test database, v the vault of the router and the store.
+	url string
+	v   *vault.Vault
+	// clear says the database is still on the schema before migration
+	// 0061, where a fixture can be written clear; seal ends it.
+	clear bool
 }
 
 // testMetricsToken is the OHS_METRICS_TOKEN of the test router.
 const testMetricsToken = "test-metrics-token-0123"
 
+// newEnv is an instance on the latest schema with a vault, as production
+// runs: what the API and the ETL store is sealed.
 func newEnv(t *testing.T, tweak ...func(*api.Deps)) *env {
 	t.Helper()
+	return newEnvAt(t, 0, tweak...)
+}
+
+// newClearEnv is newEnv on the schema before migration 0061, where seed
+// and the tests' own INSERTs write their fixtures clear. seal (which seed
+// calls) seals them and migrates to the latest schema, as an instance
+// upgraded from a release without the vault does, before the reads.
+func newClearEnv(t *testing.T, tweak ...func(*api.Deps)) *env {
+	t.Helper()
+	e := newEnvAt(t, vaulttest.BeforeDrop(t), tweak...)
+	e.clear = true
+	return e
+}
+
+// newEnvAt is newEnv on a database migrated to version (0: the latest).
+func newEnvAt(t *testing.T, version uint, tweak ...func(*api.Deps)) *env {
+	t.Helper()
 	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
+	url := db.TestDBAt(t, version)
+	pool, err := db.Open(ctx, url)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	raw, err := rawstore.Open("file://" + t.TempDir())
 	require.NoError(t, err)
-	st := tenant.New(pool)
+	v := vaulttest.New(t, pool)
+	st := tenant.New(pool).WithVault(v)
 	a, keyA, err := st.CreateTenant(ctx, "Acme")
 	require.NoError(t, err)
 	b, keyB, err := st.CreateTenant(ctx, "Other")
@@ -82,13 +112,32 @@ func newEnv(t *testing.T, tweak ...func(*api.Deps)) *env {
 		Metrics:       true,
 		MetricsToken:  testMetricsToken,
 		ETLMetrics:    m,
+		Vault:         v,
 	}
 	deps.TenantProviders = tenantproviders.New(ctx, tenantproviders.NewPG(pool))
 	for _, f := range tweak {
 		f(&deps)
 	}
 	return &env{t: t, pool: pool, store: st, handler: api.NewRouter(deps),
-		tenantA: a.ID, keyA: keyA, tenantB: b.ID, keyB: keyB, metrics: m, switches: deps.TenantProviders}
+		tenantA: a.ID, keyA: keyA, tenantB: b.ID, keyB: keyB, metrics: m, switches: deps.TenantProviders,
+		url: url, v: v}
+}
+
+// seal seals the clear fixtures of a newClearEnv and takes its database to
+// the latest schema. It does nothing the second time.
+func (e *env) seal() {
+	e.t.Helper()
+	if !e.clear {
+		return
+	}
+	vaulttest.Seal(e.t, e.url, e.pool, e.v, nil)
+	e.clear = false
+}
+
+// rows reads cols of the user's rows of table that match where, opened.
+func (e *env) rows(tn, u uuid.UUID, table, cols, where string, args ...any) []map[string]any {
+	e.t.Helper()
+	return vaulttest.Rows(e.t, e.pool, e.v, tn, u, table, cols, where, args...)
 }
 
 type resp struct {
@@ -239,10 +288,20 @@ func TestListUsersPagination(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, r.code)
 }
 
-// seed writes one record of each kind for user u of tenant tn and returns the
-// sleep session id and workout id.
+// seed writes one record of each kind for user u of tenant tn, seals them
+// and returns the sleep session id and workout id. It needs a newClearEnv;
+// a test that writes more clear fixtures does so before, or uses seedClear.
 func (e *env) seed(tn, u uuid.UUID) (sleepID, workoutID int64) {
 	e.t.Helper()
+	sleepID, workoutID = e.seedClear(tn, u)
+	e.seal()
+	return sleepID, workoutID
+}
+
+// seedClear is seed without the seal: the rows stay clear.
+func (e *env) seedClear(tn, u uuid.UUID) (sleepID, workoutID int64) {
+	e.t.Helper()
+	require.True(e.t, e.clear, "seed needs a newClearEnv that is not sealed yet")
 	ctx := context.Background()
 	base := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
 	for i := range 5 {
@@ -285,7 +344,7 @@ func (e *env) seed(tn, u uuid.UUID) (sleepID, workoutID int64) {
 }
 
 func TestCrossTenantRead(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	sleepID, workoutID := e.seed(e.tenantA, u)
 	base := "/v1/users/" + u.String()
@@ -339,9 +398,14 @@ type sampleJSON struct {
 }
 
 func TestSamplesFilter(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
-	e.seed(e.tenantA, u)
+	e.seedClear(e.tenantA, u)
+	// A type outside the catalog that a connector did store.
+	e.exec(`INSERT INTO ohs_data.quantity_samples
+		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
+		VALUES ($1, $2, 'apple_health', 'undeclared_metric', 1, 'u', '2026-03-01T08:00:00Z', 'undeclared-1')`, e.tenantA, u)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/samples"
 
 	r := e.do("GET", base, e.keyA, nil)
@@ -360,9 +424,6 @@ func TestSamplesFilter(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
 	assert.JSONEq(t, `{"data":[],"next_cursor":null}`, string(r.body))
 	// A type outside the catalog that a connector did store is still served.
-	e.exec(`INSERT INTO ohs_data.quantity_samples
-		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
-		VALUES ($1, $2, 'apple_health', 'undeclared_metric', 1, 'u', '2026-03-01T08:00:00Z', 'undeclared-1')`, e.tenantA, u)
 	r = e.do("GET", base+"?type=undeclared_metric", e.keyA, nil)
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
 	assert.Contains(t, string(r.body), `"undeclared_metric"`)
@@ -421,7 +482,7 @@ func TestSamplesFilter(t *testing.T) {
 // A bound outside the years 1 to 9999 in UTC is a 400 on every read: the
 // daily figures compare it as a Postgres date, which has no year 0.
 func TestReadBoundsOutOfRange(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	e.seed(e.tenantA, u)
 	base := "/v1/users/" + u.String()
@@ -578,7 +639,7 @@ func TestMintToken(t *testing.T) {
 }
 
 func TestReadShapes(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	sleepID, workoutID := e.seed(e.tenantA, u)
 	base := "/v1/users/" + u.String()
@@ -657,15 +718,16 @@ func TestCoverage(t *testing.T) {
 	// a job-level row (no line number) counts only for an object without
 	// line rows. Here: k1 lines 1 and 2, and object k2.
 	other := e.user(e.tenantA, "a-2")
-	e.exec(`INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code, status) VALUES
-		($1, $2, 'apple_health', 'k1', 1, 'validation', 'pending'),
-		($1, $2, 'apple_health', 'k1', 1, 'validation', 'pending'),
-		($1, $2, 'apple_health', 'k1', 2, 'mapping', 'permanent'),
-		($1, $2, 'apple_health', 'k1', 3, 'unit', 'recovered'),
-		($1, $2, 'apple_health', 'k1', NULL, 'job', 'pending'),
-		($1, $2, 'apple_health', 'k2', NULL, 'job', 'pending'),
-		($1, $2, 'apple_health', 'k2', NULL, 'job', 'pending'),
-		($1, $3, 'apple_health', 'k9', 1, 'validation', 'pending')`, e.tenantA, u, other)
+	// The coverage only counts them: a stand-in sealed value will do.
+	e.exec(`INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code, status, sealed) VALUES
+		($1, $2, 'apple_health', 'k1', 1, 'validation', 'pending', '\x02'),
+		($1, $2, 'apple_health', 'k1', 1, 'validation', 'pending', '\x02'),
+		($1, $2, 'apple_health', 'k1', 2, 'mapping', 'permanent', '\x02'),
+		($1, $2, 'apple_health', 'k1', 3, 'unit', 'recovered', '\x02'),
+		($1, $2, 'apple_health', 'k1', NULL, 'job', 'pending', '\x02'),
+		($1, $2, 'apple_health', 'k2', NULL, 'job', 'pending', '\x02'),
+		($1, $2, 'apple_health', 'k2', NULL, 'job', 'pending', '\x02'),
+		($1, $3, 'apple_health', 'k9', 1, 'validation', 'pending', '\x02')`, e.tenantA, u, other)
 
 	r := e.do("GET", "/v1/users/"+u.String()+"/coverage?start=2026-03-01&end=2026-03-02", e.keyA, nil)
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
@@ -779,7 +841,7 @@ func TestProvidersAndOps(t *testing.T) {
 }
 
 func TestDeletingUserReadsAsAbsent(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	_, workoutID := e.seed(e.tenantA, u)
 	e.exec(`UPDATE ohs_core.end_users SET status = 'deleting' WHERE id = $1`, u)
@@ -823,33 +885,44 @@ func (e *env) collectIDs(path string) []int64 {
 }
 
 func TestCursorTies(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	at := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
-	var want []int64
 	for i := range 5 {
-		var id int64
-		require.NoError(t, e.pool.QueryRow(context.Background(), `INSERT INTO ohs_data.quantity_samples
+		e.exec(`INSERT INTO ohs_data.quantity_samples
 			(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
-			VALUES ($1, $2, 'apple_health', 'heart_rate', $3, 'bpm', $4, $5) RETURNING id`,
-			e.tenantA, u, 60+i, at, fmt.Sprintf("tie-%d", i)).Scan(&id))
-		want = append(want, id)
+			VALUES ($1, $2, 'apple_health', 'heart_rate', $3, 'bpm', $4, $5)`,
+			e.tenantA, u, 60+i, at, fmt.Sprintf("tie-%d", i))
 	}
+	for _, p := range []string{"apple_health", "withings", "oura"} {
+		e.exec(`INSERT INTO ohs_data.daily_summaries
+			(tenant_id, user_id, provider, summary_date, step_count, content_hash)
+			VALUES ($1, $2, $3, '2026-03-01', 100, $3)`, e.tenantA, u, p)
+	}
+	e.seal()
+	// The ids are read once the rows are sealed, in the order they were
+	// written.
+	idsOf := func(table, order string) []int64 {
+		t.Helper()
+		rows, err := e.pool.Query(context.Background(), `SELECT id FROM ohs_data.`+table+` WHERE user_id = $1 ORDER BY `+order, u)
+		require.NoError(t, err)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		require.NoError(t, err)
+		return ids
+	}
+
+	want := idsOf("quantity_samples", "id")
+	require.Len(t, want, 5)
 	got := e.collectIDs("/v1/users/" + u.String() + "/samples?type=heart_rate&")
 	assert.Equal(t, want, got, "every sample once, in id order")
 
-	want = nil
-	for _, p := range []string{"apple_health", "withings", "oura"} {
-		var id int64
-		require.NoError(t, e.pool.QueryRow(context.Background(), `INSERT INTO ohs_data.daily_summaries
-			(tenant_id, user_id, provider, summary_date, step_count, content_hash)
-			VALUES ($1, $2, $3, '2026-03-01', 100, $3) RETURNING id`, e.tenantA, u, p).Scan(&id))
-		want = append(want, id)
-	}
+	want = idsOf("daily_summaries", "id")
+	require.Len(t, want, 3)
 	got = e.collectIDs("/v1/users/" + u.String() + "/daily?view=all&")
 	assert.Equal(t, want, got, "every provider's row of one date once, in id order")
+	apple := idsOf("daily_summaries", "provider <> 'apple_health', id")
 	got = e.collectIDs("/v1/users/" + u.String() + "/daily?")
-	assert.Equal(t, want[:1], got, "the merged view has one summary per date, led by the best ranked source")
+	assert.Equal(t, apple[:1], got, "the merged view has one summary per date, led by the best ranked source")
 }
 
 func TestCoverageTruncated(t *testing.T) {

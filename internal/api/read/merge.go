@@ -206,77 +206,48 @@ var (
 		table: "ohs_data.quantity_samples", start: "start_date", end: "end_date",
 		metric: func(x string) string { return x + ".quantity_type" },
 		same:   func(a, b string) string { return b + ".quantity_type = " + a + ".quantity_type" },
-		stream: func(x string) string {
-			return sealedOr(x, "coalesce(nullif("+x+".source_bundle_id, ''), nullif("+x+".source_name, ''), nullif("+
-				x+".device_id, ''), '')", sourceKeyText(x))
-		},
-		wear: func(x string) string {
-			return sealedOr(x, "CASE WHEN concat_ws(' ', "+x+".product_type, "+x+".device_model, "+x+
-				".source_name) ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
-		},
+		stream: sourceKeyText,
+		wear:   wornRank,
 	}
 	categoryFamily = family{
 		table: "ohs_data.category_samples", start: "start_date", end: "end_date",
 		metric: func(x string) string { return x + ".category_type" },
 		same:   func(a, b string) string { return b + ".category_type = " + a + ".category_type" },
-		// A sealed category sample has no clear stream key (the table has no
-		// source_key column): the sealed records of one provider rank as one
+		// A category sample has no clear stream key (the table has no
+		// source_key column): the records of one provider rank as one
 		// stream, which never covers itself.
-		stream: func(x string) string {
-			return sealedOr(x, "coalesce(nullif("+x+".source_name, ''), nullif("+x+".device_id, ''), '')", "''")
-		},
-		wear: func(string) string { return "0" },
+		stream: func(string) string { return "''" },
+		wear:   func(string) string { return "0" },
 	}
 	sleepFamily = family{
 		key:   fusion.MetricSleep,
 		table: "ohs_data.sleep_sessions", start: "bedtime_start", end: "bedtime_end",
 		metric: func(string) string { return "'" + fusion.MetricSleep + "'" },
 		same:   func(string, string) string { return "TRUE" },
-		stream: parentStream,
-		wear:   parentWear,
+		stream: sourceKeyText,
+		wear:   wornRank,
 	}
 	workoutFamily = family{
 		key:   fusion.MetricWorkouts,
 		table: "ohs_data.workouts", start: "start_date", end: "end_date",
 		metric: func(string) string { return "'" + fusion.MetricWorkouts + "'" },
 		same:   func(string, string) string { return "TRUE" },
-		stream: parentStream,
-		wear:   parentWear,
+		stream: sourceKeyText,
+		wear:   wornRank,
 	}
 )
 
-// parentStream is the stream of a sleep session or a workout. These tables
-// have no source column: Apple Health keeps the app that wrote the record
-// (the watch, the phone, a sleep app) in metadata. Without it every Apple
-// Health night was one stream, which never covers itself, so a night that
-// two apps recorded counted twice.
-func parentStream(x string) string {
-	return sealedOr(x, "coalesce(nullif("+x+".device_id, ''), nullif("+x+".metadata->>'sourceBundleId', ''), nullif("+
-		x+".metadata->>'sourceName', ''), '')", sourceKeyText(x))
-}
-
-// parentWear puts a watch's record first among the streams of one source.
-func parentWear(x string) string {
-	return sealedOr(x, "CASE WHEN "+x+".metadata->>'sourceName' ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
-}
-
-// The source and device columns the merged view ranks streams by are sealed
-// on a sealed row. The writer leaves two clear columns in their place
-// (docs/specs/vault.md, "What stays in clear"): source_key, the keyed hash
-// of the same stream string, and worn, the watch test. A sealed row ranks by
-// those, a row still clear by its own columns as before.
+// The source and device columns the merged view ranks streams by are sealed.
+// The writer leaves two clear columns in their place (docs/specs/vault.md,
+// "What stays in clear"): source_key, the keyed hash of the stream string
+// (for a sleep session or a workout, the device, else the app Apple Health
+// names in metadata), and worn, the watch test.
 //
-// source_key keeps streams apart exactly as the clear string does; what it
+// source_key keeps streams apart exactly as the clear string did; what it
 // changes is the order of two streams of one source that are both worn or
 // both not, which was the order of their names and is now the order of their
 // keyed hashes: stable, and the same in the paged reads, the export sweep
 // and the statistics.
-
-// sealedOr is clear for a row of alias x that is not sealed and sealed for
-// one that is.
-func sealedOr(x, clear, sealed string) string {
-	return "(CASE WHEN " + x + ".sealed IS NULL THEN " + clear + " ELSE " + sealed + " END)"
-}
 
 // sourceKeyText is the stream key of a sealed row of alias x.
 func sourceKeyText(x string) string {

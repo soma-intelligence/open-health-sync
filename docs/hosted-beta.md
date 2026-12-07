@@ -65,7 +65,9 @@ This is the application's own protection, the same as on any instance
 | Share link files | Encrypted (JWE, AES-256-GCM) under a key held only in the link |
 
 Before 0.3.0, health data was not encrypted by the application, and rows stored then stay in
-clear until the operator converts them (`ohs vault seal`). The vault leaves the shape of the data
+clear until the operator converts them (`ohs vault seal`), removes the clear columns (migration
+0061) and rewrites the tables (`ohs vault compact`); backups taken before keep them until they
+expire. The vault leaves the shape of the data
 readable (who has data of which type, when). Encryption at rest of the database and the raw
 store as a whole is a matter of the hosting underneath:
 `[OWNER TO FILL: whether the disks and the bucket of the hosted instance are encrypted at rest, and where the instance is hosted]`.

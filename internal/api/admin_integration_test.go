@@ -185,9 +185,11 @@ func TestPipeline(t *testing.T) {
 		($1, $2, 'apple_health', 'k3', 'done', 1, NULL), ($1, $2, 'apple_health', 'k4', 'parked', 5, 'read raw object: gone'),
 		($1, $2, 'withings', 'k5', 'parked', 5, 'boom'), ($3, $4, 'apple_health', 'k6', 'parked', 5, 'B')`,
 		e.tenantA, u, e.tenantB, other)
-	e.exec(`INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code, status) VALUES
-		($1, $2, 'apple_health', 'k4', 1, 'validation', 'pending'), ($1, $2, 'apple_health', 'k4', 1, 'validation', 'pending'),
-		($1, $2, 'withings', 'k5', NULL, 'job', 'pending'), ($3, $4, 'apple_health', 'k6', 1, 'parse', 'pending')`,
+	// The pipeline only counts the rejected records: a stand-in sealed
+	// value will do.
+	e.exec(`INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code, status, sealed) VALUES
+		($1, $2, 'apple_health', 'k4', 1, 'validation', 'pending', '\x02'), ($1, $2, 'apple_health', 'k4', 1, 'validation', 'pending', '\x02'),
+		($1, $2, 'withings', 'k5', NULL, 'job', 'pending', '\x02'), ($3, $4, 'apple_health', 'k6', 1, 'parse', 'pending', '\x02')`,
 		e.tenantA, u, e.tenantB, other)
 	e.exec(`INSERT INTO ohs_sync.raw_objects (tenant_id, user_id, provider, key, content_hash, size_bytes, batch, part) VALUES
 		($1, $2, 'apple_health', 'r1', 'h1', 100, 'b', 0), ($1, $2, 'apple_health', 'r2', 'h2', 50, 'b', 1),

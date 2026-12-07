@@ -146,13 +146,14 @@ func scan(ctx context.Context, keys *vault.Reader, row vault.Scanner) (Tag, erro
 	return t, nil
 }
 
-// sealTag seals the sensitive fields of the tag id under the user's keys. It
-// returns nil when the request carries no vault: the tag is then written
-// clear, as on an instance with no vault configured. A user with no keys
-// (erased, or being erased) is refused as an absent user.
+// sealTag seals the sensitive fields of the tag id under the user's keys. A
+// request that carries no vault is refused (vault.ErrNoVault): the table
+// has no clear columns. A user with no keys (erased, or being erased) is
+// refused as an absent user.
 func sealTag(ctx context.Context, keys *vault.Reader, id uuid.UUID, f Fields) ([]byte, error) {
 	if !keys.HasVault() {
-		return nil, nil
+		// The table has no clear columns since migration 0061.
+		return nil, fmt.Errorf("timetag: %w", vault.ErrNoVault)
 	}
 	uv, err := keys.Keys(ctx)
 	if errors.Is(err, vault.ErrNoKeys) {
@@ -222,9 +223,8 @@ func List(ctx context.Context, db Querier, tenant, user uuid.UUID, q Query) (Pag
 	}
 	keys := vault.ReaderFor(ctx, tenant, user)
 	out := Page{Records: []Tag{}}
-	// The kind of a sealed tag is sealed: SQL keeps the clear tags of the
-	// kind and every sealed tag, and the sealed ones of another kind are left
-	// out here. A statement of Limit+1 rows can then hold fewer matches than
+	// The kind of a tag is sealed: SQL reads every tag of the window, and
+	// the tags of another kind are left out here. A statement of Limit+1 rows can then hold fewer matches than
 	// the page takes, so the read goes on from its last row until the page is
 	// full or no row is left.
 	afterT, afterID, paged := n.afterT, n.afterID, n.paged
@@ -235,9 +235,6 @@ func List(ctx context.Context, db Querier, tenant, user uuid.UUID, q Query) (Pag
 			return "$" + strconv.Itoa(len(args))
 		}
 		where := []string{"tenant_id = $1", "user_id = $2"}
-		if n.Kind != "" {
-			where = append(where, "(kind = "+arg(n.Kind)+" OR sealed IS NOT NULL)")
-		}
 		if !n.End.IsZero() {
 			where = append(where, "start_at < "+arg(n.End))
 		}
@@ -314,19 +311,9 @@ func Create(ctx context.Context, db DB, tenant, user uuid.UUID, f Fields) (Tag, 
 		if err != nil {
 			return Tag{}, err
 		}
-		var row pgx.Row
-		if sealed != nil {
-			row = tx.QueryRow(ctx, `INSERT INTO ohs_data.time_tags
-				(id, tenant_id, user_id, kind, label, start_at, end_at, timezone, note, source, sealed)
-				VALUES ($1, $2, $3, NULL, NULL, $4, $5, NULL, NULL, NULL, $6)
-				RETURNING `+tagSel.List(""), id, tenant, user, f.StartAt, f.EndAt, sealed)
-		} else {
-			row = tx.QueryRow(ctx, `INSERT INTO ohs_data.time_tags
-				(id, tenant_id, user_id, kind, label, start_at, end_at, timezone, note, source)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-				RETURNING `+tagSel.List(""),
-				id, tenant, user, f.Kind, f.Label, f.StartAt, f.EndAt, f.Timezone, f.Note, f.Source)
-		}
+		row := tx.QueryRow(ctx, `INSERT INTO ohs_data.time_tags (id, tenant_id, user_id, start_at, end_at, sealed)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING `+tagSel.List(""), id, tenant, user, f.StartAt, f.EndAt, sealed)
 		t, err := scan(ctx, keys, row)
 		if err != nil {
 			return Tag{}, fmt.Errorf("timetag: create: %w", err)
@@ -360,21 +347,9 @@ func Update(ctx context.Context, db DB, tenant, user, id uuid.UUID, p Patch) (Ta
 		if err != nil {
 			return Tag{}, err
 		}
-		var row pgx.Row
-		if sealed != nil {
-			// A tag still clear is converted by its first update.
-			row = tx.QueryRow(ctx, `UPDATE ohs_data.time_tags SET
-					kind = NULL, label = NULL, start_at = $4, end_at = $5, timezone = NULL, note = NULL,
-					source = NULL, sealed = $6, updated_at = now()
-				WHERE tenant_id = $1 AND user_id = $2 AND id = $3
-				RETURNING `+tagSel.List(""), tenant, user, id, f.StartAt, f.EndAt, sealed)
-		} else {
-			row = tx.QueryRow(ctx, `UPDATE ohs_data.time_tags SET
-					kind = $4, label = $5, start_at = $6, end_at = $7, timezone = $8, note = $9, updated_at = now()
-				WHERE tenant_id = $1 AND user_id = $2 AND id = $3
-				RETURNING `+tagSel.List(""),
-				tenant, user, id, f.Kind, f.Label, f.StartAt, f.EndAt, f.Timezone, f.Note)
-		}
+		row := tx.QueryRow(ctx, `UPDATE ohs_data.time_tags SET start_at = $4, end_at = $5, sealed = $6, updated_at = now()
+			WHERE tenant_id = $1 AND user_id = $2 AND id = $3
+			RETURNING `+tagSel.List(""), tenant, user, id, f.StartAt, f.EndAt, sealed)
 		t, err := scan(ctx, keys, row)
 		if err != nil {
 			return Tag{}, fmt.Errorf("timetag: update: %w", err)

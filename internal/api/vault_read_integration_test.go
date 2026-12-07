@@ -69,7 +69,7 @@ func newSealedEnv(t *testing.T) *sealedEnv {
 	require.NoError(t, err)
 	var clear int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.quantity_samples WHERE user_id = $1
-		AND (sealed IS NULL OR value IS NOT NULL)`, u.ID).Scan(&clear))
+		AND sealed IS NULL`, u.ID).Scan(&clear))
 	require.Zero(t, clear, "the samples are sealed")
 	return e
 }

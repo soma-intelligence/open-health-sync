@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/soma-intelligence/open-health-sync/internal/consent"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 	"github.com/soma-intelligence/open-health-sync/internal/webhook"
 )
 
@@ -130,6 +131,71 @@ const shareCols = `s.id, s.label, s.categories, s.data_start, s.data_end, s.expi
 	(SELECT max(a.at) FROM ohs_sync.share_accesses a
 	 WHERE a.tenant_id = s.tenant_id AND a.user_id = s.user_id AND a.share_id = s.id AND a.outcome = 'served'),
 	s.created_at`
+
+// labelKeys returns the keys a share label of the user is sealed with, nil
+// when the request carries no vault (an instance without one, a test): the
+// label is then stored, and read, clear.
+func labelKeys(ctx context.Context, tenant, user uuid.UUID) (*vault.UserVault, error) {
+	if vault.FromContext(ctx) == nil {
+		return nil, nil
+	}
+	uv, err := vault.ReaderFor(ctx, tenant, user).Keys(ctx)
+	if errors.Is(err, vault.ErrNoKeys) {
+		return nil, fmt.Errorf("shl: label: %w (%w)", ErrUserNotFound, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("shl: label: %w", err)
+	}
+	return uv, nil
+}
+
+// sealLabel is the label column of a share: the label sealed under the
+// user's data key, bound to the share id, when uv is set; as it is
+// otherwise. An empty label stays empty: there is nothing to hide.
+func sealLabel(uv *vault.UserVault, id uuid.UUID, label string) (string, error) {
+	if uv == nil {
+		return label, nil
+	}
+	return uv.SealLabel(id, label)
+}
+
+// openLabel is the label a stored label column holds: opened when it is
+// sealed (keys loads the user's keys, once), as it is when it is clear (a
+// share made before labels were sealed).
+func openLabel(ctx context.Context, keys func() (*vault.UserVault, error), id uuid.UUID, stored string) (string, error) {
+	if !vault.IsSealedLabel(stored) {
+		return stored, nil
+	}
+	uv, err := keys()
+	if err != nil {
+		return "", err
+	}
+	if uv == nil {
+		return "", fmt.Errorf("shl: label: %w", vault.ErrNoVault)
+	}
+	plain, err := uv.OpenLabel(id, stored)
+	if err != nil {
+		return "", fmt.Errorf("shl: label: %w", err)
+	}
+	return plain, nil
+}
+
+// labelOpener returns the keys loader openLabel takes for the shares of one
+// user: the keys are loaded at the first sealed label, then kept.
+func labelOpener(ctx context.Context, tenant, user uuid.UUID) func() (*vault.UserVault, error) {
+	var (
+		uv     *vault.UserVault
+		err    error
+		loaded bool
+	)
+	return func() (*vault.UserVault, error) {
+		if !loaded {
+			uv, err = labelKeys(ctx, tenant, user)
+			loaded = true
+		}
+		return uv, err
+	}
+}
 
 func scanShare(row pgx.Row) (Share, error) {
 	var sh Share
@@ -298,11 +364,19 @@ func Create(ctx context.Context, tx pgx.Tx, tenant, user uuid.UUID, n NewShare) 
 	if n.Sources == nil {
 		n.Sources = []string{}
 	}
+	uv, err := labelKeys(ctx, tenant, user)
+	if err != nil {
+		return Share{}, err
+	}
+	label, err := sealLabel(uv, id, n.Label)
+	if err != nil {
+		return Share{}, err
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO ohs_sync.shares
 		(id, tenant_id, user_id, manifest_hash, label, categories, data_start, data_end, expires_at, passcode_hash,
 		 jwe, file_bytes, observations, sources)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-		id, tenant, user, n.ManifestHash, n.Label, n.Categories, n.Start, n.End, n.ExpiresAt, passcode,
+		id, tenant, user, n.ManifestHash, label, n.Categories, n.Start, n.End, n.ExpiresAt, passcode,
 		n.JWE, len(n.JWE), n.Observations, n.Sources); err != nil {
 		return Share{}, fmt.Errorf("shl: create: %w", err)
 	}
@@ -316,6 +390,7 @@ func Create(ctx context.Context, tx pgx.Tx, tenant, user uuid.UUID, n NewShare) 
 	if err != nil {
 		return Share{}, fmt.Errorf("shl: create: %w", err)
 	}
+	sh.Label = n.Label
 	if err := tx.Commit(ctx); err != nil {
 		return Share{}, fmt.Errorf("shl: commit: %w", err)
 	}
@@ -385,6 +460,7 @@ func List(ctx context.Context, db Querier, tenant, user uuid.UUID, q Query) (Pag
 		return Page{}, fmt.Errorf("shl: list: %w", err)
 	}
 	defer rows.Close()
+	keys := labelOpener(ctx, tenant, user)
 	out := Page{Records: []Share{}}
 	for rows.Next() {
 		if len(out.Records) == limit {
@@ -401,6 +477,15 @@ func List(ctx context.Context, db Querier, tenant, user uuid.UUID, q Query) (Pag
 	if err := rows.Err(); err != nil {
 		return Page{}, fmt.Errorf("shl: list: %w", err)
 	}
+	// Opened once the rows are closed: db may be a transaction, and a key
+	// load reads the database too.
+	rows.Close()
+	for i := range out.Records {
+		sh := &out.Records[i]
+		if sh.Label, err = openLabel(ctx, keys, sh.ID, sh.Label); err != nil {
+			return Page{}, err
+		}
+	}
 	return out, nil
 }
 
@@ -416,6 +501,9 @@ func Get(ctx context.Context, db Querier, tenant, user, id uuid.UUID) (Detail, e
 	}
 	if err != nil {
 		return Detail{}, fmt.Errorf("shl: get: %w", err)
+	}
+	if sh.Label, err = openLabel(ctx, labelOpener(ctx, tenant, user), sh.ID, sh.Label); err != nil {
+		return Detail{}, err
 	}
 	rows, err := db.Query(ctx, `SELECT at, recipient, outcome FROM ohs_sync.share_accesses
 		WHERE tenant_id = $1 AND user_id = $2 AND share_id = $3 ORDER BY id DESC LIMIT $4`,

@@ -18,6 +18,9 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/consent"
 	"github.com/soma-intelligence/open-health-sync/internal/db"
+	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
+	"github.com/soma-intelligence/open-health-sync/internal/vault/vaulttest"
 )
 
 func set(t *testing.T, pool *pgxpool.Pool, ten, user uuid.UUID, provider string, granted ...string) []consent.Change {
@@ -30,6 +33,39 @@ func set(t *testing.T, pool *pgxpool.Pool, ten, user uuid.UUID, provider string,
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit(ctx))
 	return ch
+}
+
+// beforeSeal is a test database on the schema before migration 0061, where
+// a fixture can still be written clear, its vault, and a tenant and a user
+// with keys. A test writes its clear rows, then calls vaulttest.Seal, which
+// seals them and migrates to the latest schema, as an upgraded instance
+// does; rows written after that are sealed. url is for vaulttest.Seal.
+func beforeSeal(t *testing.T) (url string, pool *pgxpool.Pool, v *vault.Vault, ten, user uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	url = vaulttest.DB(t)
+	pool, err := db.Open(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	v = vaulttest.New(t, pool)
+	st := tenant.New(pool).WithVault(v)
+	tn, _, err := st.CreateTenant(ctx, "purge")
+	require.NoError(t, err)
+	u, err := st.CreateUser(ctx, tn.ID, "purge-1")
+	require.NoError(t, err)
+	return url, pool, v, tn.ID, u.ID
+}
+
+// drain runs the purger until no purge is queued.
+func drain(t *testing.T, purger *consent.Purger) {
+	t.Helper()
+	for {
+		did, err := purger.Once(context.Background())
+		require.NoError(t, err)
+		if !did {
+			return
+		}
+	}
 }
 
 func count(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
@@ -116,10 +152,7 @@ func TestSetListHistory(t *testing.T) {
 
 func TestPurge(t *testing.T) {
 	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
-	require.NoError(t, err)
-	defer pool.Close()
-	ten, user := uuid.New(), uuid.New()
+	url, pool, v, ten, user := beforeSeal(t)
 	at := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	exec := func(sql string, args ...any) {
 		t.Helper()
@@ -132,6 +165,9 @@ func TestPurge(t *testing.T) {
 		require.NoError(t, pool.QueryRow(ctx, sql, args...).Scan(&n))
 		return n
 	}
+	// The records are written clear, then sealed with the rest (see
+	// beforeSeal). The workout id of each source is kept for the rows below.
+	workouts := map[string]int64{}
 	seed := func(provider string) {
 		h := func(s string) string { return fmt.Sprintf("%s-%s", provider, s) }
 		exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
@@ -142,47 +178,45 @@ func TestPurge(t *testing.T) {
 			exec(`INSERT INTO ohs_data.quantity_hourly_sealed (tenant_id, user_id, quantity_type, provider, source_key, slug, worn, unit, bucket, sealed)
 				VALUES ($1, $2, $3, $4, '\x01', $4, false, '', $5, '\x02')`, ten, user, qt, provider, at)
 		}
-		exec(`INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", rr_ms, content_hash)
-			VALUES ($1, $2, $3, 'series', $4, 900, $5)`, ten, user, provider, at, h("beat"))
 		s := id(`INSERT INTO ohs_data.sleep_sessions (tenant_id, user_id, provider, bedtime_start, content_hash)
 			VALUES ($1, $2, $3, $4, $5) RETURNING id`, ten, user, provider, at, h("sleep"))
 		exec(`INSERT INTO ohs_data.sleep_phases (tenant_id, user_id, session_id, phase, start_date, duration_s, content_hash)
 			VALUES ($1, $2, $3, 'deep', $4, 600, $5)`, ten, user, s, at, h("phase"))
-		w := id(`INSERT INTO ohs_data.workouts (tenant_id, user_id, provider, activity_type, start_date, content_hash)
+		workouts[provider] = id(`INSERT INTO ohs_data.workouts (tenant_id, user_id, provider, activity_type, start_date, content_hash)
 			VALUES ($1, $2, $3, 'running', $4, $5) RETURNING id`, ten, user, provider, at, h("workout"))
-		exec(`INSERT INTO ohs_data.route_points (tenant_id, user_id, workout_id, "timestamp", latitude, longitude, content_hash)
-			VALUES ($1, $2, $3, $4, 10.5, 20.5, $5)`, ten, user, w, at, h("route"))
+	}
+	// The per-point rows and the series blobs are written after the seal,
+	// which would move per-point rows into blobs of their own. The purge
+	// never opens them: a placeholder stands for their sealed value.
+	points := func(provider string) {
+		h := func(s string) string { return fmt.Sprintf("%s-%s", provider, s) }
+		w := workouts[provider]
+		exec(`INSERT INTO ohs_data.heartbeat_samples (tenant_id, user_id, provider, series_id, "timestamp", content_hash, sealed)
+			VALUES ($1, $2, $3, 'series', $4, $5, '\x02')`, ten, user, provider, at, h("beat"))
+		exec(`INSERT INTO ohs_data.route_points (tenant_id, user_id, workout_id, "timestamp", content_hash, sealed)
+			VALUES ($1, $2, $3, $4, $5, '\x02')`, ten, user, w, at, h("route"))
 		// A heartbeat series of 3 beats and the workout's route of 4 points,
 		// stored as series blobs.
-		exec(`INSERT INTO ohs_data.series_blobs (tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, points)
-			VALUES ($1, $2, 3, $3, 'blob-series', 1, $4, $4, 3, '\x01'), ($1, $2, 2, $3, $5::bigint::text, 1, $4, $4, 4, '\x01')`,
+		exec(`INSERT INTO ohs_data.series_blobs (tenant_id, user_id, kind, provider, parent, format, start_at, end_at, point_count, sealed)
+			VALUES ($1, $2, 3, $3, 'blob-series', 1, $4, $4, 3, '\x02'), ($1, $2, 2, $3, $5::bigint::text, 1, $4, $4, 4, '\x02')`,
 			ten, user, provider, at, w)
 	}
 	seed("oura")
 	seed("withings")
+	vaulttest.Seal(t, url, pool, v, nil)
+	points("oura")
+	points("withings")
 	rows := func(provider, sql string) int {
 		return count(t, pool, sql+` WHERE tenant_id = $1 AND user_id = $2 AND provider = $3`, ten, user, provider)
 	}
 
 	set(t, pool, ten, user, "oura", consent.Heart, consent.Sleep, consent.Activity, consent.Location)
-	purger := consent.NewPurger(pool)
-	for {
-		did, err := purger.Once(ctx)
-		require.NoError(t, err)
-		if !did {
-			break
-		}
-	}
+	purger := consent.NewPurger(pool).WithVault(v)
+	drain(t, purger)
 	assert.Equal(t, 2, rows("oura", `SELECT count(*) FROM ohs_data.quantity_samples`), "nothing granted was purged")
 
 	set(t, pool, ten, user, "oura", consent.Sleep, consent.Activity)
-	for {
-		did, err := purger.Once(ctx)
-		require.NoError(t, err)
-		if !did {
-			break
-		}
-	}
+	drain(t, purger)
 	assert.Equal(t, 1, count(t, pool, `SELECT count(*) FROM ohs_data.quantity_samples
 		WHERE user_id = $1 AND provider = 'oura' AND quantity_type = 'step_count'`, user))
 	assert.Zero(t, count(t, pool, `SELECT count(*) FROM ohs_data.quantity_samples
@@ -213,26 +247,18 @@ func TestPurge(t *testing.T) {
 	// A purge queued then overtaken by a new grant keeps the data.
 	set(t, pool, ten, user, "oura", consent.Activity)
 	set(t, pool, ten, user, "oura", consent.Activity, consent.Sleep)
-	for {
-		did, err := purger.Once(ctx)
-		require.NoError(t, err)
-		if !did {
-			break
-		}
-	}
+	drain(t, purger)
 	assert.Equal(t, 1, rows("oura", `SELECT count(*) FROM ohs_data.sleep_sessions`))
 	assert.Zero(t, count(t, pool, `SELECT count(*) FROM ohs_sync.consent_purges WHERE finished_at IS NULL`))
 }
 
 // TestPurgeFigures: revoking heart (or sleep, or respiratory) takes the
 // figures of that category out of the sleep sessions, workouts and daily
-// summaries that stay, from that source only.
+// summaries that stay, from that source only. The rows are written clear and
+// sealed by the seal command, as on an upgraded instance.
 func TestPurgeFigures(t *testing.T) {
 	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
-	require.NoError(t, err)
-	defer pool.Close()
-	ten, user := uuid.New(), uuid.New()
+	url, pool, v, ten, user := beforeSeal(t)
 	at := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	for _, provider := range []string{"oura", "withings"} {
 		_, err := pool.Exec(ctx, `INSERT INTO ohs_data.sleep_sessions (tenant_id, user_id, provider, bedtime_start,
@@ -248,28 +274,25 @@ func TestPurgeFigures(t *testing.T) {
 			VALUES ($1, $2, $3, '2026-09-01', 9000, 80, 52, 50, $3)`, ten, user, provider)
 		require.NoError(t, err)
 	}
+	vaulttest.Seal(t, url, pool, v, nil)
 	set(t, pool, ten, user, "oura", consent.Activity)
-	purger := consent.NewPurger(pool)
-	for {
-		did, err := purger.Once(ctx)
-		require.NoError(t, err)
-		if !did {
-			break
-		}
+	drain(t, consent.NewPurger(pool).WithVault(v))
+
+	// The figures of the source's workout and day, opened.
+	figures := func(provider string) []any {
+		w := vaulttest.Rows(t, pool, v, ten, user, "workouts", "avg_heart_rate, max_heart_rate, vo2_max", "r.provider = $3", provider)
+		d := vaulttest.Rows(t, pool, v, ten, user, "daily_summaries", "resting_hr, hrv_avg_ms, sleep_score", "r.provider = $3", provider)
+		require.Len(t, w, 1)
+		require.Len(t, d, 1)
+		return []any{w[0]["avg_heart_rate"], w[0]["max_heart_rate"], w[0]["vo2_max"],
+			d[0]["resting_hr"], d[0]["hrv_avg_ms"], d[0]["sleep_score"]}
 	}
-	figures := func(provider string) [6]*float64 {
-		var f [6]*float64
-		require.NoError(t, pool.QueryRow(ctx, `SELECT w.avg_heart_rate, w.max_heart_rate, w.vo2_max,
-				d.resting_hr, d.hrv_avg_ms, d.sleep_score
-			FROM ohs_data.workouts w JOIN ohs_data.daily_summaries d
-				ON d.tenant_id = w.tenant_id AND d.user_id = w.user_id AND d.provider = w.provider
-			WHERE w.tenant_id = $1 AND w.user_id = $2 AND w.provider = $3`, ten, user, provider).
-			Scan(&f[0], &f[1], &f[2], &f[3], &f[4], &f[5]))
-		return f
+	for _, f := range figures("oura") {
+		assert.Nil(t, f, "the heart, respiratory and sleep figures of oura are gone")
 	}
-	assert.Equal(t, [6]*float64{}, figures("oura"), "the heart, respiratory and sleep figures of oura are gone")
-	assert.Equal(t, 1, count(t, pool, `SELECT count(*) FROM ohs_data.daily_summaries
-		WHERE tenant_id = $1 AND user_id = $2 AND provider = 'oura' AND step_count = 9000`, ten, user), "the day stays")
+	day := vaulttest.Rows(t, pool, v, ten, user, "daily_summaries", "step_count", "r.provider = 'oura'")
+	require.Len(t, day, 1, "the day stays")
+	assert.EqualValues(t, 9000, day[0]["step_count"], "with its steps")
 	for _, f := range figures("withings") {
 		assert.NotNil(t, f, "another source is untouched")
 	}
@@ -283,10 +306,7 @@ func TestPurgeFigures(t *testing.T) {
 // and of another source, stay.
 func TestPurgeAliases(t *testing.T) {
 	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
-	require.NoError(t, err)
-	defer pool.Close()
-	ten, user := uuid.New(), uuid.New()
+	url, pool, v, ten, user := beforeSeal(t)
 	at := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	exec := func(sql string, args ...any) {
 		t.Helper()
@@ -312,15 +332,9 @@ func TestPurgeAliases(t *testing.T) {
 				VALUES ($1, $2, $3, $4, $5, $6, $7)`, ten, user, provider, a.id, a.table, a.hash, at)
 		}
 	}
+	vaulttest.Seal(t, url, pool, v, nil)
 	set(t, pool, ten, user, "apple_health", consent.Activity)
-	purger := consent.NewPurger(pool)
-	for {
-		did, err := purger.Once(ctx)
-		require.NoError(t, err)
-		if !did {
-			break
-		}
-	}
+	drain(t, consent.NewPurger(pool).WithVault(v))
 	aliases := func(provider string) []string {
 		rows, err := pool.Query(ctx, `SELECT external_id FROM ohs_data.record_aliases
 			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 ORDER BY external_id`, ten, user, provider)
@@ -339,20 +353,16 @@ func TestPurgeAliases(t *testing.T) {
 // both commit, the revoked category has no bucket left, whatever the job wrote.
 func TestPurgeWaitsForEtlJob(t *testing.T) {
 	ctx := context.Background()
-	pool, err := db.Open(ctx, db.TestDB(t))
-	require.NoError(t, err)
-	defer pool.Close()
-	var ten, user uuid.UUID
-	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO ohs_core.tenants (name) VALUES ('t') RETURNING id`).Scan(&ten))
-	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO ohs_core.end_users (tenant_id) VALUES ($1) RETURNING id`, ten).Scan(&user))
+	url, pool, v, ten, user := beforeSeal(t)
 	at := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
 	bucket := `INSERT INTO ohs_data.quantity_hourly_sealed (tenant_id, user_id, quantity_type, provider, source_key, slug, worn, unit, bucket, sealed)
 		VALUES ($1, $2, 'heart_rate', 'oura', '\x01', 'oura', false, '', $3, '\x02')`
-	_, err = pool.Exec(ctx, `INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
+	_, err := pool.Exec(ctx, `INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash)
 		VALUES ($1, $2, 'oura', 'heart_rate', 61, $3, 'hr')`, ten, user, at)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, bucket, ten, user, at)
 	require.NoError(t, err)
+	vaulttest.Seal(t, url, pool, v, nil)
 
 	// The job's write transaction, as the ETL takes it: the user FOR SHARE,
 	// then a bucket of the next hour.
@@ -368,7 +378,7 @@ func TestPurgeWaitsForEtlJob(t *testing.T) {
 	set(t, pool, ten, user, "oura", consent.Sleep)
 	done := make(chan error, 1)
 	go func() {
-		purger := consent.NewPurger(pool)
+		purger := consent.NewPurger(pool).WithVault(v)
 		for {
 			did, err := purger.Once(ctx)
 			if err != nil || !did {

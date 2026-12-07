@@ -19,16 +19,15 @@ import (
 
 // errHourlyIncomplete means the hourly statistics cannot answer the range:
 // a sealed bucket names a source no sample of its hour carries any more (its
-// source_key was computed under an older index key), or an hour holds sealed
-// samples and has no sealed bucket (the continuous aggregate then counts
-// values it cannot see). The statistics are computed from the samples
-// instead.
+// source_key was computed under an older index key), or an hour holds
+// samples and has no sealed bucket. The statistics are computed from the
+// samples instead.
 var errHourlyIncomplete = errors.New("read: stats: the hourly statistics do not cover the range")
 
 var (
 	// hourSel reads a sealed hourly bucket: its group keys are clear, its
 	// statistics sealed.
-	hourSel = vault.SelectSealedOnly("quantity_hourly_sealed", `bucket, provider, source_key, slug, worn, unit, n, sum, min, max`)
+	hourSel = vault.Select("quantity_hourly_sealed", `bucket, provider, source_key, slug, worn, unit, n, sum, min, max`)
 	// statSampleSel reads what the statistics take from a sample: its
 	// value and the columns that name its stream.
 	statSampleSel = vault.Select("quantity_samples", `start_date, provider, source_slug, unit, value, source_name,
@@ -49,16 +48,15 @@ func sealedStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 		provider = " AND provider = $" + strconv.Itoa(len(args))
 	}
 
-	hourly := false
-	if wholeHourOffsets(start, end, loc) {
-		// The hours with rows not converted yet are read from the continuous
-		// aggregate; without it (no TimescaleDB) the samples are read.
-		if err := db.QueryRow(ctx, `SELECT to_regclass('ohs_data.quantity_hourly') IS NOT NULL`).Scan(&hourly); err != nil {
-			return Stats{}, fmt.Errorf("read: stats: %w", err)
-		}
-	}
+	// On whole hour offsets the sealed hourly table answers: one row per
+	// stream and hour instead of every sample. Migration 0061 dropped the
+	// clear continuous aggregate, so an hour the table does not cover yet
+	// (errHourlyIncomplete) and a range on a half hour offset read the
+	// samples, opened one by one: the slower path, about one open per
+	// sample of the range.
 	var buckets []StatsBucket
 	var err error
+	hourly := wholeHourOffsets(start, end, loc)
 	if hourly {
 		buckets, err = foldHours(hourRows(ctx, db, keys, args, provider), step, loc)
 		if errors.Is(err, errHourlyIncomplete) {
@@ -148,10 +146,8 @@ func streamKeyOf(provider, source string, sourceKey []byte, sealed bool) string 
 }
 
 // hourRows yields the hourly statistics of the range: the sealed buckets,
-// opened, then the rows of the continuous aggregate for the hours that have
-// no sealed bucket (hours whose samples are all still clear). args are the
-// tenant, the user, the type, the range, then the provider when provider
-// (a condition) filters on one.
+// opened. args are the tenant, the user, the type, the range, then the
+// provider when provider (a condition) filters on one.
 func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, provider string) iter.Seq2[HourRow, error] {
 	return func(yield func(HourRow, error) bool) {
 		sources, err := hourSources(ctx, db, keys, args, provider)
@@ -200,38 +196,21 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 			yield(HourRow{}, fmt.Errorf("read: stats: %w", err))
 			return
 		}
-
-		rows, err = db.Query(ctx, `SELECT bucket, provider, source, slug, worn, unit, n, total, low, high
-			FROM ohs_data.quantity_hourly h WHERE `+where+provider+`
+		// An hour with samples and no bucket (the ETL rebuilds a bucket in
+		// the transaction that writes its samples, so only a failure leaves
+		// one behind) would be missing from the answer: read the samples.
+		var gap bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ohs_data.quantity_samples q
+			WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = $3
+			  AND q.start_date >= $4 AND q.start_date < $5`+provider+`
 			  AND NOT EXISTS (SELECT 1 FROM ohs_data.quantity_hourly_sealed s
-				WHERE s.tenant_id = h.tenant_id AND s.user_id = h.user_id AND s.quantity_type = h.quantity_type
-				  AND s.bucket = h.bucket)
-			ORDER BY bucket`, args...)
-		if err != nil {
+				WHERE s.tenant_id = q.tenant_id AND s.user_id = q.user_id AND s.quantity_type = q.quantity_type
+				  AND s.bucket = time_bucket(INTERVAL '1 hour', q.start_date)))`, args...).Scan(&gap); err != nil {
 			yield(HourRow{}, fmt.Errorf("read: stats: %w", err))
 			return
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var r HourRow
-			var sum, low, high *float64
-			if err := rows.Scan(&r.Bucket, &r.Provider, &r.Source, &r.Slug, &r.Worn, &r.Unit, &r.N, &sum, &low, &high); err != nil {
-				yield(HourRow{}, fmt.Errorf("read: stats: scan: %w", err))
-				return
-			}
-			r.StreamKey = streamKeyOf(r.Provider, r.Source, nil, false)
-			if sum == nil || low == nil || high == nil {
-				// Samples with no clear value and no sealed bucket.
-				yield(HourRow{}, errHourlyIncomplete)
-				return
-			}
-			r.HasValue, r.Sum, r.Min, r.Max = true, *sum, *low, *high
-			if !yield(r, nil) {
-				return
-			}
-		}
-		if err := rows.Err(); err != nil {
-			yield(HourRow{}, fmt.Errorf("read: stats: %w", err))
+		if gap {
+			yield(HourRow{}, errHourlyIncomplete)
 		}
 	}
 }

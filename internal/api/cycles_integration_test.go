@@ -31,7 +31,8 @@ type cycleJSON struct {
 	} `json:"flow_days"`
 }
 
-// category inserts one category sample with invented values.
+// category inserts one category sample with invented values, clear: on a
+// newClearEnv, before seal.
 func (e *env) category(tn, u uuid.UUID, provider, typ, label string, at time.Time, tz string) {
 	e.t.Helper()
 	md := "{}"
@@ -78,9 +79,10 @@ func (e *env) cycles(path string) page[cycleJSON] {
 }
 
 func TestMenstrualCycles(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	e.seedCycles(e.tenantA, u)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/menstrual-cycles"
 
 	p := e.cycles(base)
@@ -154,11 +156,12 @@ func TestMenstrualCycles(t *testing.T) {
 
 // A user of another tenant with flow on the same days never leaks in.
 func TestMenstrualCyclesTenantIsolation(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	ub := e.user(e.tenantB, "b-1")
 	e.category(e.tenantA, u, "apple_health", "menstrual_flow", "light", noon("2026-01-02"), "")
 	e.seedCycles(e.tenantB, ub)
+	e.seal()
 	p := e.cycles("/v1/users/" + u.String() + "/menstrual-cycles")
 	require.Len(t, p.Data, 1)
 	assert.Equal(t, []string{"apple_health"}, p.Data[0].Providers)
@@ -168,11 +171,12 @@ func TestMenstrualCyclesTenantIsolation(t *testing.T) {
 // Past MaxCycleScanSamples a page ends early with a cursor, and paging still
 // returns every cycle once.
 func TestMenstrualCyclesScanCap(t *testing.T) {
-	e := newEnv(t)
+	e := newClearEnv(t)
 	u := e.user(e.tenantA, "a-1")
 	for m := 1; m <= 6; m++ {
 		e.category(e.tenantA, u, "apple_health", "menstrual_flow", "light", time.Date(2026, time.Month(m), 3, 12, 0, 0, 0, time.UTC), "")
 	}
+	e.seal()
 	base := "/v1/users/" + u.String() + "/menstrual-cycles"
 	want := e.cycles(base).Data
 	require.Len(t, want, 6)

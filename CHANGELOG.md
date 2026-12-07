@@ -210,6 +210,17 @@ release may change the API, the configuration or the database schema.
   against Kubernetes schemas, validates the Caddyfile and checks the compose files.
 - [What the hosted beta does with data](docs/hosted-beta.md).
 
+- `ohs vault compact [--dry-run] [--force] [--table <name>] [--lock-timeout <duration>]` rewrites every chunk of
+  the sealed hypertables and the plain tables that held clear values (`VACUUM FULL`, a compressed chunk compressed
+  again), so the row versions `ohs vault seal` replaced and the columns 0061 drops leave the table files. It
+  refuses while anything is stored clear. WAL archives, replicas and older backups keep what they held:
+  [self-hosting.md](docs/self-hosting.md#remove-the-clear-values-from-disk).
+- The response an `Idempotency-Key` request stores for 24 hours is sealed under a key derived from the tenant key,
+  and a share link's label under the user's data key. Values stored before are read clear until `ohs vault seal`
+  converts them; `ohs vault status` counts them.
+- Migrations run the guard of a pending migration before applying any: a refusal leaves the schema clean at its
+  version instead of dirty.
+
 ### Changed
 
 - The console signs in with a server session instead of keeping the key in the browser tab and sending it as a
@@ -287,6 +298,15 @@ release may change the API, the configuration or the database schema.
   pulled 8 times a day, and about 125 such connections spent the application's default 1,000 reads
   a day. At 2 reads a day per connection, about 400 connections fit, with room for the pulls webhook
   events start. See [docs/background-sync.md](docs/background-sync.md#sync-policy-per-provider).
+
+- Migration `0061_vault_drop_clear` drops the clear value columns of `ohs_data`, the continuous aggregate
+  `quantity_hourly` and `ohs_core.end_users.metadata` (no release wrote it), and makes `sealed` NOT NULL. It refuses
+  to run while `ohs vault status` counts anything clear, or while a user has a metadata value: run `ohs vault seal`
+  with the current release first ([self-hosting.md](docs/self-hosting.md#the-release-that-drops-the-clear-columns)).
+- Sample statistics read the sealed hourly buckets, and the samples opened one by one for a half-hour time zone
+  or an hour without a bucket; there is no SQL path on clear values any more.
+- `ohs seed --demo` needs the key provider of the server (`OHS_ENCRYPTION_KEY` and the `OHS_VAULT_*` settings):
+  demo rows are sealed.
 
 ### Fixed
 

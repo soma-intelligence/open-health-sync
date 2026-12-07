@@ -52,7 +52,8 @@ type typed struct {
 // seedDevices adds records of three more devices to e.seed's: a workout of
 // a Garmin watch through Strava, a weight from a scale known by its model
 // only, and a heart rate of the same watch name with a model and product
-// type (another device).
+// type (another device). They are written clear, as seedClear's are: on a
+// newClearEnv, before seal.
 func (e *env) seedDevices(tn, u uuid.UUID) {
 	e.t.Helper()
 	t0 := time.Date(2026, 3, 1, 13, 0, 0, 0, time.UTC)
@@ -115,13 +116,14 @@ func TestFHIRPatient(t *testing.T) {
 }
 
 func TestFHIRDevicesAndProvenance(t *testing.T) {
-	e := newEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
+	e := newClearEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
 	u := e.user(e.tenantA, "a-1")
-	e.seed(e.tenantA, u)
+	e.seedClear(e.tenantA, u)
 	e.seedDevices(e.tenantA, u)
 	// Tenant B's user with the same device: another user, another id.
 	ub := e.user(e.tenantB, "b-1")
 	e.seedDevices(e.tenantB, ub)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/fhir"
 
 	devs := e.rawBundle(base+"/Device", e.keyA)
@@ -210,10 +212,11 @@ func TestFHIRDevicesAndProvenance(t *testing.T) {
 }
 
 func TestFHIREverything(t *testing.T) {
-	e := newEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
+	e := newClearEnv(t, func(d *api.Deps) { d.PublicURL = publicURL })
 	u := e.user(e.tenantA, "a-1")
-	e.seed(e.tenantA, u)
+	e.seedClear(e.tenantA, u)
 	e.seedDevices(e.tenantA, u)
+	e.seal()
 	base := "/v1/users/" + u.String() + "/fhir"
 	everything := base + "/Patient/" + u.String() + "/$everything"
 	want := ids(e.walk(base+"/Observation", e.keyA))

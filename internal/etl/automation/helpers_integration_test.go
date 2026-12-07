@@ -108,8 +108,8 @@ func (e *env) jobs(key string) int {
 
 func (e *env) failed(key, reason string, age time.Duration) {
 	e.t.Helper()
-	e.exec(`INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code, created_at)
-		VALUES ($1, $2, 'p', $3, 1, $4, now() - make_interval(secs => $5))`,
+	e.exec(`INSERT INTO ohs_data.failed_records (tenant_id, user_id, provider, raw_key, line_number, reason_code, created_at, sealed)
+		VALUES ($1, $2, 'p', $3, 1, $4, now() - make_interval(secs => $5), '\x02'::bytea)`,
 		e.tenant, e.user, key, reason, age.Seconds())
 }
 

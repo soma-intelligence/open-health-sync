@@ -127,15 +127,15 @@ func testUserVault(t *testing.T) *UserVault {
 	return &UserVault{tenant: uuid.New(), user: uuid.New(), keys: map[uint32]*UserKeys{1: k}, newest: k, metrics: NewMetrics()}
 }
 
-// Columns fills the same destinations from a clear row and from a sealed
-// one, and fails, never fills zero values, when the sealed value does not
-// open.
-func TestColumnsScanClearAndSealedRows(t *testing.T) {
+// Columns selects a sealed column as a typed NULL (migration 0061 dropped the
+// clear ones) and fills its destination from the opened value, and fails,
+// never fills zero values, when the sealed value does not open.
+func TestColumnsScanSealedRows(t *testing.T) {
 	ctx := context.Background()
 	uv := testUserVault(t)
 	rd := ReaderOf(uv)
 	sel := Select("quantity_samples", `id, value, unit, source_name, was_user_entered, metadata, NULL::text`)
-	assert.Equal(t, `q.id, q.value, q.unit, q.source_name, q.was_user_entered, q.metadata, NULL::text, q."content_hash", q."start_date", q.sealed`,
+	assert.Equal(t, `q.id, NULL::float8, q.unit, NULL::text, NULL::boolean, NULL::jsonb, NULL::text, q."content_hash", q."start_date", q.sealed`,
 		sel.List("q"))
 
 	type rec struct {
@@ -155,28 +155,20 @@ func TestColumnsScanClearAndSealedRows(t *testing.T) {
 	}
 	at := time.Date(2026, 9, 24, 8, 0, 0, 0, time.UTC)
 
-	// A clear row: the columns hold the values, sealed is NULL.
-	clear, extra, err := scan(fakeRow{int64(1), 72.5, "bpm", "Watch", true, []byte(`{"timezone": "UTC", "synthetic": true}`), nil,
-		"hash", at, nil, int64(42)})
-	require.NoError(t, err)
-	assert.Equal(t, int64(42), extra)
-	assert.Equal(t, 72.5, clear.value)
-	assert.Equal(t, "Watch", *clear.source)
-	assert.True(t, *clear.user)
-	assert.JSONEq(t, `{"timezone":"UTC","synthetic":true}`, string(clear.meta))
-
-	// The same row sealed: the columns are NULL, the values come out of sealed.
+	// The columns are NULL, the values come out of sealed.
 	tab := Schema["quantity_samples"]
 	id, err := RowIdentity(tab, func(c string) any { return map[string]any{"content_hash": "hash", "start_date": at}[c] })
 	require.NoError(t, err)
 	blob, err := uv.SealRow(tab, id, []any{72.5, "Watch", nil, nil, nil, nil, true, json.RawMessage(`{"synthetic":true,"timezone":"UTC"}`)})
 	require.NoError(t, err)
-	sealed, _, err := scan(fakeRow{int64(1), nil, "bpm", nil, nil, nil, nil, "hash", at, blob, int64(42)})
+	sealed, extra, err := scan(fakeRow{int64(1), nil, "bpm", nil, nil, nil, nil, "hash", at, blob, int64(42)})
 	require.NoError(t, err)
-	assert.Equal(t, clear.value, sealed.value)
-	assert.Equal(t, *clear.source, *sealed.source)
-	assert.Equal(t, *clear.user, *sealed.user)
-	assert.Equal(t, string(clear.meta), string(sealed.meta), "the document reads as the jsonb column prints it")
+	assert.Equal(t, int64(42), extra)
+	assert.Equal(t, 72.5, sealed.value)
+	assert.Equal(t, "bpm", *sealed.unit)
+	assert.Equal(t, "Watch", *sealed.source)
+	assert.True(t, *sealed.user)
+	assert.Equal(t, `{"timezone": "UTC", "synthetic": true}`, string(sealed.meta), "the document reads as the jsonb column prints it")
 
 	// A nil document was sealed as the JSON null: it reads as NULL.
 	blob, err = uv.SealRow(tab, id, []any{1.0, nil, nil, nil, nil, nil, nil, json.RawMessage(`null`)})
@@ -217,8 +209,8 @@ func TestColumnsScanClearAndSealedRows(t *testing.T) {
 }
 
 // A table born sealed has no clear value columns: they are selected as NULL.
-func TestSelectSealedOnly(t *testing.T) {
-	sel := SelectSealedOnly("quantity_hourly_sealed", `bucket, provider, n, sum`)
+func TestSelect(t *testing.T) {
+	sel := Select("quantity_hourly_sealed", `bucket, provider, n, sum`)
 	assert.Equal(t, `bucket, provider, NULL::bigint, NULL::float8, "quantity_type", "provider", "source_key", "slug", "worn", "unit", "bucket", sealed`,
 		sel.List(""))
 	assert.Panics(t, func() { Select("no_such_table", "id") })

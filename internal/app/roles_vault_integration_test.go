@@ -159,7 +159,7 @@ func TestCollectOnlyProcessCannotOpenStoredData(t *testing.T) {
 	require.Eventually(t, func() bool {
 		var n int
 		err := pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.quantity_samples
-			WHERE user_id = $1 AND sealed IS NOT NULL AND value IS NULL`, u.ID).Scan(&n)
+			WHERE user_id = $1 AND sealed IS NOT NULL`, u.ID).Scan(&n)
 		return err == nil && n == 1
 	}, 60*time.Second, 200*time.Millisecond, "the etl role processes the sealed object:\n%s", etlLogs)
 	assert.False(t, strings.Contains(etlLogs.String(), "does not open"), "logs:\n%s", etlLogs)

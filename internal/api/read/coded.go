@@ -170,9 +170,9 @@ func (f ObservationFilter) Empty() bool {
 // samples start at the same time it changes no result, and it lets the
 // planner keep only the chunks in range.
 //
-// The device of a sealed sample is sealed, so two sealed samples compare
-// their source_key instead (the keyed hash of the sample's source: its
-// bundle, else its name, else its device), which a clear row leaves NULL.
+// The device of a sample is sealed, so two samples compare their source_key
+// instead: the keyed hash of the sample's source (its bundle, else its name,
+// else its device).
 type bound func(alias string) string
 
 func (bd bound) on(alias string) string {
@@ -187,7 +187,6 @@ func bpMatch(a, b string, bd bound) string {
 		b + ".provider = " + a + ".provider AND " + b + ".start_date = " + a + ".start_date AND " +
 		b + ".end_date IS NOT DISTINCT FROM " + a + ".end_date AND " +
 		b + ".source_slug IS NOT DISTINCT FROM " + a + ".source_slug AND " +
-		b + ".device_id IS NOT DISTINCT FROM " + a + ".device_id AND " +
 		b + ".source_key IS NOT DISTINCT FROM " + a + ".source_key" + bd.on(b)
 }
 

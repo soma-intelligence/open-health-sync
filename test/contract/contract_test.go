@@ -12,7 +12,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/soma-intelligence/open-health-sync/internal/settings"
 	"io"
 	"net"
 	"net/http"
@@ -24,14 +23,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/app"
 	"github.com/soma-intelligence/open-health-sync/internal/config"
 	"github.com/soma-intelligence/open-health-sync/internal/db"
+	"github.com/soma-intelligence/open-health-sync/internal/etl"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/settings"
 	"github.com/soma-intelligence/open-health-sync/internal/shl"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 const fixtureDir = "../../connectors/applehealth/testdata/e2e"
@@ -382,33 +386,38 @@ func TestQuickstartMatchesOpenAPI(t *testing.T) {
 	assert.Equal(t, 200, r.status, "%s", r.body)
 	assert.Equal(t, 400, c.json("PUT", u+"/source-priorities", key, `{"priorities":{"sleep":[]}}`).status)
 	assert.Equal(t, 400, c.json("GET", u+"/daily?view=raw", key, "").status)
-	// RR intervals and the HRV derived from them: the fixtures carry no
-	// heartbeat series, so one is written straight to the table.
+	// RR intervals and the HRV derived from them, and an ECG recording with
+	// invented samples: the fixtures carry neither, so they are written
+	// through the ETL writer, sealed under the user's keys as the server
+	// seals them (the vault derived from the same encryption key).
 	pool, err = db.Open(context.Background(), url)
 	require.NoError(t, err)
-	at := time.Date(2026, 1, 10, 7, 0, 0, 0, time.UTC)
-	for i := range 12 {
-		at = at.Add(800 * time.Millisecond)
-		_, err := pool.Exec(context.Background(), `INSERT INTO ohs_data.heartbeat_samples
-			(tenant_id, user_id, provider, series_id, "timestamp", rr_ms, content_hash)
-			SELECT tenant_id, id, 'apple_health', 'contract-series', $2, 800, $3 FROM ohs_core.end_users WHERE id = $1`,
-			user.ID, at, "contract-hb-"+strconv.Itoa(i))
-		require.NoError(t, err)
-	}
-	// An ECG recording with invented samples, written the same way.
-	var ecgID int64
-	ecgAt := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC)
-	require.NoError(t, pool.QueryRow(context.Background(), `INSERT INTO ohs_data.ecg_recordings
-		(tenant_id, user_id, provider, source_slug, start_date, end_date, classification, symptoms_status,
-		 average_heart_rate, sampling_frequency, number_of_measurements, content_hash)
-		SELECT tenant_id, id, 'apple_health', 'apple_health', $2, $3, 1, 1, 61, 512, 32, 'contract-ecg'
-		FROM ohs_core.end_users WHERE id = $1 RETURNING id`, user.ID, ecgAt, ecgAt.Add(time.Second)).Scan(&ecgID))
-	_, err = pool.Exec(context.Background(), `INSERT INTO ohs_data.ecg_samples
-		(tenant_id, user_id, ecg_id, ts, time_since_sample_start, voltage_uv, content_hash)
-		SELECT u.tenant_id, u.id, $2::bigint, $3::timestamptz + make_interval(secs => g / 512.0), g / 512.0,
-			(g % 8) * 2.5 - 5, 'contract-ecg-' || g::text
-		FROM ohs_core.end_users u, generate_series(0, 31) AS g WHERE u.id = $1`, user.ID, ecgID, ecgAt)
+	vaultCfg, err := config.DerivedVault(make([]byte, 32))
 	require.NoError(t, err)
+	provider, err := vault.OpenProvider(context.Background(), vaultCfg)
+	require.NoError(t, err)
+	var tenantID uuid.UUID
+	require.NoError(t, pool.QueryRow(context.Background(), `SELECT tenant_id FROM ohs_core.end_users WHERE id = $1`, user.ID).Scan(&tenantID))
+	mr := &model.MapResult{}
+	at := time.Date(2026, 1, 10, 7, 0, 0, 0, time.UTC)
+	for range 12 {
+		at = at.Add(800 * time.Millisecond)
+		mr.HeartbeatSamples = append(mr.HeartbeatSamples, model.HeartbeatSample{SeriesID: "contract-series", Timestamp: at, RRMS: 800})
+	}
+	ecgAt := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC)
+	avg := 61.0
+	mr.ECGRecordings = []model.ECGRecording{{StartDate: ecgAt, EndDate: ecgAt.Add(time.Second), Classification: 1,
+		SymptomsStatus: 1, AverageHeartRate: &avg, SamplingFrequency: 512, NumberOfMeasurements: 32, ContentHash: "contract-ecg"}}
+	for g := range 32 {
+		mr.ECGSamples = append(mr.ECGSamples, model.ECGVoltageSample{TimeSinceSampleStart: float64(g) / 512,
+			VoltageUV: float64(g%8)*2.5 - 5, ParentContentHash: "contract-ecg"})
+	}
+	_, err = etl.WriteSynthetic(context.Background(), pool, vault.New(pool, provider, vault.Options{CanOpen: true}),
+		tenantID, uuid.MustParse(user.ID), "apple_health", mr)
+	require.NoError(t, err)
+	var ecgID int64
+	require.NoError(t, pool.QueryRow(context.Background(), `SELECT id FROM ohs_data.ecg_recordings
+		WHERE user_id = $1 AND start_date = $2`, user.ID, ecgAt).Scan(&ecgID))
 	pool.Close()
 	for _, p := range []string{u + "/rr-intervals?limit=5", u + "/hrv", u + "/hrv?series_id=contract-series&start=2026-01-10"} {
 		r := c.json("GET", p, key, "")

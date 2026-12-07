@@ -29,6 +29,7 @@ import (
 )
 
 const vaultUsage = "usage: ohs vault status [--check] | seal [--batch <rows>] [--user <id>] [--dry-run] | " +
+	"compact [--dry-run] [--force] [--table <name>] [--lock-timeout <duration>] | " +
 	"rotate root | rotate tenant <tenant id> | rotate user <tenant id> <user id> | reseal [--batch <rows>] [--user <id>]"
 
 // runVault implements `ohs vault`: what is still stored clear, sealing it,
@@ -47,10 +48,96 @@ func runVault(rest []string, out io.Writer) error {
 		return runVaultSeal(ctx, rest[1:], out, false)
 	case "reseal":
 		return runVaultSeal(ctx, rest[1:], out, true)
+	case "compact":
+		return runVaultCompact(ctx, rest[1:], out)
 	case "rotate":
 		return runVaultRotate(ctx, rest[1:], out)
 	}
 	return usageErr(vaultUsage)
+}
+
+// tableFlags collects repeated --table flags.
+type tableFlags []string
+
+func (t *tableFlags) String() string { return strings.Join(*t, ",") }
+
+func (t *tableFlags) Set(s string) error {
+	*t = append(*t, s)
+	return nil
+}
+
+// runVaultCompact implements `ohs vault compact`: once `ohs vault seal` has
+// nulled the clear columns, the old versions of the rows still sit in the
+// table files; compact rewrites them. It needs no key: it reads and
+// rewrites tables, never a value.
+func runVaultCompact(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("vault compact", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dry := fs.Bool("dry-run", false, "change nothing, list what would be rewritten")
+	force := fs.Bool("force", false, "run even while something is still stored clear")
+	lock := fs.Duration("lock-timeout", 30*time.Second, "how long to wait for the lock of each table or chunk")
+	var tables tableFlags
+	fs.Var(&tables, "table", "only this table (may be repeated)")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *lock <= 0 {
+		return usageErr(vaultUsage)
+	}
+	url, err := databaseURL()
+	if err != nil {
+		return err
+	}
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if !*dry {
+		fmt.Fprintln(out, "compact: each table or chunk is locked (reads and writes wait) while it is rewritten, "+
+			"and needs free disk space for a copy of it")
+	}
+	r, err := vault.Compact(ctx, pool, vault.CompactOptions{
+		DryRun: *dry, Force: *force, Tables: tables, LockTimeout: *lock,
+		Progress: func(i, n int, t vault.CompactTarget) {
+			fmt.Fprintf(out, "compact: [%d/%d] %s %s: %s -> %s\n", i, n, t.Kind, t.Relation, byteSize(t.Bytes), byteSize(t.After))
+		},
+	})
+	if errors.Is(err, vault.ErrNotSealed) {
+		return fmt.Errorf("%w; `ohs vault status` lists what is left", err)
+	}
+	if *dry && err == nil {
+		fmt.Fprintf(out, "compact --dry-run: %d tables and chunks to rewrite, %s on disk\n", len(r.Targets), byteSize(r.Before))
+		for _, t := range r.Targets {
+			extra := ""
+			if t.Recompress {
+				extra = ", compressed again first"
+			}
+			fmt.Fprintf(out, "  %-16s %s: %s, about %d dead rows%s\n", t.Kind, t.Relation, byteSize(t.Bytes), t.DeadRows, extra)
+		}
+		return nil
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return errors.New("compact stopped; what was rewritten stays rewritten, run `ohs vault compact` again for the rest")
+		}
+		return fmt.Errorf("%w (run `ohs vault compact` again once this is fixed)", err)
+	}
+	_, err = fmt.Fprintf(out, "compact: %d tables and chunks rewritten, %s -> %s on disk. "+
+		"Older WAL, replicas and backups still hold what they held: see \"Remove the clear values from disk\" in docs/self-hosting.md\n",
+		len(r.Targets), byteSize(r.Before), byteSize(r.After))
+	return err
+}
+
+// byteSize prints n bytes in the largest binary unit that keeps it above 1.
+func byteSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 // errVaultClear is `ohs vault status --check` on an instance that still
@@ -83,7 +170,7 @@ func runVaultStatus(ctx context.Context, args []string, out io.Writer) error {
 		_, err := fmt.Fprintln(out, "vault: nothing is stored clear")
 		return err
 	}
-	fmt.Fprintf(out, "vault: %d rows and %d raw objects are still stored clear\n", st.ClearRows(), st.RawObjects)
+	fmt.Fprintf(out, "vault: %s are still stored clear\n", clearSummary(st))
 	for _, t := range sortedKeys(st.Tables) {
 		if st.Tables[t] == 0 {
 			continue
@@ -98,6 +185,12 @@ func runVaultStatus(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if st.RawObjects > 0 {
 		fmt.Fprintf(out, "  %-20s %d\n", "raw objects", st.RawObjects)
+	}
+	if st.ShareLabels > 0 {
+		fmt.Fprintf(out, "  %-20s %d\n", "share labels", st.ShareLabels)
+	}
+	if st.IdempotentResponses > 0 {
+		fmt.Fprintf(out, "  %-20s %d (stored Idempotency-Key responses)\n", "idempotent responses", st.IdempotentResponses)
 	}
 	fmt.Fprintln(out, "run `ohs vault seal` to seal them")
 	if *check {
@@ -228,9 +321,20 @@ func runVaultSeal(ctx context.Context, args []string, out io.Writer, reseal bool
 		_, err = fmt.Fprintln(out, "vault: nothing is stored clear")
 		return err
 	}
-	_, err = fmt.Fprintf(out, "vault: %d rows and %d raw objects are still stored clear (users being deleted, or raw objects the store no longer holds): see `ohs vault status`\n",
-		st.ClearRows(), st.RawObjects)
+	_, err = fmt.Fprintf(out, "vault: %s are still stored clear (users being deleted, or raw objects the store no longer holds): see `ohs vault status`\n",
+		clearSummary(st))
 	return err
+}
+
+// clearSummary counts what Status found clear: rows and raw objects, then
+// the other values (share labels, stored Idempotency-Key responses) when
+// there are any.
+func clearSummary(st vault.StatusReport) string {
+	s := fmt.Sprintf("%d rows and %d raw objects", st.ClearRows(), st.RawObjects)
+	if n := st.ShareLabels + st.IdempotentResponses; n > 0 {
+		s += fmt.Sprintf(", with %d other values (share labels, idempotent responses)", n)
+	}
+	return s
 }
 
 func printSealReport(out io.Writer, name string, r vault.SealReport, dry, reseal bool) {
@@ -239,11 +343,16 @@ func printSealReport(out io.Writer, name string, r vault.SealReport, dry, reseal
 	case dry && reseal:
 		fmt.Fprintf(&b, "reseal --dry-run: %d users still have data under an older key version\n", r.Users)
 	case dry:
-		fmt.Fprintf(&b, "seal --dry-run: %d rows and %d raw objects to seal\n", r.TotalRows(), r.RawObjects)
+		fmt.Fprintf(&b, "seal --dry-run: %d rows and %d raw objects to seal", r.TotalRows(), r.RawObjects)
+		if r.ShareLabels+r.IdempotentResponses > 0 {
+			fmt.Fprintf(&b, ", with %d share labels and %d idempotent responses", r.ShareLabels, r.IdempotentResponses)
+		}
+		b.WriteString("\n")
 	default:
 		fmt.Fprintf(&b, "%s: %d users, %d rows, %d raw objects", name, r.Users, r.TotalRows(), r.RawObjects)
 		if !reseal {
-			fmt.Fprintf(&b, ", %d hourly buckets rebuilt", r.Hours)
+			fmt.Fprintf(&b, ", %d hourly buckets rebuilt, %d share labels, %d idempotent responses",
+				r.Hours, r.ShareLabels, r.IdempotentResponses)
 		}
 		if reseal {
 			fmt.Fprintf(&b, ", %d old key versions retired", r.KeysRetired)
@@ -458,7 +567,7 @@ func doctorVault(ctx context.Context, out io.Writer) (failed bool) {
 	case st.Sealed():
 		fmt.Fprintln(out, "ok    vault (nothing is stored clear)")
 	default:
-		fmt.Fprintf(out, "warn  vault: %d rows and %d raw objects are still stored clear: run `ohs vault seal`\n", st.ClearRows(), st.RawObjects)
+		fmt.Fprintf(out, "warn  vault: %s are still stored clear: run `ohs vault seal`\n", clearSummary(st))
 	}
 	return false
 }

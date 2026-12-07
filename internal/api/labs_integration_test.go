@@ -22,49 +22,34 @@ import (
 
 	labconn "github.com/soma-intelligence/open-health-sync/connectors/labs"
 	"github.com/soma-intelligence/open-health-sync/internal/api"
-	"github.com/soma-intelligence/open-health-sync/internal/config"
 	"github.com/soma-intelligence/open-health-sync/internal/etl"
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
-	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 // labEnv is an env whose router takes lab uploads, with the raw store the
-// ETL reads them back from, sealed under a vault or clear.
+// ETL reads them back from, sealed under the env's vault.
 type labEnv struct {
 	*env
 	raw rawstore.Store
-	v   *vault.Vault
 }
 
-func newLabEnv(t *testing.T, sealed bool) *labEnv {
+func newLabEnv(t *testing.T) *labEnv {
 	t.Helper()
 	le := &labEnv{}
 	le.env = newEnv(t, func(d *api.Deps) {
 		d.Labs = labconn.New()
 		d.PublicURL = publicURL + "/"
 		le.raw = d.Raw
-		if sealed {
-			p, err := vault.OpenProvider(context.Background(), config.Vault{Provider: "local", RootKey: bytes.Repeat([]byte{9}, 32)})
-			require.NoError(t, err)
-			le.v = vault.New(d.Pool, p, vault.Options{CanOpen: true})
-			d.Vault = le.v
-		}
 	})
 	return le
 }
 
+// newUser is a user of tenant A, with keys: the vault gives them at
+// creation.
 func (e *labEnv) newUser(ref string) uuid.UUID {
 	e.t.Helper()
-	u := e.user(e.tenantA, ref)
-	if e.v != nil {
-		ctx := context.Background()
-		tx, err := e.pool.Begin(ctx)
-		require.NoError(e.t, err)
-		require.NoError(e.t, e.v.EnsureUser(ctx, tx, e.tenantA, u))
-		require.NoError(e.t, tx.Commit(ctx))
-	}
-	return u
+	return e.user(e.tenantA, ref)
 }
 
 // process runs the ETL over every queued job, as the worker would, in the
@@ -169,14 +154,7 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 func TestLabsRoundTrip(t *testing.T) {
-	for _, sealed := range []bool{false, true} {
-		name := map[bool]string{false: "clear", true: "sealed"}[sealed]
-		t.Run(name, func(t *testing.T) { testLabsRoundTrip(t, sealed) })
-	}
-}
-
-func testLabsRoundTrip(t *testing.T, sealed bool) {
-	e := newLabEnv(t, sealed)
+	e := newLabEnv(t)
 	u := e.newUser("patient")
 	base := "/v1/users/" + u.String()
 	body := lipidFixture(t)
@@ -338,7 +316,7 @@ func testLabsRoundTrip(t *testing.T, sealed bool) {
 }
 
 func TestLabsRejects(t *testing.T) {
-	e := newLabEnv(t, false)
+	e := newLabEnv(t)
 	u := e.newUser("patient")
 	other := e.newUser("other")
 	base := "/v1/users/" + u.String()
