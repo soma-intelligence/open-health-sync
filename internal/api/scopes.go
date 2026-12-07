@@ -86,6 +86,12 @@ var routeScopes = map[string]string{
 	"POST /v1/ingest/xiaomi":                                   auth.ScopeDataWrite,
 	"POST /v1/ingest/activity-files":                           auth.ScopeDataWrite,
 	"POST /v1/ingest/bluetooth":                                auth.ScopeDataWrite,
+	"POST /v1/users/{id}/uploads":                              auth.ScopeDataWrite,
+	"PUT /v1/uploads/{upload_id}":                              auth.ScopeDataWrite,
+	"GET /v1/uploads/{upload_id}":                              auth.ScopeDataRead,
+	"POST /v1/uploads/{upload_id}/complete":                    auth.ScopeDataWrite,
+	"DELETE /v1/uploads/{upload_id}":                           auth.ScopeDataWrite,
+	"GET /v1/imports/{import_id}":                              auth.ScopeDataRead,
 
 	"GET /v1/users/{id}/connections":                             auth.ScopeConnectionsRead,
 	"GET /v1/users/{id}/freshness":                               auth.ScopeConnectionsRead,

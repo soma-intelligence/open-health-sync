@@ -36,6 +36,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/tenantkeys"
 	"github.com/soma-intelligence/open-health-sync/internal/tenantproviders"
 	"github.com/soma-intelligence/open-health-sync/internal/tracing"
+	"github.com/soma-intelligence/open-health-sync/internal/uploads"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 	"github.com/soma-intelligence/open-health-sync/internal/webhook"
 )
@@ -174,6 +175,11 @@ type Deps struct {
 	// Vault holds the tenant and user keys. When set, /readyz checks that
 	// its key provider opens keys and /metrics carries its counters.
 	Vault *vault.Vault
+	// Uploads keeps the resumable uploads of file exports and their
+	// imports (/v1/users/{id}/uploads, /v1/uploads, /v1/imports). Nil, or
+	// no Device, leaves the routes out; the import worker runs apart
+	// (uploads.Worker).
+	Uploads *uploads.Store
 	// Stream serves the event stream (GET /v1/events/stream and
 	// /v1/users/{id}/events/stream); its Run must be running. Nil leaves
 	// the routes answering 404 (OHS_STREAM_MAX=0).
@@ -285,6 +291,7 @@ func (s *server) handler() http.Handler {
 	s.mountExports(mux)
 	s.mountArchive(mux)
 	s.mountIngest(mux)
+	s.mountUploads(mux)
 	s.mountCollect(mux)
 	s.mountMCP(mux)
 	s.mountConsent(mux)
