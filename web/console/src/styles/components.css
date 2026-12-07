@@ -63,6 +63,19 @@
   cursor: not-allowed;
 }
 
+/* Press feedback: the button gives a little under the pointer. */
+.btn,
+.icon-btn {
+  transition:
+    background-color var(--op-dur-1) var(--op-ease),
+    transform var(--op-dur-1) var(--op-ease);
+}
+
+.btn:active:not([disabled]),
+.icon-btn:active {
+  transform: scale(0.98);
+}
+
 /* ---------- state chips: green ok, orange warning, red blocked, grey idle ---------- */
 .pill {
   display: inline-flex;
@@ -170,13 +183,34 @@
 
 /* ---------- empty and error states ---------- */
 .empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--op-s1);
   padding: var(--op-s6) var(--op-s5);
   text-align: center;
   color: var(--op-fg-2);
+  animation: fade-in var(--op-dur-2) var(--op-ease);
+}
+
+.empty-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--op-s2);
+  border-radius: var(--op-r-chip);
+  background: var(--op-field);
+  color: var(--op-fg-2);
+}
+
+.empty-mark .icon {
+  width: 20px;
+  height: 20px;
 }
 
 .empty h4 {
-  margin: 0 0 var(--op-s1);
+  margin: 0;
   color: var(--op-fg);
   font: var(--op-text-card-title);
   text-transform: none;
@@ -185,6 +219,26 @@
 
 .empty p {
   margin: 0;
+  max-width: 52ch;
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--op-s2);
+  margin-top: var(--op-s3);
+}
+
+/* Short rows inside a card: left aligned, no frame. */
+.empty.compact {
+  align-items: flex-start;
+  padding: var(--op-s3) 0;
+  text-align: left;
+}
+
+.empty.compact h4 {
+  font: 600 14px/1.4 var(--op-font);
 }
 
 .error-panel {
@@ -197,8 +251,23 @@
   color: var(--danger);
 }
 
+.error-panel,
+.notice-bar {
+  animation: fade-in var(--op-dur-2) var(--op-ease);
+}
+
 .error-panel p {
   margin: 0;
+}
+
+.error-help {
+  margin-top: var(--op-s1);
+  font: var(--op-text-small);
+  color: var(--op-fg-2);
+}
+
+.error-help a {
+  color: var(--op-accent-text);
 }
 
 .error-text {
@@ -239,30 +308,105 @@
   margin: 0;
 }
 
-/* ---------- toasts ---------- */
+/* ---------- toasts: slide up from the corner, wait while hovered, Undo when the change can be reversed ---------- */
 .toasts {
   position: fixed;
   right: var(--op-s4);
   bottom: var(--op-s4);
+  z-index: 60;
   display: flex;
   flex-direction: column;
   gap: var(--op-s2);
-  z-index: 60;
+  max-width: min(400px, calc(100vw - 32px));
+}
+
+.toast-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--op-s2);
+}
+
+.toast-stack:empty {
+  display: none;
 }
 
 .toast {
-  margin: 0;
-  padding: var(--op-s3) var(--op-s4);
+  display: flex;
+  align-items: center;
+  gap: var(--op-s2);
+  padding: var(--op-s2) var(--op-s2) var(--op-s2) var(--op-s3);
   border-radius: var(--op-r-control);
   background: var(--op-fg);
   color: var(--op-bg);
   box-shadow: var(--op-shadow-pop);
-  max-width: 360px;
+  font: var(--op-text-small);
+  animation: toast-in var(--op-dur-2) var(--op-ease);
+}
+
+.toast.leaving {
+  animation: toast-out var(--op-dur-2) var(--op-ease) forwards;
 }
 
 .toast.bad {
   background: var(--danger);
   color: var(--on-danger);
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.toast-action,
+.toast-close {
+  flex: none;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--op-s2);
+  background: transparent;
+  color: inherit;
+  font: 600 13px/1 var(--op-font);
+  cursor: pointer;
+}
+
+.toast-action {
+  padding: 0 var(--op-s2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.toast-close {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+  opacity: 0.75;
+}
+
+.toast-action:hover,
+.toast-close:hover {
+  background: color-mix(in srgb, currentcolor 14%, transparent);
+  opacity: 1;
+}
+
+.toast-action[disabled] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
 }
 
 /* ---------- dialog: radius 24 ---------- */
@@ -279,6 +423,28 @@
 
 .dialog::backdrop {
   background: var(--op-scrim);
+}
+
+/* A dialog grows in from just under its size; the backdrop fades. */
+.dialog[open] {
+  animation: dialog-in var(--op-dur-2) var(--op-ease);
+}
+
+.dialog[open]::backdrop {
+  animation: fade-in var(--op-dur-2) var(--op-ease);
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .dialog-body {
@@ -516,10 +682,45 @@
   gap: var(--op-s3);
 }
 
+/* A row the list did not have a moment ago slides into place. */
+.row-new {
+  animation: row-in var(--op-dur-2) var(--op-ease);
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton {
     animation: none;
     opacity: 1;
+  }
+
+  /* No movement at all: things appear and go at once. */
+  .toast,
+  .toast.leaving,
+  .dialog[open],
+  .dialog[open]::backdrop,
+  .empty,
+  .error-panel,
+  .notice-bar,
+  .row-new {
+    animation: none;
+  }
+
+  .btn,
+  .icon-btn,
+  .nav-out a {
+    transition: none;
+  }
+
+  .btn:active:not([disabled]),
+  .icon-btn:active {
+    transform: none;
   }
 }
 
