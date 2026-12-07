@@ -91,7 +91,13 @@ export function ConnectionsTab({ userId }: { userId: string }) {
           columns={columns}
           rows={connections.data.data}
           rowKey={(c) => c.provider}
-          empty={<EmptyState title="No provider connected yet">{canWrite ? "Create a connection link and send it to the user." : undefined}</EmptyState>}
+          empty={
+            <EmptyState icon="plug" title="No provider connected yet">
+              {canWrite
+                ? "Create a connection link and send it to the user: they pick a provider and sign in there."
+                : "The user connects a provider from a connection link; a read only session cannot make one."}
+            </EmptyState>
+          }
         />
       ) : null}
       {action?.kind === "sync" ? (
