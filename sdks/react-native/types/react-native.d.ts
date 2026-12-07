@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // The few names src/health takes from React Native, so this package typechecks and builds
 // without installing React Native (it is an optional peer: the main entry runs in Node and

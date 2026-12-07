@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 package org.openhealthsync.sdk.healthconnect
 
 import androidx.health.connect.client.HealthConnectClient

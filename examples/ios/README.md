@@ -111,3 +111,8 @@ curl -s "$OHS/v1/users/$USER_ID/workouts" -H "Authorization: Bearer $KEY"
 - **Report.** `SyncReport` counts parts; it does not list them one by one. Deleted samples are not
   sent (the upload route has no deletion yet).
 - **Logs.** The app logs nothing: no token, no health value.
+
+## Licence
+
+Apache-2.0, like the Swift SDK ([LICENSE](LICENSE)): start your own app from this one. The
+server it talks to is AGPL-3.0-only.

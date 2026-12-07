@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 #
 # XcodeGen spec. Run `xcodegen generate` in this folder to create OHSExample.xcodeproj
 # (not committed). The app uses the Swift SDK of this repository by path.

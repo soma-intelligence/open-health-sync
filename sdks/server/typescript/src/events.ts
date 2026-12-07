@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //
 // The event stream (GET /v1/events/stream, GET /v1/users/{id}/events/stream): the events
 // webhooks carry, as Server-Sent Events, with reconnection and Last-Event-ID resume.

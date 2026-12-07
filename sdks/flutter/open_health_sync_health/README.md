@@ -4,8 +4,8 @@ Reads HealthKit on iOS and Health Connect on Android and uploads what changed si
 run to an Open Health Sync server. The reading, the record mapping, the upload parts and the
 retries are done by the two native SDKs of this repository: the Swift SDK's `HealthKitSync`
 and the Kotlin SDK's `HealthConnectSync`. The plugin is the channel to them, with one Dart
-API for both. Version 0.1.0, not published. AGPL-3.0-only, like the server
-([LICENSE](../../../LICENSE)).
+API for both. Version 0.1.0, not published. Apache-2.0
+([LICENSE](LICENSE)); the server is AGPL-3.0-only.
 
 Full guide, with the data types and the error codes:
 [docs/sdks/flutter.md](../../../docs/sdks/flutter.md#health-store-sync).
