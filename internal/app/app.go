@@ -56,6 +56,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/tenantkeys"
 	"github.com/soma-intelligence/open-health-sync/internal/tenantproviders"
 	"github.com/soma-intelligence/open-health-sync/internal/tracing"
+	"github.com/soma-intelligence/open-health-sync/internal/uploads"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 	"github.com/soma-intelligence/open-health-sync/internal/webhook"
 )
@@ -482,6 +483,16 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		}
 		if c, ok := providers.Lookup(bluetooth.Slug); ok {
 			deps.Bluetooth, _ = connector.AsDevice(c)
+		}
+		if deps.Device != nil {
+			// Resumable uploads of an Apple Health export.zip and their import
+			// on the server. The worker runs where keys open (api): it reads
+			// the sealed chunks back.
+			deps.Uploads = &uploads.Store{Pool: pool, Raw: raw, Vault: keyVault,
+				MaxBytes: int64(cfg.UploadMaxMiB) << 20, TTL: time.Duration(cfg.UploadExpiryHours) * time.Hour}
+			iw := &uploads.Worker{Store: deps.Uploads, Device: deps.Device, Allowed: tenantProviders.Allowed,
+				MaxDecompressedBytes: deps.IngestMaxDecompressedBytes}
+			goRole("imports", func() error { return iw.Run(ctx) })
 		}
 		if c, ok := providers.Lookup(selfreport.Slug); ok {
 			deps.SelfReport, _ = connector.AsDevice(c)

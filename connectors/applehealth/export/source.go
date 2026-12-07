@@ -14,17 +14,22 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // Export is an opened Apple Health export: the zip the Health app writes, or
 // an export.xml already extracted on disk (its sibling folders
 // workout-routes/ and electrocardiograms/ are then read from next to it).
 type Export struct {
-	zr      *zip.ReadCloser
+	zr      *zip.Reader
+	closer  io.Closer            // the file under zr, when Open opened it
 	xml     *zip.File            // export.xml inside the zip
 	files   map[string]*zip.File // zip entries by path relative to the export root
 	xmlPath string               // export.xml on disk, when not a zip
 	root    string               // the export root on disk, when not a zip
+	// xmlRead counts the bytes of export.xml a conversion has read, for
+	// progress reports (XMLRead).
+	xmlRead atomic.Int64
 }
 
 // ErrNoExportXML reports a zip without an export.xml.
@@ -39,25 +44,12 @@ func Open(name string) (*Export, error) {
 	}
 	zr, err := zip.OpenReader(name)
 	if err == nil {
-		e := &Export{zr: zr, files: map[string]*zip.File{}}
-		// The export root is the folder holding export.xml (normally
-		// apple_health_export/). export_cda.xml is a different document.
-		root := ""
-		for _, f := range zr.File {
-			if path.Base(f.Name) == "export.xml" && (e.xml == nil || len(f.Name) < len(e.xml.Name)) {
-				e.xml = f
-				root = strings.TrimSuffix(f.Name, "export.xml")
-			}
+		e, err := fromZip(&zr.Reader)
+		if err != nil {
+			_ = zr.Close() // read-only archive: the error of fromZip is the one that matters
+			return nil, err
 		}
-		if e.xml == nil {
-			_ = zr.Close() // read-only archive: ErrNoExportXML is the error that matters
-			return nil, ErrNoExportXML
-		}
-		for _, f := range zr.File {
-			if strings.HasPrefix(f.Name, root) {
-				e.files[strings.TrimPrefix(f.Name, root)] = f
-			}
-		}
+		e.closer = zr
 		return e, nil
 	}
 	if !errors.Is(err, zip.ErrFormat) {
@@ -66,13 +58,53 @@ func Open(name string) (*Export, error) {
 	return &Export{xmlPath: name, root: filepath.Dir(name)}, nil
 }
 
+// NewReader opens an export.zip of size bytes read through r, which need
+// not be a file: the server reads an uploaded archive straight from the
+// raw store. Only the zip's directory and the entries being converted are
+// read, a window at a time, so the archive is never held in memory. A
+// stream that is not a zip is zip.ErrFormat; a zip without export.xml is
+// ErrNoExportXML. Close does not close r.
+func NewReader(r io.ReaderAt, size int64) (*Export, error) {
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return nil, err
+	}
+	return fromZip(zr)
+}
+
+func fromZip(zr *zip.Reader) (*Export, error) {
+	e := &Export{zr: zr, files: map[string]*zip.File{}}
+	// The export root is the folder holding export.xml (normally
+	// apple_health_export/). export_cda.xml is a different document.
+	root := ""
+	for _, f := range zr.File {
+		if path.Base(f.Name) == "export.xml" && (e.xml == nil || len(f.Name) < len(e.xml.Name)) {
+			e.xml = f
+			root = strings.TrimSuffix(f.Name, "export.xml")
+		}
+	}
+	if e.xml == nil {
+		return nil, ErrNoExportXML
+	}
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, root) {
+			e.files[strings.TrimPrefix(f.Name, root)] = f
+		}
+	}
+	return e, nil
+}
+
 // Close releases the archive.
 func (e *Export) Close() error {
-	if e.zr != nil {
-		return e.zr.Close()
+	if e.closer != nil {
+		return e.closer.Close()
 	}
 	return nil
 }
+
+// XMLRead is how many bytes of export.xml (uncompressed) the conversion
+// running on e has read so far: with XMLSize, the progress of an import.
+func (e *Export) XMLRead() int64 { return e.xmlRead.Load() }
 
 // XMLSize is the uncompressed size of export.xml in bytes.
 func (e *Export) XMLSize() (int64, error) {

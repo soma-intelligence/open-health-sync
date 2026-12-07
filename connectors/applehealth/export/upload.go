@@ -103,6 +103,17 @@ func (u *Uploader) address(n int) (string, int) {
 	return u.Batch + "-" + strconv.Itoa(n/maxPartNumber), n % maxPartNumber
 }
 
+// PartAddress returns the X-OHS-Batch and X-OHS-Part a part numbered n of
+// batch is sent under, as Uploader does: past the server's largest part
+// number, parts move to a numbered batch of their own.
+func PartAddress(batch string, n int) (string, int) {
+	return (&Uploader{Batch: batch}).address(n)
+}
+
+// GzipPart returns the body a part is sent as: its NDJSON, gzip compressed
+// deterministically, so the same part is the same bytes on every run.
+func GzipPart(p Part) ([]byte, error) { return gzipBytes(p.NDJSON) }
+
 // gzipBytes compresses deterministically: gzip.Writer writes no name and a
 // zero time, so the same lines give the same bytes on every run.
 func gzipBytes(b []byte) ([]byte, error) {

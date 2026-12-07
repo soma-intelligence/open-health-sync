@@ -282,6 +282,13 @@ func Classify(method, pattern string) string {
 		return DataRead // the MCP server is read only
 	case strings.HasPrefix(path, "/v1/ingest/"):
 		return DataWrite
+	case path == userPrefix+"/uploads" || strings.HasPrefix(path, "/v1/uploads/") || strings.HasPrefix(path, "/v1/imports/"):
+		// A file upload, its chunks and its import: data written, or where
+		// it stands read.
+		if method == "GET" || method == "HEAD" {
+			return DataRead
+		}
+		return DataWrite
 	case path == "/v1/audit":
 		return AuditRead
 	case path == "/v1/admin/tenants" && method == "POST":

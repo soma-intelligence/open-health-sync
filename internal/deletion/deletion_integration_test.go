@@ -237,6 +237,17 @@ func TestDeleteRemovesEverythingOfTheUserOnly(t *testing.T) {
 		return n
 	}
 
+	// A chunk of an upload in progress, for each user.
+	for _, u := range []user{a, b} {
+		require.NoError(t, e.raw.Put(ctx, fmt.Sprintf("uploads/%s/%s/%s/000000-ab", e.tenant.ID, u.id, uuid.New()),
+			strings.NewReader("chunk")))
+	}
+	uploadChunks := func(u user) []string {
+		keys, err := e.raw.List(ctx, fmt.Sprintf("uploads/%s/%s/", e.tenant.ID, u.id))
+		require.NoError(t, err)
+		return keys
+	}
+
 	beforeA, beforeB := e.rowsFor(t, a.id), e.rowsFor(t, b.id)
 	require.Equal(t, 1, beforeA["ohs_data.time_tags"], "time tags are user rows")
 	require.NotEmpty(t, beforeA["ohs_data.quantity_samples"])
@@ -274,6 +285,8 @@ func TestDeleteRemovesEverythingOfTheUserOnly(t *testing.T) {
 
 	assert.Empty(t, e.rowsFor(t, a.id), "no row of the user is left in any ohs_sync or ohs_data table")
 	assert.Empty(t, e.rawFiles(t, a.id))
+	assert.Empty(t, uploadChunks(a), "the chunks of the user's uploads go too")
+	assert.Len(t, uploadChunks(b), 1)
 	_, err = e.store.GetUser(ctx, e.tenant.ID, a.id)
 	assert.ErrorIs(t, err, tenant.ErrNotFound)
 	assert.Zero(t, vaultKeys(a), "the keys of the user go with the user")

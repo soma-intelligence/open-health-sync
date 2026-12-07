@@ -73,6 +73,13 @@ type Config struct {
 	// IngestMaxDecompressedMiB caps how far one uploaded part may expand, in
 	// MiB (OHS_INGEST_MAX_DECOMPRESSED_MIB, default 64, at most 512).
 	IngestMaxDecompressedMiB int
+	// UploadMaxMiB caps the size of one resumable upload (an Apple Health
+	// export.zip uploaded from a browser), in MiB (OHS_UPLOAD_MAX_MIB,
+	// default 8192).
+	UploadMaxMiB int
+	// UploadExpiryHours is how long an upload left unfinished lives after
+	// its last chunk, in hours (OHS_UPLOAD_EXPIRY_HOURS, default 24).
+	UploadExpiryHours int
 	// MaxConnections caps the HTTP connections the api role holds open at
 	// once (OHS_MAX_CONNECTIONS, default 4096); one over it is closed at
 	// once. 0 in a Config not built by Load means no cap.
@@ -237,6 +244,15 @@ const DefaultIngestConcurrency = 8
 const (
 	DefaultIngestMaxDecompressedMiB = 64
 	MaxIngestMaxDecompressedMiB     = 512
+)
+
+// DefaultUploadMaxMiB and DefaultUploadExpiryHours are OHS_UPLOAD_MAX_MIB
+// and OHS_UPLOAD_EXPIRY_HOURS when unset, MaxUploadExpiryHours the largest
+// expiry (30 days).
+const (
+	DefaultUploadMaxMiB      = 8192
+	DefaultUploadExpiryHours = 24
+	MaxUploadExpiryHours     = 720
 )
 
 // DefaultMaxConnections is OHS_MAX_CONNECTIONS when unset: about 140 MB of
@@ -626,6 +642,8 @@ func Load(env func(string) (string, bool), environ []string) (Config, error) {
 		hi   int
 	}{
 		{"OHS_INGEST_MAX_DECOMPRESSED_MIB", &c.IngestMaxDecompressedMiB, DefaultIngestMaxDecompressedMiB, 1, MaxIngestMaxDecompressedMiB},
+		{"OHS_UPLOAD_MAX_MIB", &c.UploadMaxMiB, DefaultUploadMaxMiB, 1, math.MaxInt32},
+		{"OHS_UPLOAD_EXPIRY_HOURS", &c.UploadExpiryHours, DefaultUploadExpiryHours, 1, MaxUploadExpiryHours},
 		{"OHS_MAX_CONNECTIONS", &c.MaxConnections, DefaultMaxConnections, 1, math.MaxInt},
 		{"OHS_PULLS_PER_PROVIDER", &c.PullsPerProvider, 4, 1, math.MaxInt},
 		{"OHS_BACKFILLS_PER_PROVIDER", &c.BackfillsPerProvider, 2, 1, math.MaxInt},

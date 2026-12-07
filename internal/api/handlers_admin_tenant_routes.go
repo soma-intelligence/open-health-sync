@@ -40,6 +40,9 @@ func (s *server) mountAdminTenantRoutes(admin func(string, http.HandlerFunc)) {
 		{"POST /users", s.idempotent(http.HandlerFunc(s.createUser))},
 		{"GET /users/{id}", http.HandlerFunc(s.getUser)},
 		{"DELETE /users/{id}", deletion.NewDeleteHandler(deps)},
+		// A user token for the user, so a portal can upload or read as that
+		// user without minting a tenant key it would have to keep.
+		{"POST /users/{id}/tokens", http.HandlerFunc(s.mintToken)},
 		{"GET /deletions/{job_id}", http.HandlerFunc(s.getDeletion)},
 		{"GET /users/{id}/daily", listRoute(s, read.Daily)},
 		{"GET /users/{id}/samples", listRoute(s, read.Samples)},

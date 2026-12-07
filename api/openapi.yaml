@@ -2687,6 +2687,276 @@ paths:
         "429": { $ref: "#/components/responses/StreamTooMany" }
         "503": { $ref: "#/components/responses/StreamUnavailable" }
 
+  /v1/users/{id}/uploads:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [ingest]
+      operationId: createUpload
+      x-required-scope: "data:write"
+      summary: Start a resumable upload of a file export
+      description: |
+        Declares a file the server imports itself once it has arrived: today the Apple Health
+        `export.zip` ("Export All Health Data" in the Health app, often 0.5 to 5 GB), source
+        `apple_health_export`. Send it next with `PUT /v1/uploads/{upload_id}` in chunks of
+        `chunk_size` bytes, in order, then `POST /v1/uploads/{upload_id}/complete`.
+
+        One upload or import at a time per user: a second one while another is open, or while
+        an import has not finished, is a 409 (cancel the open one with `DELETE`). An upload
+        left unfinished expires `expires_at`, which moves on with each chunk (the instance's
+        `OHS_UPLOAD_EXPIRY_HOURS`, 24 by default); its chunks are then deleted. A file larger
+        than the instance takes (`OHS_UPLOAD_MAX_MIB`) is a 413. A tenant key starts an upload
+        for any user of the tenant; a user token with scope `upload` only for its own user,
+        and another user is a 404. A 403 also answers when Apple Health is turned off for the
+        tenant.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUploadRequest" }
+      responses:
+        "201":
+          description: The upload, open and empty.
+          headers:
+            Location:
+              schema: { type: string }
+              description: /v1/uploads/{upload_id}
+            Upload-Offset: { $ref: "#/components/headers/UploadOffset" }
+            Upload-Length: { $ref: "#/components/headers/UploadLength" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+
+  /v1/uploads/{upload_id}:
+    parameters:
+      - $ref: "#/components/parameters/UploadID"
+    put:
+      tags: [ingest]
+      operationId: putUploadChunk
+      x-required-scope: "data:write"
+      summary: Send one chunk of an upload
+      description: |
+        The body is the bytes `Content-Range: bytes <first>-<last>/<size>` names. A chunk
+        starts at a multiple of `chunk_size` and holds `chunk_size` bytes, or the rest of the
+        file for the last one; `<size>` is the declared size. Chunks go in order: one that
+        starts past `Upload-Offset` is a 409 whose `Upload-Offset` header says where to go on.
+        A chunk sent again (its answer was lost) is accepted when its bytes are the ones
+        received, and a 409 with other bytes.
+
+        A chunk cut short (the connection dropped) stores nothing and answers 400 if the
+        server sees the end of it: read `Upload-Offset` with `HEAD` and send from there. The
+        chunks are sealed to the user's key as they arrive and are never held whole in memory.
+        Each instance takes a bounded number of chunks at once, shared with the upload
+        routes of `/v1/ingest`; above it the answer is 503 with `Retry-After`.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+      parameters:
+        - name: Content-Range
+          in: header
+          required: true
+          description: The bytes of the file this chunk holds, `bytes <first>-<last>/<size>`.
+          schema: { type: string, examples: ["bytes 0-8388607/734003200"] }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, contentEncoding: binary }
+          application/offset+octet-stream:
+            schema: { type: string, contentEncoding: binary }
+      responses:
+        "200":
+          description: Stored (or already stored); `received_bytes` and `Upload-Offset` say where the next chunk starts.
+          headers:
+            Upload-Offset: { $ref: "#/components/headers/UploadOffset" }
+            Upload-Length: { $ref: "#/components/headers/UploadLength" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            The chunk starts past where the upload stands (`Upload-Offset` says where), holds
+            other bytes than the ones already received for its range, or the upload is
+            completed.
+          headers:
+            Upload-Offset: { $ref: "#/components/headers/UploadOffset" }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "410": { $ref: "#/components/responses/UploadGone" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "503":
+          description: Too many chunks or uploads in progress on this instance, or the raw store is full or not writable (Retry-After 60).
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds to wait before retrying.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    get:
+      tags: [ingest]
+      operationId: getUpload
+      x-required-scope: "data:read"
+      summary: Where an upload stands
+      description: |
+        The upload, with `received_bytes` (also in `Upload-Offset`): the chunk to send next
+        starts there. `status` is `expired` as soon as `expires_at` has passed.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+        - userToken: [read]
+      responses:
+        "200":
+          description: The upload.
+          headers:
+            Upload-Offset: { $ref: "#/components/headers/UploadOffset" }
+            Upload-Length: { $ref: "#/components/headers/UploadLength" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    head:
+      tags: [ingest]
+      operationId: headUpload
+      x-required-scope: "data:read"
+      summary: Where an upload stands, headers only
+      description: |
+        `Upload-Offset` is how many bytes the server holds: resume from there.
+        `Upload-Length` is the declared size.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+        - userToken: [read]
+      responses:
+        "200":
+          description: The upload's offset and length.
+          headers:
+            Upload-Offset: { $ref: "#/components/headers/UploadOffset" }
+            Upload-Length: { $ref: "#/components/headers/UploadLength" }
+        "401": { description: Missing or invalid credential. }
+        "403": { description: The credential may not read uploads. }
+        "404": { description: Not found or not the caller's. }
+    delete:
+      tags: [ingest]
+      operationId: cancelUpload
+      x-required-scope: "data:write"
+      summary: Cancel an upload, or its import
+      description: |
+        An open upload is cancelled and its chunks deleted. For a completed upload, an import
+        not finished yet fails with the error code `cancelled` (a running one stops within
+        seconds); the data it already stored stays. Cancelling an upload already closed
+        answers 204 again; once its import is done or failed, 409.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+      responses:
+        "204": { description: Cancelled. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/uploads/{upload_id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/UploadID"
+    post:
+      tags: [ingest]
+      operationId: completeUpload
+      x-required-scope: "data:write"
+      summary: Finish an upload and start its import
+      description: |
+        Checks that every byte arrived and that the file hashes to the declared `sha256`, then
+        queues the import and answers 202 with it: follow it with `GET /v1/imports/{import_id}`.
+        Calling it again answers the same import. Bytes that do not match the hash are a 422:
+        the upload is `rejected`, its chunks deleted, and the file must be sent again in a new
+        upload. Before the last byte, 409.
+
+        The import converts the export exactly as `ohs import apple-health` does and stores
+        every part as an upload from the iOS app would be stored, under the batch the CLI
+        derives from the export: importing the same export again (from the browser or the CLI)
+        stores nothing twice.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+      responses:
+        "202":
+          description: The import, queued (or as it stands, when completed before).
+          headers:
+            Location:
+              schema: { type: string }
+              description: /v1/imports/{import_id}
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Import" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Bytes are missing (`Upload-Offset` says how many arrived).
+          headers:
+            Upload-Offset: { $ref: "#/components/headers/UploadOffset" }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "410": { $ref: "#/components/responses/UploadGone" }
+        "422":
+          description: The bytes received do not hash to the declared sha256; the upload is rejected.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/imports/{import_id}:
+    parameters:
+      - name: import_id
+        in: path
+        required: true
+        description: The `import_id` that `POST /v1/uploads/{upload_id}/complete` returned.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [ingest]
+      operationId: getImport
+      x-required-scope: "data:read"
+      summary: Status of an import
+      description: |
+        Poll every few seconds until `state` is `done` or `failed`. `progress` goes from 0 to
+        1 as the export is read; `counts` are the lines stored by type (HealthKit identifiers),
+        `skipped` and `invalid` the records left out by type. Once the import is done the data
+        is processed like any upload: it shows in the read routes within a minute or so. A
+        failed import has an `error_code` and a sentence to show in `error`. Imports are kept
+        30 days after they end.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+        - userToken: [read]
+      responses:
+        "200":
+          description: The import.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Import" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /v1/ingest/apple-health:
     post:
       tags: [ingest]
@@ -4480,6 +4750,40 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /v1/admin/tenants/{tenant_id}/users/{id}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [admin]
+      operationId: mintAdminTenantUserToken
+      x-required-scope: "admin:write"
+      summary: Mint a user token (instance admin, one tenant)
+      description: |
+        `POST /v1/users/{id}/tokens` (`mintUserToken`) for the tenant of `tenant_id`, run with
+        an instance admin key: the same body and answer. The token is tied to the admin key,
+        not to a key of the tenant: revoking the tenant's keys leaves it working, revoking the
+        admin key revokes it. A portal uses it to upload or read as the user without minting a
+        tenant key. Recorded in the caller's audit log and, actor `admin`, in the tenant's.
+        See docs/admin-api.md.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MintTokenRequest" }
+      responses:
+        "201":
+          description: Minted.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserToken" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /v1/admin/tenants/{tenant_id}/users/{id}/daily:
     parameters:
       - $ref: "#/components/parameters/TenantID"
@@ -5918,6 +6222,12 @@ components:
         `X-OHS-CSRF` header. Only the console uses it; the SDKs use API keys.
 
   headers:
+    UploadOffset:
+      description: How many bytes of the upload the server holds; the next chunk starts there.
+      schema: { type: integer, format: int64 }
+    UploadLength:
+      description: The declared size of the upload in bytes.
+      schema: { type: integer, format: int64 }
     IdempotentReplayed:
       description: "true when the response was replayed for a repeated Idempotency-Key."
       schema: { type: string, const: "true" }
@@ -5956,6 +6266,12 @@ components:
       name: id
       in: path
       required: true
+      schema: { type: string, format: uuid }
+    UploadID:
+      name: upload_id
+      in: path
+      required: true
+      description: The `upload_id` that `POST /v1/users/{id}/uploads` returned.
       schema: { type: string, format: uuid }
     FHIRPatientID:
       name: patient_id
@@ -6133,6 +6449,11 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     TooManyRequests:
       description: Too many requests of this kind are queued; wait for them to finish.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UploadGone:
+      description: The upload is cancelled, expired or rejected; start a new one.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -7016,6 +7337,116 @@ components:
               type: [string, "null"]
               format: date-time
               description: When the user's last record landed; null before the first.
+
+    CreateUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [source, size, sha256]
+      properties:
+        source:
+          type: string
+          enum: [apple_health_export]
+          description: What the file is. `apple_health_export` is the export.zip of the Health app.
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The size of the file in bytes.
+        sha256:
+          type: string
+          pattern: "^[0-9a-fA-F]{64}$"
+          description: The SHA-256 of the whole file, in hex.
+
+    Upload:
+      type: object
+      required: [upload_id, user_id, source, size, sha256, chunk_size, received_bytes, status, import_id, created_at, expires_at]
+      properties:
+        upload_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        source: { type: string, enum: [apple_health_export] }
+        size: { type: integer, format: int64 }
+        sha256: { type: string, description: The declared SHA-256 in lower case hex. }
+        chunk_size:
+          type: integer
+          description: The size of every chunk but the last (8 MiB on a default instance).
+        received_bytes:
+          type: integer
+          format: int64
+          description: How many bytes arrived; the next chunk starts there.
+        status:
+          type: string
+          enum: [open, completed, cancelled, expired, rejected]
+          description: |
+            `open` takes chunks; `completed` has an import (`import_id`); `rejected` did not
+            match its sha256; `cancelled` and `expired` were left. Only `open` takes chunks.
+        import_id:
+          type: [string, "null"]
+          format: uuid
+          description: The import started by complete.
+        created_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: When an unfinished upload expires; each chunk moves it on.
+
+    Import:
+      type: object
+      required: [import_id, upload_id, user_id, source, state, progress, records_read, lines, parts_stored,
+        parts_duplicate, counts, skipped, invalid, error_code, error, created_at, started_at, finished_at]
+      properties:
+        import_id: { type: string, format: uuid }
+        upload_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        source: { type: string, enum: [apple_health_export] }
+        state:
+          type: string
+          enum: [queued, running, done, failed]
+        progress:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: The share of export.xml read; 1 once done.
+        records_read: { type: integer, format: int64, description: Records of the export read so far. }
+        lines:
+          type: integer
+          format: int64
+          description: Lines stored so far (samples, workouts, route points and the like).
+        parts_stored:
+          type: integer
+          description: Parts stored, duplicates included.
+        parts_duplicate:
+          type: integer
+          description: Of those, parts the server already held (an export imported before).
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+          description: Lines stored by HealthKit type identifier.
+        skipped:
+          type: object
+          additionalProperties: { type: integer }
+          description: Records of a type Open Health Sync does not store, by type. Filled at the end.
+        invalid:
+          type: object
+          additionalProperties: { type: integer }
+          description: Records that could not be read, by type. Filled at the end.
+        error_code:
+          type: [string, "null"]
+          enum: [not_a_zip, no_export_xml, unreadable_export, provider_off, user_deleted, provider_erasing,
+            batch_conflict, cancelled, internal_error, null]
+          description: |
+            Why a failed import failed. `not_a_zip`, `no_export_xml` and `unreadable_export`:
+            the file is not a whole Apple Health export, export again. `provider_off`: Apple
+            Health is turned off for the tenant. `user_deleted`: the user was deleted.
+            `provider_erasing`: the user's Apple Health data is being deleted, import again
+            once it is done. `batch_conflict`: part of the export was stored before with other
+            content. `cancelled`: `DELETE /v1/uploads/{upload_id}`. `internal_error`: the
+            server failed three times; the data already stored is kept, upload again later.
+        error:
+          type: [string, "null"]
+          description: A sentence for a person, for the error code.
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
 
     DeletionJob:
       type: object

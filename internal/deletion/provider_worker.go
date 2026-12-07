@@ -63,6 +63,12 @@ var keptTables = map[string]bool{
 	"ohs_sync.source_priorities": true,
 	"ohs_sync.shares":            true,
 	"ohs_sync.share_accesses":    true,
+	// Upload sessions and import jobs are the user's, not a provider's: an
+	// import running into an erasure fails (collect.ErrErasing), and the
+	// chunks of an upload go when it ends or expires.
+	"ohs_sync.uploads":       true,
+	"ohs_sync.upload_chunks": true,
+	"ohs_sync.imports":       true,
 }
 
 // providerFilter narrows the delete of some provider tables. A connection is

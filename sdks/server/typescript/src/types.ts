@@ -721,6 +721,77 @@ export interface UserListItem {
   last_data_at: string | null;
 }
 
+export interface CreateUploadRequest {
+  /** What the file is. `apple_health_export` is the export.zip of the Health app. */
+  source: "apple_health_export";
+  /** The size of the file in bytes. */
+  size: number;
+  /** The SHA-256 of the whole file, in hex. */
+  sha256: string;
+}
+
+export interface Upload {
+  upload_id: string;
+  user_id: string;
+  source: "apple_health_export";
+  size: number;
+  /** The declared SHA-256 in lower case hex. */
+  sha256: string;
+  /** The size of every chunk but the last (8 MiB on a default instance). */
+  chunk_size: number;
+  /** How many bytes arrived; the next chunk starts there. */
+  received_bytes: number;
+  /**
+   * `open` takes chunks; `completed` has an import (`import_id`); `rejected` did not
+   * match its sha256; `cancelled` and `expired` were left. Only `open` takes chunks.
+   */
+  status: "open" | "completed" | "cancelled" | "expired" | "rejected";
+  /** The import started by complete. */
+  import_id: string | null;
+  created_at: string;
+  /** When an unfinished upload expires; each chunk moves it on. */
+  expires_at: string;
+}
+
+export interface Import {
+  import_id: string;
+  upload_id: string;
+  user_id: string;
+  source: "apple_health_export";
+  state: "queued" | "running" | "done" | "failed";
+  /** The share of export.xml read; 1 once done. */
+  progress: number;
+  /** Records of the export read so far. */
+  records_read: number;
+  /** Lines stored so far (samples, workouts, route points and the like). */
+  lines: number;
+  /** Parts stored, duplicates included. */
+  parts_stored: number;
+  /** Of those, parts the server already held (an export imported before). */
+  parts_duplicate: number;
+  /** Lines stored by HealthKit type identifier. */
+  counts: Record<string, number>;
+  /** Records of a type Open Health Sync does not store, by type. Filled at the end. */
+  skipped: Record<string, number>;
+  /** Records that could not be read, by type. Filled at the end. */
+  invalid: Record<string, number>;
+  /**
+   * Why a failed import failed. `not_a_zip`, `no_export_xml` and `unreadable_export`:
+   * the file is not a whole Apple Health export, export again. `provider_off`: Apple
+   * Health is turned off for the tenant. `user_deleted`: the user was deleted.
+   * `provider_erasing`: the user's Apple Health data is being deleted, import again
+   * once it is done. `batch_conflict`: part of the export was stored before with other
+   * content. `cancelled`: `DELETE /v1/uploads/{upload_id}`. `internal_error`: the
+   * server failed three times; the data already stored is kept, upload again later.
+   */
+  error_code: "not_a_zip" | "no_export_xml" | "unreadable_export" | "provider_off" | "user_deleted" | "provider_erasing" | "batch_conflict" | "cancelled" | "internal_error" | null;
+  /** A sentence for a person, for the error code. */
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
 export interface DeletionJob {
   job_id: string;
   user_id: string;
