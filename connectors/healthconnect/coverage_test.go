@@ -103,6 +103,23 @@ func TestMapInstantErrors(t *testing.T) {
 	_, err = New().Map(connector.RawRecord{UserID: testUser, Fields: badTime})
 	require.ErrorContains(t, err, `unreadable time "2026-05-04 06:30"`)
 
+	for _, zero := range []string{"0001-01-01T00:00:00Z", "0000-12-31T23:00:00-01:00"} {
+		zeroTime := instantLine("Weight", "weightKilograms", 70, "")
+		zeroTime["time"] = zero
+		_, err = New().Map(connector.RawRecord{UserID: testUser, Fields: zeroTime})
+		require.ErrorContains(t, err, "zero time", zero)
+	}
+
+	series := map[string]any{
+		"recordType": "HeartRate",
+		"metadata":   map[string]any{"id": "hr-0"},
+		"startTime":  "2026-05-04T06:00:00Z",
+		"endTime":    "2026-05-04T06:01:00Z",
+		"samples":    []any{map[string]any{"time": "0001-01-01T00:00:00Z", "beatsPerMinute": 60}},
+	}
+	_, err = New().Map(connector.RawRecord{UserID: testUser, Fields: series})
+	require.ErrorContains(t, err, "zero time")
+
 	_, err = New().Map(connector.RawRecord{UserID: testUser, Fields: map[string]any{"recordType": "Steps", "count": "many"}})
 	require.ErrorContains(t, err, "health_connect:")
 }

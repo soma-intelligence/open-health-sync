@@ -672,6 +672,11 @@ func parseTime(s string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("unreadable time %q", s)
 	}
+	// "0001-01-01T00:00:00Z" and its offset spellings parse to Go's zero
+	// instant, which would leave a sample with no start date.
+	if t.IsZero() {
+		return time.Time{}, fmt.Errorf("zero time %q", s)
+	}
 	return t.UTC(), nil
 }
 
