@@ -281,6 +281,8 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- A Health Connect line whose time is Go's zero instant (`0001-01-01T00:00:00Z`) is refused by the
+  mapper as a zero time instead of leaving it as a sample with no start date (#281).
 - A Health Connect record that its app deletes and inserts again is stored again. Health Connect gives
   it its old id (the Fitbit app rewrites sleep sessions this way), and the tombstone of the first
   deletion held back every later copy. A tombstone now carries the time its deletion was captured,
