@@ -10,12 +10,23 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.Instant
 
+/** One change of a [HealthConnectChanges] page. */
+public sealed interface HealthConnectChange {
+    /** A record added or edited. */
+    public class Upsert(public val record: Record) : HealthConnectChange
+
+    /** A record deleted. */
+    public class Deletion(public val recordId: String) : HealthConnectChange
+}
+
 /** One page of the changes since a token. */
 public class HealthConnectChanges(
-    /** The records added or edited, in the order Health Connect reports them. */
-    public val upserted: List<Record>,
-    /** The ids of the records deleted. */
-    public val deletedIds: List<String>,
+    /**
+     * The changes in the order Health Connect reports them. A record deleted and written again
+     * with the same id shows up as a [HealthConnectChange.Deletion] followed by a
+     * [HealthConnectChange.Upsert], so the order says which one is the last.
+     */
+    public val changes: List<HealthConnectChange>,
     /** The token to ask the next page with, and to keep once [hasMore] is false. */
     public val nextToken: String,
     public val hasMore: Boolean,
@@ -24,7 +35,29 @@ public class HealthConnectChanges(
      * The other fields are then meaningless: get a new token and read a time window again.
      */
     public val tokenExpired: Boolean = false,
-)
+) {
+    /** A page whose records were all changed after its deletions. */
+    public constructor(
+        upserted: List<Record>,
+        deletedIds: List<String>,
+        nextToken: String,
+        hasMore: Boolean,
+        tokenExpired: Boolean = false,
+    ) : this(
+        upserted.map { HealthConnectChange.Upsert(it) } + deletedIds.map { HealthConnectChange.Deletion(it) },
+        nextToken,
+        hasMore,
+        tokenExpired,
+    )
+
+    /** The records added or edited, in the order Health Connect reports them. */
+    public val upserted: List<Record>
+        get() = changes.mapNotNull { (it as? HealthConnectChange.Upsert)?.record }
+
+    /** The ids of the records deleted. */
+    public val deletedIds: List<String>
+        get() = changes.mapNotNull { (it as? HealthConnectChange.Deletion)?.recordId }
+}
 
 /** One page of a time window read. */
 public class HealthConnectPage(
@@ -74,15 +107,14 @@ public class ClientHealthConnectReader(
         if (res.changesTokenExpired) {
             return HealthConnectChanges(emptyList(), emptyList(), token, hasMore = false, tokenExpired = true)
         }
-        val upserted = ArrayList<Record>()
-        val deleted = ArrayList<String>()
-        for (change in res.changes) {
+        val changes = res.changes.mapNotNull { change ->
             when (change) {
-                is UpsertionChange -> upserted += change.record
-                is DeletionChange -> deleted += change.recordId
+                is UpsertionChange -> HealthConnectChange.Upsert(change.record)
+                is DeletionChange -> HealthConnectChange.Deletion(change.recordId)
+                else -> null
             }
         }
-        return HealthConnectChanges(upserted, deleted, res.nextChangesToken, res.hasMore)
+        return HealthConnectChanges(changes, res.nextChangesToken, res.hasMore)
     }
 
     override suspend fun read(type: HealthConnectRecordType, start: Instant, pageToken: String?): HealthConnectPage {

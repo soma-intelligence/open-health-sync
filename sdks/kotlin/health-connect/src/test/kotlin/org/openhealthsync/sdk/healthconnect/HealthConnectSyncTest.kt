@@ -167,6 +167,44 @@ class HealthConnectSyncTest {
     }
 
     @Test
+    fun theLastChangePerIdWinsInOneRun() = runTest {
+        val h = Harness()
+        h.tokens.setToken("Steps", "t0")
+        // st-5 is deleted then written again, across two pages; st-6 is written then deleted;
+        // st-7 is deleted, written again, then deleted again.
+        h.reader.changesByToken["t0"] = HealthConnectChanges(
+            listOf(
+                HealthConnectChange.Deletion("st-5"),
+                HealthConnectChange.Upsert(steps("st-6")),
+                HealthConnectChange.Deletion("st-7"),
+            ),
+            "t1",
+            hasMore = true,
+        )
+        h.reader.changesByToken["t1"] = HealthConnectChanges(
+            listOf(
+                HealthConnectChange.Upsert(steps("st-5")),
+                HealthConnectChange.Deletion("st-6"),
+                HealthConnectChange.Upsert(steps("st-7")),
+                HealthConnectChange.Deletion("st-7"),
+            ),
+            "t2",
+            hasMore = false,
+        )
+        val report = h.sync.sync(setOf(STEPS))
+
+        assertEquals("t2", h.tokens.token("Steps"))
+        assertEquals(mapOf("Steps" to 2), report.deletionsByType)
+        val deletions = h.uploader.stored.single { it.type == "Deletion" }
+        assertEquals(
+            listOf("st-6", "st-7"),
+            linesOf(deletions).map { it.getValue("recordId").jsonPrimitive.content },
+        )
+        val records = h.uploader.stored.filter { it.type == "Steps" }.flatMap(::linesOf)
+        assertTrue(records.any { it.getValue("metadata").jsonObject.getValue("id").jsonPrimitive.content == "st-5" })
+    }
+
+    @Test
     fun anExpiredTokenIsReplacedAndTheWindowReadAgain() = runTest {
         val h = Harness(HealthConnectSyncOptions(expiredTokenWindow = Duration.ofDays(7), zone = ZoneId.of("UTC")))
         h.tokens.setToken("Steps", "old")
