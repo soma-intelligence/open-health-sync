@@ -283,6 +283,11 @@ release may change the API, the configuration or the database schema.
 
 - A Health Connect line whose time is Go's zero instant (`0001-01-01T00:00:00Z`) is refused by the
   mapper as a zero time instead of leaving it as a sample with no start date (#281).
+- Kotlin SDK: a Health Connect record deleted and written again with the same id between two syncs is
+  stored. The changes run kept the deletion and the record apart and sent both in one upload, where the
+  deletion won. The last change per id in a run now wins: a record written again cancels its deletion,
+  and a record deleted after it was written is still deleted. `HealthConnectChanges` gains `changes`,
+  the page in Health Connect's order (#312).
 - A Health Connect record that its app deletes and inserts again is stored again. Health Connect gives
   it its old id (the Fitbit app rewrites sleep sessions this way), and the tombstone of the first
   deletion held back every later copy. A tombstone now carries the time its deletion was captured,

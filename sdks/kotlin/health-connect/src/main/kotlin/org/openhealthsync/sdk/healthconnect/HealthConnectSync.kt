@@ -224,23 +224,42 @@ public class HealthConnectSync(
             round.commit(fresh)
             return
         }
+        // A deletion and a record written again with the same id reach the server in one
+        // upload, with one capture time, so the server cannot tell which came last. The last
+        // change per id wins here: deletions wait until the token is saved, and a record written
+        // again after its deletion cancels it. A record deleted after it was written keeps its
+        // deletion, which the server applies over the record.
+        val deleted = LinkedHashSet<String>()
+        suspend fun commit(token: String) {
+            for (id in deleted) round.addDeletion(id)
+            deleted.clear()
+            round.commit(token)
+        }
         while (true) {
             val page = reader.changes(token)
             if (page.tokenExpired) {
                 val fresh = reader.changesToken(type)
                 report.expiredTokenTypes += type
+                deleted.clear()
                 readWindow(round, options.expiredTokenWindow)
                 round.commit(fresh)
                 return
             }
-            for (record in page.upserted) round.add(record)
-            for (id in page.deletedIds) round.addDeletion(id)
+            for (change in page.changes) {
+                when (change) {
+                    is HealthConnectChange.Upsert -> {
+                        deleted.remove(change.record.metadata.id)
+                        round.add(change.record)
+                    }
+                    is HealthConnectChange.Deletion -> if (change.recordId.isNotEmpty()) deleted += change.recordId
+                }
+            }
             token = page.nextToken
             if (!page.hasMore) {
-                round.commit(token)
+                commit(token)
                 return
             }
-            if (round.builder.bufferedBytes >= options.maxBufferedBytes) round.commit(token)
+            if (round.builder.bufferedBytes >= options.maxBufferedBytes) commit(token)
         }
     }
 
