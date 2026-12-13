@@ -8,7 +8,7 @@
 # run scripts/image-without-buildx.sh instead.
 # The build stage always runs on the build machine and cross-compiles with Go,
 # so arm64 images need no emulation.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
