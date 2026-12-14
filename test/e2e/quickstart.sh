@@ -138,6 +138,7 @@ head -n 1 "$E2E_WORK/export/samples.csv" | grep -q '^id,type,value' && ok "expor
   fail "samples.csv header: $(head -n 1 "$E2E_WORK/export/samples.csv")"
 recipe ai-agent "claude mcp add --transport http open-health-sync http://localhost:$OHS_E2E_PORT/mcp"
 recipe training-load "7 days to" -weeks "$((SINCE / 7 + 1))"
+recipe step-streak "^Longest streak (days): 2$" -days "$SINCE" -goal 1
 # The fixture has no blood pressure: the recipe says so and exits 1.
 if out=$(OHS_ENV_FILE="$ENV_FILE" "$E2E_WORK/recipes/bp-log" -days "$SINCE" 2>&1); then
   fail "bp-log exits 0 without data: $out"
