@@ -59,8 +59,8 @@ healthcheck is `ohs doctor --quick` (database and raw store).
 ### Port, and a second install
 
 The API is published on host port 8080 of `127.0.0.1`, so only this machine reaches it: other
-machines go through a reverse proxy with TLS (see below), or set `OHS_HTTP_BIND=0.0.0.0` in
-`.env` to publish plain http on every interface. Set `OHS_HTTP_PORT` in `.env` to use another port, and
+machines go through a [reverse proxy with TLS](#reverse-proxy), or set
+`OHS_HTTP_BIND=0.0.0.0` in `.env` to publish plain http on every interface. Set `OHS_HTTP_PORT` in `.env` to use another port, and
 set `OHS_PUBLIC_URL` to match: `ohs doctor` cannot tell when they disagree, and OAuth callbacks
 use `OHS_PUBLIC_URL`.
 
@@ -357,6 +357,51 @@ Put a reverse proxy with TLS in front of port 8080; the bearer secrets travel in
 
 ### Reverse proxy
 
+Run Caddy on the same host as Docker Compose (this example was tested with Caddy 2.11.9). Keep the default loopback binding
+(`127.0.0.1:8080`), point your public hostname at the host, and allow incoming TCP traffic on
+ports 80 and 443 so Caddy can obtain a certificate and redirect HTTP to HTTPS.
+
+Set the public HTTPS base URL in the repository root's `.env`:
+
+```dotenv
+OHS_PUBLIC_URL=https://ohs.example.org
+```
+
+Use that hostname in your Caddyfile. Caddy terminates TLS and forwards requests to OHS over
+loopback. The body limit is 67,108,864 bytes (64 MiB), the maximum size of one upload part.
+
+```caddyfile
+ohs.example.org {
+	request_body {
+		max_size 67108864
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+For [MCP](mcp.md), connect remote clients to `https://ohs.example.org/mcp`. The `ohs mcp`
+bridge uses `OHS_PUBLIC_URL` as its default base URL and appends `/mcp`. Set the same base URL
+in the bridge's environment if you run it separately. OHS also builds the OAuth redirect URLs
+from this setting. Register `https://ohs.example.org/oauth/<slug>/callback` with each OAuth
+provider, using its connector slug.
+
+Caddy sends the client address in `X-Forwarded-For`. Set `OHS_TRUSTED_PROXIES` in `.env`
+to the proxy address **as seen by OHS** so [rate limits](#rate-limits) count each client
+separately. For a host proxy reaching the bundled Compose service through its published port,
+this is typically the Docker bridge gateway. Find it with:
+
+```sh
+docker network inspect ohs_default --format '{{range .IPAM.Config}}{{println .Gateway}}{{end}}'
+```
+
+For example, if the gateway is `172.18.0.1`, set `OHS_TRUSTED_PROXIES=172.18.0.1`.
+If OHS runs directly on the host and Caddy connects over IPv4 loopback, use `127.0.0.1`.
+
+Apply the `.env` changes with `docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait`.
+After loading the Caddyfile, check `curl -fsS https://ohs.example.org/healthz`.
+On the API listener, `/metrics` returns 403 unless you configure `OHS_METRICS_TOKEN` and
+the scraper supplies it, so Caddy can forward the route as-is. See [Metrics](#metrics).
+
 [`deploy/Caddyfile`](../deploy/Caddyfile) is a working Caddy configuration with automatic TLS:
 every path of the host goes to `ohs`. When the same host serves other pages too (a sign-in
 portal, a landing page), name the routes of `ohs` first and send only the rest elsewhere, as its
@@ -364,8 +409,6 @@ second, commented example does: `/healthz`, `/readyz`, `/openapi.yaml`, `/metric
 `/mcp`, `/oauth/*`, `/inbound/*`, `/connect`, `/connect/*`, `/shl/*` and `/console`. A
 catch-all redirect placed before them answers `/healthz` and `/readyz` with a 302, which an
 uptime monitor or a load balancer reads as down (and breaks the provider callbacks the same way).
-Check from outside with `curl -i https://health.example.org/healthz`: the answer is `200` and
-`ok`, with no `Location` header.
 
 The file also adds the usual security headers to every response: `Strict-Transport-Security`
 (one year; without `includeSubDomains`, which you add only when every subdomain serves https),
@@ -419,16 +462,7 @@ anything but a loopback address and `OHS_TRUSTED_PROXIES` is empty.
 
 The client address is the TCP peer. Behind a reverse proxy every request comes from the proxy,
 so list the proxy in `OHS_TRUSTED_PROXIES`: for a request from one of those addresses, the
-client is the rightmost `X-Forwarded-For` entry that is not itself a trusted proxy. The header
-is ignored from any other peer, so a client cannot pick its own address. With the bundled
-compose file and a proxy on the host in front of the published port 8080, requests reach the
-container from the Docker bridge gateway. Make sure the proxy appends the address it received
-the request from to `X-Forwarded-For` (most do by default), then trust the bridge networks:
-
-```
-# .env
-OHS_TRUSTED_PROXIES=172.16.0.0/12
-```
+client is the rightmost `X-Forwarded-For` entry that is not itself a trusted proxy. OHS ignores the header from any other peer, so a client cannot pick its own address. See [Reverse proxy](#reverse-proxy) for the Docker Compose example.
 
 Name only addresses your proxies use: a trusted range that also holds clients lets them forge
 the header. Several `api` processes each keep their own buckets, so the limits add up across
