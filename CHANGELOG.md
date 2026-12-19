@@ -281,6 +281,10 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
+  `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
+  library advisories `govulncheck` reports for Go 1.26.11.
+
 - A Health Connect line whose time is Go's zero instant (`0001-01-01T00:00:00Z`) is refused by the
   mapper as a zero time instead of leaving it as a sample with no start date (#281).
 - A Health Connect record that its app deletes and inserts again is stored again. Health Connect gives
