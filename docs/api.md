@@ -143,7 +143,8 @@ instance behind a reverse proxy that compresses.
   unit of their quantity name, see [data-model.md](data-model.md).
 - **Lists** answer `{"data": [...], "next_cursor": "..." | null}`, oldest first. Pass
   `next_cursor` back as `cursor` until it is null. `limit` defaults to 100 and is at most 1000;
-  a larger value is a 400.
+  a larger value is a 400. The data lists that take `order` (see
+  [reading data](#reading-data)) answer newest first with `order=desc`.
 - **Time windows** (`start`, `end`) are half open: `start <= time < end`. Both take an RFC 3339
   time or a `YYYY-MM-DD` date (midnight UTC). `end` must not be before `start`.
 - **Errors** are RFC 9457 `application/problem+json`:
@@ -318,19 +319,19 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 
 | Resource | Filters | Ordered by |
 |---|---|---|
-| `samples` | `type` (required), `start`, `end`, `view` | `start_date` |
+| `samples` | `type` (required), `start`, `end`, `view`, `order` | `start_date` |
 | `samples/stats` (0.2.0 and later) | `type`, `start`, `end` (required), `interval`, `tz`, `provider`, `view` | interval, not paged |
-| `category-samples` | `type` (optional), `start`, `end`, `view` | `start_date` |
-| `sleep` | `start`, `end`, `view` | `bedtime_start` |
-| `sleep/{session_id}/phases` | `start`, `end` | `start_date` |
-| `workouts` | `type` (activity, optional), `start`, `end`, `view` | `start_date` |
-| `workouts/{workout_id}/route` | `start`, `end` | `timestamp` |
-| `nutrition` | `start`, `end` | `start_date` |
-| `daily` | `start`, `end` (compared as dates), `view` | `date` |
+| `category-samples` | `type` (optional), `start`, `end`, `view`, `order` | `start_date` |
+| `sleep` | `start`, `end`, `view`, `order` | `bedtime_start` |
+| `sleep/{session_id}/phases` | `start`, `end`, `order` | `start_date` |
+| `workouts` | `type` (activity, optional), `start`, `end`, `view`, `order` | `start_date` |
+| `workouts/{workout_id}/route` | `start`, `end`, `order` | `timestamp` |
+| `nutrition` | `start`, `end`, `order` | `start_date` |
+| `daily` | `start`, `end` (compared as dates), `view`, `order` | `date` |
 | `rr-intervals` | `series_id`, `start`, `end` | `timestamp` (the beat) |
 | `hrv` | `series_id`, `start`, `end` (the series' first beat) | the series' first beat |
 | `menstrual-cycles` | `start`, `end` (compared as dates, on the cycle's start) | `start_date` |
-| `ecg` | `start`, `end` | `start_date`, metadata only ([ECG recordings](#ecg-recordings)) |
+| `ecg` | `start`, `end`, `order` | `start_date`, metadata only ([ECG recordings](#ecg-recordings)) |
 | `ecg/{ecg_id}` | none | one recording with its samples, not paged |
 | `labs` | `code`, `report`, `start`, `end` | `collected_at` ([lab results](#lab-results)) |
 | `labs/reports/{report_id}` | none | one lab report with its results, not paged |
@@ -338,6 +339,18 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 
 `view` is `merged` (the default) or `all`; see
 [the merged view](#several-sources-of-one-metric-the-merged-view).
+
+`order` is `asc` (the default, oldest first) or `desc` (newest first; records that share a time
+come by id, descending). The cursor follows the order, so keep the same `order` when you pass
+`next_cursor` back. The latest 8 workouts of November:
+
+```sh
+curl -s "$OHS/v1/users/$USER_ID/workouts?start=2026-11-01&end=2026-12-01&order=desc&limit=8" \
+  -H "Authorization: Bearer $KEY"
+```
+
+`menstrual-cycles` answers `order=desc` with a 400: cycles are derived oldest first.
+`rr-intervals` and `hrv` take no `order`.
 
 `samples` answers 400 when `type` is not a quantity type of the catalog (a typo such as
 `heartrate`), so a wrong name is not mistaken for missing data. The names are listed in

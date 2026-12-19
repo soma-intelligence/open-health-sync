@@ -319,6 +319,11 @@ export interface ListSamplesParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.sampleStats}. */
@@ -364,6 +369,11 @@ export interface ListCategorySamplesParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listSleep}. */
@@ -383,6 +393,11 @@ export interface ListSleepParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listSleepPhases}. */
@@ -394,6 +409,11 @@ export interface ListSleepPhasesParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listWorkouts}. */
@@ -415,6 +435,11 @@ export interface ListWorkoutsParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.getWorkoutRoute}. */
@@ -426,6 +451,11 @@ export interface GetWorkoutRouteParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listNutrition}. */
@@ -437,6 +467,11 @@ export interface ListNutritionParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listDaily}. */
@@ -456,6 +491,11 @@ export interface ListDailyParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listRRIntervals}. */
@@ -504,6 +544,11 @@ export interface ListECGRecordingsParams {
   /** The next_cursor of the previous page. */
   cursor?: string;
   limit?: number;
+  /**
+   * `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+   * id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+   */
+  order?: "asc" | "desc";
 }
 
 /** Query and header parameters of {@link OpenHealthSync.getCoverage}. */
@@ -1766,6 +1811,7 @@ export class OpenHealthSync {
         view: params.view,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -1839,6 +1885,7 @@ export class OpenHealthSync {
         view: params.view,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -1873,6 +1920,7 @@ export class OpenHealthSync {
         view: params.view,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -1907,6 +1955,7 @@ export class OpenHealthSync {
         end: params.end,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -1943,6 +1992,7 @@ export class OpenHealthSync {
         view: params.view,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -1977,6 +2027,7 @@ export class OpenHealthSync {
         end: params.end,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -2015,6 +2066,7 @@ export class OpenHealthSync {
         end: params.end,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -2054,6 +2106,7 @@ export class OpenHealthSync {
         view: params.view,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,
@@ -2213,6 +2266,7 @@ export class OpenHealthSync {
         end: params.end,
         cursor: params.cursor,
         limit: params.limit,
+        order: params.order,
       },
       expect: "json",
       options,

@@ -93,6 +93,9 @@ func MenstrualCycles(ctx context.Context, db Querier, tenantID, userID uuid.UUID
 	if err != nil {
 		return Page[MenstrualCycle]{}, err
 	}
+	if err := n.ascOnly("menstrual cycles"); err != nil {
+		return Page[MenstrualCycle]{}, err
+	}
 	if err := userExists(ctx, db, tenantID, userID); err != nil {
 		return Page[MenstrualCycle]{}, err
 	}
