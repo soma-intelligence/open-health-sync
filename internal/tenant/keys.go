@@ -84,17 +84,21 @@ const revokeTokensOfKey = `UPDATE ohs_core.user_tokens SET revoked_at = now()
 type TenantSummary struct {
 	Tenant
 	ActiveKeys int
+	// DeletingAt is when the tenant's deletion was asked; nil for a tenant
+	// in use.
+	DeletingAt *time.Time
 }
 
 // selectTenantSummary selects tenants with their count of active keys.
 const selectTenantSummary = `SELECT t.id, t.name, t.created_at, t.admin,
 	(SELECT count(*) FROM ohs_core.api_keys k WHERE k.tenant_id = t.id AND k.revoked_at IS NULL
-		AND (k.expires_at IS NULL OR k.expires_at > now()))
+		AND (k.expires_at IS NULL OR k.expires_at > now())),
+	t.deleting_at
 	FROM ohs_core.tenants t`
 
 func scanTenantSummary(r pgx.CollectableRow) (TenantSummary, error) {
 	var t TenantSummary
-	err := r.Scan(&t.ID, &t.Name, &t.CreatedAt, &t.Admin, &t.ActiveKeys)
+	err := r.Scan(&t.ID, &t.Name, &t.CreatedAt, &t.Admin, &t.ActiveKeys, &t.DeletingAt)
 	return t, err
 }
 
@@ -207,15 +211,15 @@ func (s *Store) createKey(ctx context.Context, tenantID uuid.UUID, o KeyOptions,
 		return "", APIKey{}, fmt.Errorf("tenant: begin: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockTenantInUse(ctx, tx, tenantID); err != nil {
+		return "", APIKey{}, err
+	}
 	k := APIKey{Name: name, Prefix: full[:keyPrefixLen]}
 	err = tx.QueryRow(ctx,
 		`INSERT INTO ohs_core.api_keys (tenant_id, key_prefix, key_hash, expires_at, scopes, name)
-		 SELECT id, $2, $3, $4::timestamptz, $5, nullif($6, '') FROM ohs_core.tenants WHERE id = $1
+		 VALUES ($1, $2, $3, $4::timestamptz, $5, nullif($6, ''))
 		 RETURNING id, created_at, expires_at, scopes`,
 		tenantID, k.Prefix, hash, o.ExpiresAt, scopes, name).Scan(&k.ID, &k.CreatedAt, &k.ExpiresAt, &k.Scopes)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", APIKey{}, ErrNotFound
-	}
 	if err != nil {
 		return "", APIKey{}, fmt.Errorf("tenant: create key: %w", err)
 	}

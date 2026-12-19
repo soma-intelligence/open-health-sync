@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -46,11 +47,23 @@ type adminTenantJSON struct {
 	CreatedAt time.Time `json:"created_at"`
 	// ActiveKeys counts the tenant's keys that are not revoked.
 	ActiveKeys int `json:"active_keys"`
+	// Status is active, or deleting while the deletion worker erases its
+	// users.
+	Status string `json:"status"`
 }
 
 func toAdminTenantJSON(t tenant.TenantSummary) adminTenantJSON {
-	return adminTenantJSON{ID: t.ID, Name: t.Name, Admin: t.Admin, CreatedAt: t.CreatedAt.UTC(), ActiveKeys: t.ActiveKeys}
+	status := "active"
+	if t.DeletingAt != nil {
+		status = string(tenant.TenantDeleting)
+	}
+	return adminTenantJSON{ID: t.ID, Name: t.Name, Admin: t.Admin, CreatedAt: t.CreatedAt.UTC(), ActiveKeys: t.ActiveKeys,
+		Status: status}
 }
+
+// tenantDeletingDetail is the 409 of a change asked in a tenant being
+// deleted.
+const tenantDeletingDetail = "the tenant is being deleted: nothing new is made in it"
 
 // createdTenantJSON is a new tenant with its first key, whose secret is in
 // this answer only.
@@ -88,6 +101,7 @@ func (s *server) mountAdminTenants(admin func(string, http.HandlerFunc)) {
 	// plaintext key to send it again.
 	admin("POST /v1/admin/tenants", s.createAdminTenant)
 	admin("GET /v1/admin/tenants/{tenant_id}", s.getAdminTenant)
+	admin("DELETE /v1/admin/tenants/{tenant_id}", s.deleteAdminTenant)
 	admin("GET /v1/admin/tenants/{tenant_id}/pipeline", s.getAdminTenantPipeline)
 	admin("GET /v1/admin/tenants/{tenant_id}/keys", s.listAdminTenantKeys)
 	admin("POST /v1/admin/tenants/{tenant_id}/keys", s.createAdminTenantKey)
@@ -278,6 +292,9 @@ func (s *server) createAdminTenantKey(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, tenant.ErrNotFound):
 		notFound(w, "tenant")
 		return
+	case errors.Is(err, tenant.ErrTenantDeleting):
+		problem(w, http.StatusConflict, tenantDeletingDetail)
+		return
 	case err != nil:
 		internalError(w, r, "api: create key", err)
 		return
@@ -323,6 +340,10 @@ func (s *server) createDemoUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if t.DeletingAt != nil {
+		problem(w, http.StatusConflict, tenantDeletingDetail)
+		return
+	}
 	var req demoUserRequest
 	if !decodeJSON(w, r, &req, true) {
 		return
@@ -355,6 +376,9 @@ func (s *server) createDemoUser(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, tenant.ErrNotFound):
 		notFound(w, "tenant")
 		return
+	case errors.Is(err, tenant.ErrTenantDeleting):
+		problem(w, http.StatusConflict, tenantDeletingDetail)
+		return
 	case errors.Is(err, tenant.ErrConflict), errors.Is(err, etl.ErrUserNotActive):
 		problem(w, http.StatusConflict, "the user with this external_ref is being deleted: pass another external_ref")
 		return
@@ -376,4 +400,93 @@ func (s *server) createDemoUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, status, demoUserJSON{User: toUserJSON(res.User), Days: days, RowsWritten: res.Written, Persona: persona.Name})
+}
+
+// tenantDeletionJSON is what DELETE /v1/admin/tenants/{tenant_id} did, or
+// would do in a dry run.
+type tenantDeletionJSON struct {
+	Tenant      adminTenantJSON `json:"tenant"`
+	Status      string          `json:"status"`
+	Users       int             `json:"users"`
+	Connections int             `json:"connections"`
+	RawFiles    int             `json:"raw_files"`
+	KeysRevoked int             `json:"keys_revoked"`
+}
+
+// queryBool reads an optional true or false query parameter.
+func queryBool(r *http.Request, name string) (bool, error) {
+	switch v := r.URL.Query().Get(name); v {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	}
+	return false, fmt.Errorf("%s must be true or false", name)
+}
+
+// deleteAdminTenant deletes a tenant (tenant.Store.DeleteTenant): 200 when
+// it is gone or for a dry run, 202 while the deletion worker erases its
+// users. The name is typed again in confirm.
+func (s *server) deleteAdminTenant(w http.ResponseWriter, r *http.Request) {
+	p, _ := auth.From(r.Context())
+	id, ok := pathTenantID(w, r)
+	if !ok {
+		return
+	}
+	dryRun, err := queryBool(r, "dry_run")
+	if err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	erase, err := queryBool(r, "erase_users")
+	if err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	// The event of the deleted tenant: what instrument records on the
+	// admin's own tenant, with the outcome known only once it is done.
+	ev := adminEvent(r, p, audit.TenantDelete, 0, nil)
+	got, err := s.d.Store.DeleteTenant(context.WithoutCancel(r.Context()), id, tenant.DeleteTenantOptions{
+		Confirm: r.URL.Query().Get("confirm"), EraseUsers: erase, DryRun: dryRun,
+		Protected: s.d.BootstrapTenant, Caller: p.Actor(), Event: ev,
+	})
+	switch {
+	case errors.Is(err, tenant.ErrNotFound):
+		notFound(w, "tenant")
+		return
+	case errors.Is(err, tenant.ErrConfirmName):
+		badRequest(w, "confirm must be the tenant's name, typed again")
+		return
+	case errors.Is(err, tenant.ErrTenantHasUsers):
+		problem(w, http.StatusConflict, "the tenant still has users: pass erase_users=true to erase them with it")
+		return
+	case errors.Is(err, tenant.ErrOwnTenant):
+		problem(w, http.StatusConflict, "this is the key's own tenant: delete it with a key of another instance admin tenant")
+		return
+	case errors.Is(err, tenant.ErrProtectedTenant):
+		problem(w, http.StatusConflict, "this is the OHS_BOOTSTRAP_TENANT tenant, made again at every start: it is never deleted")
+		return
+	case errors.Is(err, tenant.ErrLastTenant):
+		problem(w, http.StatusConflict, "this is the last tenant of the instance: it is never deleted")
+		return
+	case errors.Is(err, tenant.ErrLastAdmin):
+		problem(w, http.StatusConflict, "this is the last instance admin tenant: make another one admin first (ohs admin tenant admin)")
+		return
+	case err != nil:
+		internalError(w, r, "api: delete tenant", err)
+		return
+	}
+	sum := tenant.TenantSummary{Tenant: got.Tenant}
+	if got.Status == tenant.TenantDeleting || got.Status == tenant.TenantPlanned {
+		if sum, err = s.d.Store.GetTenantSummary(r.Context(), id); err != nil {
+			internalError(w, r, "api: delete tenant", err)
+			return
+		}
+	}
+	status := http.StatusOK
+	if got.Status == tenant.TenantDeleting {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, tenantDeletionJSON{Tenant: toAdminTenantJSON(sum), Status: string(got.Status),
+		Users: got.Users, Connections: got.Connections, RawFiles: got.RawFiles, KeysRevoked: got.KeysRevoked})
 }

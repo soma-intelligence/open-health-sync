@@ -363,6 +363,9 @@ func (s *Store) CreateUserIn(ctx context.Context, tenantID uuid.UUID, externalRe
 		return User{}, fmt.Errorf("tenant: begin: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := lockTenantInUse(ctx, tx, tenantID); err != nil {
+		return User{}, err
+	}
 	row := tx.QueryRow(ctx,
 		`INSERT INTO ohs_core.end_users (tenant_id, external_ref, timezone, timezone_source)
 		 VALUES ($1, $2, $3, CASE WHEN $3::text IS NOT NULL THEN 'explicit' END)

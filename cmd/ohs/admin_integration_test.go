@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
@@ -291,4 +293,101 @@ func TestAdminTenantAdmin(t *testing.T) {
 	if err := run([]string{"admin", "tenant", "admin", "--tenant", "nope"}, io.Discard); err == nil {
 		t.Fatal("a malformed id is refused")
 	}
+}
+
+// tenant delete: a dry run counts, the name is typed again, a tenant with
+// users needs --erase-users and is then left to the deletion worker, and
+// the bootstrap tenant and the last admin are refused.
+func TestAdminTenantDelete(t *testing.T) {
+	url := db.TestDB(t)
+	t.Setenv("OHS_DATABASE_URL", url)
+	t.Setenv("OHS_BOOTSTRAP_TENANT", "Boot")
+	idOf := regexp.MustCompile(`id ([0-9a-f-]{36})`)
+	create := func(name string) string {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := run([]string{"admin", "tenant", "create", "--name", name}, &buf); err != nil {
+			t.Fatal(err)
+		}
+		return idOf.FindStringSubmatch(buf.String())[1]
+	}
+	ops, blue, green, boot := create("Ops"), create("Team Blue"), create("Team Green"), create("Boot")
+
+	pool, err := db.Open(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	s := tenant.New(pool)
+	greenID := uuidOf(t, green)
+	if _, err := s.CreateUser(context.Background(), greenID, "g-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", green, "--dry-run"}, &buf); err != nil ||
+		!strings.Contains(buf.String(), "would remove 1 user(s)") {
+		t.Fatalf("dry run: %v %q", err, buf.String())
+	}
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", blue}, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "--confirm") {
+		t.Fatalf("no confirmation: %v", err)
+	}
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", blue, "--confirm", "Team"}, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "name") {
+		t.Fatalf("wrong confirmation: %v", err)
+	}
+	buf.Reset()
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", blue, "--confirm", "Team Blue"}, &buf); err != nil ||
+		!strings.Contains(buf.String(), "deleted") {
+		t.Fatalf("delete: %v %q", err, buf.String())
+	}
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", green, "--confirm", "Team Green"}, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "--erase-users") {
+		t.Fatalf("users without --erase-users: %v", err)
+	}
+	buf.Reset()
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", green, "--confirm", "Team Green", "--erase-users"}, &buf); err != nil ||
+		!strings.Contains(buf.String(), "being deleted") {
+		t.Fatalf("delete with users: %v %q", err, buf.String())
+	}
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", boot, "--confirm", "Boot"}, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "OHS_BOOTSTRAP_TENANT") {
+		t.Fatalf("bootstrap tenant: %v", err)
+	}
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", ops, "--confirm", "Ops"}, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "last instance admin") {
+		t.Fatalf("last admin: %v", err)
+	}
+	if err := run([]string{"admin", "tenant", "delete", "--tenant", blue, "--confirm", "Team Blue"}, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "no tenant") {
+		t.Fatalf("gone: %v", err)
+	}
+
+	buf.Reset()
+	if err := run([]string{"admin", "tenant", "list"}, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), blue) {
+		t.Errorf("a deleted tenant is not listed: %q", buf.String())
+	}
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(line, green) && !strings.Contains(line, "deleting") {
+			t.Errorf("green is listed as deleting: %q", line)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM ohs_core.audit_events
+		WHERE action = 'tenant.delete' AND actor_id = 'ohs admin'`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("audit events: %d %v", n, err)
+	}
+}
+
+func uuidOf(t *testing.T, s string) uuid.UUID {
+	t.Helper()
+	id, err := uuid.Parse(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

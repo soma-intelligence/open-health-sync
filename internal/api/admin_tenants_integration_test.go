@@ -25,6 +25,7 @@ type adminTenant struct {
 	Admin      bool      `json:"admin"`
 	CreatedAt  time.Time `json:"created_at"`
 	ActiveKeys int       `json:"active_keys"`
+	Status     string    `json:"status"`
 }
 
 type createdTenant struct {
@@ -59,6 +60,7 @@ func TestAdminTenantsNeedAnAdminKey(t *testing.T) {
 		{"GET", "/v1/admin/tenants/" + b + "/keys", ""},
 		{"POST", "/v1/admin/tenants/" + b + "/keys", ""},
 		{"DELETE", "/v1/admin/tenants/" + b + "/keys/" + uuid.NewString(), ""},
+		{"DELETE", "/v1/admin/tenants/" + b + "?confirm=Other", ""},
 		{"POST", "/v1/admin/tenants/" + b + "/demo-user", `{"days":1}`},
 		{"GET", "/v1/admin/tenants/" + b + "/providers", ""},
 		{"PATCH", "/v1/admin/tenants/" + b + "/providers/apple_health", `{"enabled":false}`},
@@ -94,6 +96,7 @@ func TestAdminTenantsCreateListGet(t *testing.T) {
 	assert.Equal(t, "Team Blue", blue.Name, "trimmed")
 	assert.False(t, blue.Admin)
 	assert.Equal(t, 1, blue.ActiveKeys)
+	assert.Equal(t, "active", blue.Status)
 	assert.WithinDuration(t, time.Now(), blue.CreatedAt, time.Minute)
 	require.True(t, strings.HasPrefix(blue.Key.Key, "ohs_sk_"), blue.Key.Key)
 	assert.True(t, strings.HasPrefix(blue.Key.Key, blue.Key.Prefix))
@@ -103,7 +106,7 @@ func TestAdminTenantsCreateListGet(t *testing.T) {
 	assert.Nil(t, blue.Key.RevokedAt)
 	var raw map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(r.body, &raw))
-	assert.ElementsMatch(t, []string{"id", "name", "admin", "created_at", "active_keys", "key"}, keysOfAny(r.body))
+	assert.ElementsMatch(t, []string{"id", "name", "admin", "created_at", "active_keys", "status", "key"}, keysOfAny(r.body))
 	assert.ElementsMatch(t, []string{"id", "name", "prefix", "created_at", "last_used_at", "revoked_at", "expires_at", "scopes", "current", "key"},
 		keysOfAny(raw["key"]), "the key object of POST /v1/keys")
 
@@ -129,7 +132,7 @@ func TestAdminTenantsCreateListGet(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
 	r.json(t, &got)
 	assert.Equal(t, blue.adminTenant, got)
-	assert.ElementsMatch(t, []string{"id", "name", "admin", "created_at", "active_keys"}, keysOfAny(r.body))
+	assert.ElementsMatch(t, []string{"id", "name", "admin", "created_at", "active_keys", "status"}, keysOfAny(r.body))
 	for _, p := range []string{uuid.NewString(), "not-a-tenant"} {
 		r = e.do("GET", "/v1/admin/tenants/"+p, e.keyA, nil)
 		assert.Equal(t, http.StatusNotFound, r.code, p)

@@ -29,6 +29,7 @@ import (
 
 const adminUsage = "usage: ohs admin tenant create --name <name> [--admin] | tenant list | " +
 	"tenant admin --tenant <id> [--off] | " +
+	"tenant delete --tenant <id> [--confirm <name>] [--erase-users] [--dry-run] | " +
 	"key create --tenant <id> [--expires-at <time>] [--scopes <a,b>] | key list --tenant <id> | key revoke --tenant <id> --key <key or prefix> | " +
 	"personal setup [--person <name>] [--url <url>] | rekey [--batch <rows>]"
 
@@ -50,8 +51,8 @@ func runAdmin(rest []string, out io.Writer) error {
 	// Each command has its own flags: a flag another command takes is refused.
 	fs := flag.NewFlagSet("admin "+rest[0]+" "+rest[1], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var name, tenantFlag, key, person, publicURL, expiresAt, scopesFlag *string
-	var admin, off *bool
+	var name, tenantFlag, key, person, publicURL, expiresAt, scopesFlag, confirm *string
+	var admin, off, eraseUsers, dryRun *bool
 	cmd := rest[0] + " " + rest[1]
 	switch cmd {
 	case "personal setup":
@@ -63,6 +64,11 @@ func runAdmin(rest []string, out io.Writer) error {
 	case "tenant admin":
 		tenantFlag = fs.String("tenant", "", "tenant id")
 		off = fs.Bool("off", false, "clear the admin mark instead")
+	case "tenant delete":
+		tenantFlag = fs.String("tenant", "", "tenant id")
+		confirm = fs.String("confirm", "", "the tenant's name, typed again")
+		eraseUsers = fs.Bool("erase-users", false, "erase the tenant's users with it")
+		dryRun = fs.Bool("dry-run", false, "count what would go and change nothing")
 	case "tenant list":
 	case "key create":
 		tenantFlag = fs.String("tenant", "", "tenant id")
@@ -136,6 +142,22 @@ func runAdmin(rest []string, out io.Writer) error {
 			}
 			_, err = fmt.Fprintf(out, "tenant %s %s\n", id, state)
 			return err
+		}
+	case "tenant delete":
+		if *tenantFlag == "" {
+			return usageErr(adminUsage)
+		}
+		id, err := uuid.Parse(*tenantFlag)
+		if err != nil {
+			return fmt.Errorf("--tenant %q is not a tenant id (ohs admin tenant list shows them)", *tenantFlag)
+		}
+		if *confirm == "" && !*dryRun {
+			return errors.New("--confirm takes the tenant's name, typed again (ohs admin tenant list shows it); --dry-run shows what would go")
+		}
+		do = func(ctx context.Context, s *tenant.Store) error {
+			return deleteTenant(ctx, s, id, tenant.DeleteTenantOptions{Confirm: *confirm, EraseUsers: *eraseUsers,
+				DryRun: *dryRun, Protected: os.Getenv("OHS_BOOTSTRAP_TENANT"),
+				Event: audit.Event{ActorType: audit.Admin, ActorID: "ohs admin"}}, out)
 		}
 	case "personal setup":
 		if !personPattern.MatchString(*person) {
@@ -377,15 +399,55 @@ func listTenants(ctx context.Context, s *tenant.Store, out io.Writer) error {
 		return err
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tCREATED\tACTIVE KEYS\tADMIN")
+	fmt.Fprintln(w, "ID\tNAME\tCREATED\tACTIVE KEYS\tSTATUS\tADMIN")
 	for _, t := range ts {
 		admin := "-"
 		if t.Admin {
 			admin = "yes"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", t.ID, t.Name, t.CreatedAt.UTC().Format(time.RFC3339), t.ActiveKeys, admin)
+		status := "active"
+		if t.DeletingAt != nil {
+			status = "deleting"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", t.ID, t.Name, t.CreatedAt.UTC().Format(time.RFC3339), t.ActiveKeys,
+			status, admin)
 	}
 	return w.Flush()
+}
+
+// deleteTenant runs `ohs admin tenant delete` and says what it did, or in
+// a dry run what it would do.
+func deleteTenant(ctx context.Context, s *tenant.Store, id uuid.UUID, o tenant.DeleteTenantOptions, out io.Writer) error {
+	got, err := s.DeleteTenant(ctx, id, o)
+	switch {
+	case errors.Is(err, tenant.ErrNotFound):
+		return fmt.Errorf("no tenant with id %s", id)
+	case errors.Is(err, tenant.ErrConfirmName):
+		return errors.New("--confirm is not the tenant's name (ohs admin tenant list shows it)")
+	case errors.Is(err, tenant.ErrTenantHasUsers):
+		return fmt.Errorf("tenant %s still has users: add --erase-users to erase them with it (--dry-run counts them)", id)
+	case errors.Is(err, tenant.ErrProtectedTenant):
+		return errors.New("this is the OHS_BOOTSTRAP_TENANT tenant, made again at every start: it is never deleted")
+	case errors.Is(err, tenant.ErrLastTenant):
+		return errors.New("this is the last tenant of the instance: it is never deleted")
+	case errors.Is(err, tenant.ErrLastAdmin):
+		return errors.New("this is the last instance admin tenant: make another one admin first (ohs admin tenant admin --tenant <id>)")
+	case err != nil:
+		return err
+	}
+	counts := fmt.Sprintf("%d user(s), %d connection(s), %d raw file(s)", got.Users, got.Connections, got.RawFiles)
+	switch got.Status {
+	case tenant.TenantPlanned:
+		_, err = fmt.Fprintf(out, "tenant %s (id %s): deleting it would remove %s and revoke %d API key(s); nothing was changed\n",
+			got.Tenant.Name, id, counts, got.KeysRevoked)
+	case tenant.TenantDeleting:
+		_, err = fmt.Fprintf(out, "tenant %s (id %s) is being deleted: its keys are revoked and its %s are erased by the "+
+			"deletion worker of the running server; it leaves ohs admin tenant list once its last user is gone\n",
+			got.Tenant.Name, id, counts)
+	default:
+		_, err = fmt.Fprintf(out, "tenant %s (id %s) deleted, with %d API key(s)\n", got.Tenant.Name, id, got.KeysRevoked)
+	}
+	return err
 }
 
 func printKeys(out io.Writer, keys []tenant.APIKey) error {

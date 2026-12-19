@@ -457,6 +457,8 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			Version:                    Version,
 			// Non-empty mounts the first-run setup routes (/v1/setup).
 			SetupToken: cfg.SetupToken,
+			// The bootstrap tenant is never deleted over HTTP.
+			BootstrapTenant: cfg.BootstrapTenant,
 			// Zero (a Config not built by Load) means no rate limit.
 			RateLimitInbound:         api.RateLimit(cfg.RateLimitInbound),
 			RateLimitInboundProvider: api.RateLimit(cfg.RateLimitInboundProvider),

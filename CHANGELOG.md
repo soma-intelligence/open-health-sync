@@ -9,6 +9,15 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
+  `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
+  with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion
+  worker as `DELETE /v1/users/{id}` does, then the tenant goes. A dry run counts what would go. Refused for the
+  caller's own tenant, the `OHS_BOOTSTRAP_TENANT` tenant, the last tenant and the last instance admin. Recorded as
+  `tenant.delete` on the deleted tenant, an event that outlives it, and `tenant.erased` when the worker removes it.
+  Tenants gain `status` (`active` or `deleting`); `ohs admin tenant list` shows it. Migration `0060` adds
+  `ohs_core.tenants.deleting_at`.
+
 - `GET /v1/pipeline` answers `data`: the records the tenant has stored, the users and the providers with
   records, and when the last one landed, whatever the way in (a connection, an app upload, a demo seed). Each
   source has `records`, and a provider with records but no connection is listed for them.

@@ -55,6 +55,7 @@ routes.
 | `GET /v1/admin/tenants` | `{"data": [tenant, ...], "next_cursor": ...}`, oldest first, paged with `limit` (1 to 1000, default 100) and `cursor` like `GET /v1/users` |
 | `POST /v1/admin/tenants` | 201, a new tenant and its first key: body `{"name": "..."}` |
 | `GET /v1/admin/tenants/{tenant_id}` | One tenant |
+| `DELETE /v1/admin/tenants/{tenant_id}` | 200 or 202, the tenant deleted, with its users when `erase_users=true`; see [Delete a tenant](#delete-a-tenant) |
 | `GET /v1/admin/tenants/{tenant_id}/pipeline` | The tenant's pipeline, the answer its own key gets from `GET /v1/pipeline` |
 | `GET /v1/admin/tenants/{tenant_id}/keys` | `{"data": [key, ...]}`, the tenant's keys, revoked ones included, oldest first |
 | `POST /v1/admin/tenants/{tenant_id}/keys` | 201, a new key for the tenant |
@@ -75,9 +76,12 @@ A tenant is:
   "name": "Team Blue",
   "admin": false,
   "created_at": "2026-10-17T09:12:44.120511Z",
-  "active_keys": 1
+  "active_keys": 1,
+  "status": "active"
 }
 ```
+
+`status` is `active`, or `deleting` while the users of a tenant being deleted are erased.
 
 `active_keys` counts the keys that are neither revoked nor expired. A key is the object of
 `GET /v1/keys`: `id`, `prefix` (the first 12 characters, kept to tell keys apart), `created_at`,
@@ -372,6 +376,53 @@ these routes is recorded once, on that tenant, with the user: a second event the
 every request twice in one log. A request the tenant route refuses (400, 404 for a user, 409) is
 recorded with its status; one for an unknown tenant is recorded on the admin's tenant only.
 
+## Delete a tenant
+
+```sh
+# What would go, nothing changed:
+curl -s -X DELETE "$OHS/v1/admin/tenants/$TENANT?dry_run=true" -H "Authorization: Bearer $ADMIN_KEY"
+# The deletion, its name typed again; erase_users=true when it still has users:
+curl -s -X DELETE "$OHS/v1/admin/tenants/$TENANT?confirm=Team%20Blue&erase_users=true" \
+  -H "Authorization: Bearer $ADMIN_KEY"
+```
+
+```json
+{
+  "tenant": { "id": "...", "name": "Team Blue", "admin": false, "created_at": "...", "active_keys": 0, "status": "deleting" },
+  "status": "deleting",
+  "users": 12,
+  "connections": 9,
+  "raw_files": 4310,
+  "keys_revoked": 2
+}
+```
+
+- `confirm` is the tenant's name, exactly (400 otherwise). A dry run (`dry_run=true`) needs none:
+  it answers 200 with `status` `planned` and the counts, and changes nothing.
+- A tenant with no user goes at once, with its keys, webhooks and provider settings: 200,
+  `status` `deleted`.
+- A tenant with users is refused (409) unless `erase_users=true`. Then its keys are revoked, its
+  users are marked deleting and one deletion job per user is queued, in one transaction, and the
+  answer is 202, `status` `deleting`. The deletion worker erases each user as
+  `DELETE /v1/users/{id}` does (provider connections revoked, raw files, rows and vault keys
+  removed), then removes the tenant. Until then it is listed with `status` `deleting`, its data
+  can be read through the [tenant routes](#run-a-tenants-api), and nothing new is made in it: a
+  new user, key or demo data, or any change through the tenant routes, is a 409. Asking again
+  answers 202 and changes nothing.
+- Refused with 409: the tenant of the key making the call, the `OHS_BOOTSTRAP_TENANT` tenant
+  (made again at every start), the last tenant of the instance and the last instance admin
+  tenant. Tenants being deleted do not count as the one left. This keeps a tenant to manage the
+  instance and the [first-run setup](setup.md) closed.
+
+From a shell on the server, `ohs admin tenant delete --tenant <id> --confirm <name>
+[--erase-users] [--dry-run]` does the same, with the same safeguards.
+
+The deletion is recorded as `tenant.delete` on the admin's tenant, like any request, and on the
+deleted tenant, with its `name`, the `status` and the counts in `detail`; that event outlives the
+tenant. The worker adds `user.erased` for each user and `tenant.erased` when it removes the
+tenant. Deleting a tenant does not ask the providers to delete what they hold, as deleting a
+user does not.
+
 ## Retries
 
 `POST /v1/admin/tenants` and `POST .../keys` do not honour `Idempotency-Key`, like `POST /v1/keys`
@@ -382,7 +433,7 @@ route can be repeated as it is.
 ## Audit
 
 Each request is recorded in the admin tenant's [audit log](audit-log.md), like any request:
-`tenant.create`, `key.create`, `key.revoke`, `data.write` (the demo user), `tenant.provider` and
+`tenant.create`, `tenant.delete`, `key.create`, `key.revoke`, `data.write` (the demo user), `tenant.provider` and
 `tenant.provider_keys` for the changes, `config.read` for the reads of tenants, keys, pipelines and providers, the
 action of the tenant route for the [tenant routes](#run-a-tenants-api), with the `tenant_id` of
 the path in `detail`.
@@ -399,7 +450,7 @@ request through the tenant routes gets an event too, with the user of the path.
 
 ## Not here
 
-- Renaming or deleting a tenant.
+- Renaming a tenant.
 - Making a tenant an instance admin, or clearing the mark: `ohs admin tenant admin`.
 - The [admin console](console.md) shows the tenant of the key signed in, until an admin session
   switches tenant with `PUT /console/session/tenant` (body `{"tenant_id": "..."}`, a session of an
@@ -407,7 +458,7 @@ request through the tenant routes gets an event too, with the user of the path.
   route, not a bearer route: a request with a bearer key answers 401. The switch is recorded as
   `session.tenant`, see [audit-log.md](audit-log.md#console-sessions).
 - The server SDKs leave these routes out, as they do the provider settings; their types
-  (`AdminTenant`, `CreatedAdminTenant`, `DemoUser`, `AdminTenantProvider`,
+  (`AdminTenant`, `CreatedAdminTenant`, `TenantDeletion`, `DemoUser`, `AdminTenantProvider`,
   `AdminTenantProviderKeys`) are generated. The
   tenant routes answer the types of the routes of the same name.
 - The tenant routes not listed above (FHIR, Open mHealth, exports, the archive, consents,

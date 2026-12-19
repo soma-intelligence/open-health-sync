@@ -47,6 +47,7 @@ var skipped = map[string]string{
 
 	"listAdminTenants":              "the instance operator's tooling manages tenants, see docs/admin-api.md",
 	"createAdminTenant":             "the instance operator's tooling manages tenants, see docs/admin-api.md",
+	"deleteAdminTenant":             "the instance operator's tooling manages tenants, see docs/admin-api.md",
 	"getAdminTenant":                "the instance operator's tooling manages tenants, see docs/admin-api.md",
 	"getAdminTenantPipeline":        "the instance operator's tooling manages tenants, see docs/admin-api.md",
 	"listAdminTenantKeys":           "the instance operator's tooling manages tenants, see docs/admin-api.md",
