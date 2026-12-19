@@ -1,0 +1,23 @@
+[Unit]
+Description=Ephemeral GitHub Actions runner (one job per start)
+After=docker.service network-online.target tailscaled.service
+Wants=network-online.target
+Requires=docker.service
+RequiresMountsFor=/data
+
+[Service]
+User=runner
+Group=runner
+WorkingDirectory=/data/runner
+ExecStartPre=+/usr/local/lib/bench/runner-clean.sh
+ExecStartPre=+/usr/local/lib/bench/runner-mint.sh
+ExecStart=/usr/local/lib/bench/runner-start.sh
+TimeoutStartSec=600
+Restart=always
+RestartSec=5
+# A crash loop (GitHub down, App key revoked) backs off to one try every 10 min.
+RestartSteps=10
+RestartMaxDelaySec=10min
+
+[Install]
+WantedBy=multi-user.target
