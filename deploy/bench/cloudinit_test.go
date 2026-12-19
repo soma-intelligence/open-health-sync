@@ -19,12 +19,6 @@ type ciFile struct {
 	Permissions string `yaml:"permissions"`
 }
 
-type ciUser struct {
-	Name   string   `yaml:"name"`
-	Groups []string `yaml:"groups"`
-	Sudo   any      `yaml:"sudo"`
-}
-
 type ciConfig struct {
 	Groups     any      `yaml:"groups"`
 	Packages   []string `yaml:"packages"`
