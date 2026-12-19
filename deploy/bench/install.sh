@@ -27,13 +27,13 @@ else
   (cd "$src" && /usr/local/go/bin/go build -o "$bin_dir/bench-jitconfig" ./deploy/bench/jitconfig)
 fi
 
-for s in runner-clean.sh runner-mint.sh runner-start.sh; do
+for s in runner-clean.sh runner-mint.sh runner-start.sh job-started.sh; do
   install -m 0755 "$src/deploy/bench/runner/$s" "$lib_dir/$s"
 done
 install -m 0644 "$src/deploy/bench/runner/bench-runner.service" "$unit_dir/bench-runner.service"
 
 if [ "$test_mode" != 1 ]; then
-  chown root:root "$bin_dir/bench-jitconfig" "$lib_dir"/runner-*.sh "$unit_dir/bench-runner.service"
+  chown root:root "$bin_dir/bench-jitconfig" "$lib_dir"/runner-*.sh "$lib_dir/job-started.sh" "$unit_dir/bench-runner.service"
   systemctl daemon-reload
   systemctl enable bench-runner
 fi

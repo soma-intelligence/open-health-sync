@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Provisions the benchmark VM: resource group, network security group, the VM
-# itself (no public IP, no inbound rule) and a monthly budget alert. Safe to
-# rerun: each resource is created only when missing, and the budget PUT is
-# idempotent. It only creates and updates: nothing is removed or stopped.
+# Provisions the benchmark VM: resource group, network security group, a NAT
+# gateway (outbound only) on its own VNet and subnet, the VM itself (no public
+# IP, no inbound rule) and a monthly budget alert. Safe to rerun: each resource,
+# the budget included, is looked up first and created only when missing. It
+# only creates: nothing is updated, removed or stopped.
 #
 # Usage: provision.sh [--dry-run]
 #
@@ -14,6 +15,9 @@
 # Optional env (pinned defaults below):
 #   RUNNER_VERSION RUNNER_SHA256 GO_VERSION GO_SHA256
 #   REPO_REF      ref the VM builds root-run scripts from (default main)
+#   REPO_URL      repository the VM clones (default: the origin remote, as
+#                 https://github.com/<owner>/<repo>); <owner>/<repo> becomes
+#                 BENCH_REPO, the only repository the job-started hook accepts
 #   SSH_PUBKEY    admin public key (default ~/.ssh/vm07_ed25519.pub)
 #   AZ            az executable (default az; tests inject a fake)
 set -euo pipefail
@@ -31,6 +35,10 @@ REPO_REF="${REPO_REF:-main}"
 rg="rg-build-07"
 location="westus"
 nsg="nsg-wus-07"
+nat_ip="pip-nat-07"
+nat="nat-07"
+vnet="vnet-07"
+subnet="snet-07"
 vm="vm-wus-07"
 budget="budget-07"
 az_bin="${AZ:-az}"
@@ -55,8 +63,20 @@ die() {
 [ -n "${BUDGET_EMAIL:-}" ] || die "BUDGET_EMAIL is required"
 [ -f "$ssh_pubkey" ] || die "SSH public key not found at $ssh_pubkey (set SSH_PUBKEY)"
 
+# Repository URL, normalised to https://github.com/<owner>/<repo>.
+repo_url="${REPO_URL:-$(git -C "$here" remote get-url origin 2>/dev/null || true)}"
+repo_slug="$(printf '%s' "$repo_url" | sed -E 's#^(https://|ssh://git@|git@)github\.com[:/]##; s#\.git$##; s#/$##')"
+printf '%s' "$repo_slug" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
+  die "REPO_URL '$repo_url' is not a github.com repository URL"
+case "$repo_url" in
+  https://github.com/* | ssh://git@github.com/* | git@github.com:*) ;;
+  *) die "REPO_URL '$repo_url' is not a github.com repository URL" ;;
+esac
+REPO_SLUG="$repo_slug"
+REPO_URL="https://github.com/$repo_slug"
+
 # Values go through sed into the custom data: keep them to a safe alphabet.
-for v in TS_AUTHKEY RUNNER_VERSION RUNNER_SHA256 GO_VERSION GO_SHA256 REPO_REF; do
+for v in TS_AUTHKEY RUNNER_VERSION RUNNER_SHA256 GO_VERSION GO_SHA256 REPO_REF REPO_SLUG; do
   printf '%s' "${!v}" | grep -Eq '^[A-Za-z0-9._/-]+$' || die "$v has characters outside A-Za-z0-9._/-"
 done
 
@@ -87,9 +107,18 @@ sed \
   -e "s|@@GO_VERSION@@|$GO_VERSION|g" \
   -e "s|@@GO_SHA256@@|$GO_SHA256|g" \
   -e "s|@@REPO_REF@@|$REPO_REF|g" \
+  -e "s|@@REPO_URL@@|$REPO_URL|g" \
+  -e "s|@@REPO_SLUG@@|$REPO_SLUG|g" \
   "$here/cloud-init.yaml" >"$custom_data"
 if grep -q '@@' "$custom_data"; then
   die "cloud-init.yaml has a placeholder this script does not fill"
+fi
+
+# Read-only, before any change (also in dry run): the budget URL needs it.
+sub="$("$az_bin" account show --query id -o tsv 2>/dev/null)" || sub=""
+if [ -z "$sub" ]; then
+  echo "provision: no Azure subscription selected (az login, then az account set)" >&2
+  exit 1
 fi
 
 if [ "$("$az_bin" group exists -n "$rg")" = false ]; then
@@ -100,21 +129,43 @@ if ! "$az_bin" network nsg show -g "$rg" -n "$nsg" >/dev/null 2>&1; then
   mutate network nsg create -g "$rg" -n "$nsg"
 fi
 
+# Outbound access: a new VNet has no default outbound access, and the VM has no
+# public IP. A NAT gateway on the subnet gives it one way out; its public IP
+# accepts no inbound connection.
+if ! "$az_bin" network public-ip show -g "$rg" -n "$nat_ip" >/dev/null 2>&1; then
+  mutate network public-ip create -g "$rg" -n "$nat_ip" -l "$location" --sku Standard --allocation-method Static
+fi
+
+if ! "$az_bin" network nat gateway show -g "$rg" -n "$nat" >/dev/null 2>&1; then
+  mutate network nat gateway create -g "$rg" -n "$nat" -l "$location" --public-ip-addresses "$nat_ip"
+fi
+
+if ! "$az_bin" network vnet show -g "$rg" -n "$vnet" >/dev/null 2>&1; then
+  mutate network vnet create -g "$rg" -n "$vnet" -l "$location" --address-prefixes 10.70.0.0/16
+fi
+
+if ! "$az_bin" network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$subnet" >/dev/null 2>&1; then
+  mutate network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$subnet" \
+    --address-prefixes 10.70.1.0/24 --network-security-group "$nsg" --nat-gateway "$nat"
+fi
+
 if ! "$az_bin" vm show -g "$rg" -n "$vm" >/dev/null 2>&1; then
   mutate vm create -g "$rg" -n "$vm" \
     --size Standard_D8as_v6 \
     --image Ubuntu2404 \
     --admin-username buildadmin \
     --ssh-key-values "$ssh_pubkey" \
+    --vnet-name "$vnet" \
+    --subnet "$subnet" \
     --public-ip-address "" \
     --nsg "$nsg" \
+    --disk-controller-type NVMe \
     --data-disk-sizes-gb 256 \
     --storage-sku Premium_LRS \
     --custom-data "$custom_data"
 fi
 
 # Budget: 300 per month, alert at 100 percent actual and forecasted spend.
-sub="$("$az_bin" account show --query id -o tsv 2>/dev/null || true)"
 start="$(date -u +%Y-%m-01)"
 end="$(date -u -d '+5 years' +%Y-%m-01 2>/dev/null || date -u -v+5y +%Y-%m-01)"
 notification() {
@@ -123,4 +174,7 @@ notification() {
 body="$(printf '{"properties":{"category":"Cost","amount":300,"timeGrain":"Monthly","timePeriod":{"startDate":"%sT00:00:00Z","endDate":"%sT00:00:00Z"},"notifications":{"actual100":%s,"forecasted100":%s}}}' \
   "$start" "$end" "$(notification Actual)" "$(notification Forecasted)")"
 url="https://management.azure.com/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Consumption/budgets/${budget}?api-version=2023-05-01"
-mutate rest --method put --url "$url" --body "$body"
+# Created once: a PUT on an existing budget would move its start date.
+if ! "$az_bin" rest --method get --url "$url" >/dev/null 2>&1; then
+  mutate rest --method put --url "$url" --body "$body"
+fi

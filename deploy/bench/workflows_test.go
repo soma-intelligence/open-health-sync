@@ -16,7 +16,9 @@ import (
 // RunsOnRouted is the one runs-on value a job that may use the VM can have.
 // The kill switch is the repository variable BENCH_RUNNER; only events whose
 // code is trusted (push, schedule, manual run, same-repository pull request)
-// reach the VM, everything else falls back to a GitHub-hosted runner.
+// are routed to the VM, everything else falls back to a GitHub-hosted runner.
+// This only routes: a fork controls the workflow file of its pull request.
+// The VM enforces trust with runner/job-started.sh.
 const RunsOnRouted = `${{ (vars.BENCH_RUNNER == 'on' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","linux","x64","bench"]') || 'ubuntu-24.04' }}`
 
 type job struct {
@@ -29,11 +31,21 @@ type workflow struct {
 	Jobs map[string]job `yaml:"jobs"`
 }
 
+// workflowsDir is where loadWorkflows looks; a test points it elsewhere.
+var workflowsDir = "../../.github/workflows"
+
 func loadWorkflows(t *testing.T) map[string]workflow {
 	t.Helper()
-	files, err := filepath.Glob("../../.github/workflows/*.yml")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no workflows found: %v", err)
+	var files []string
+	for _, ext := range []string{"*.yml", "*.yaml"} {
+		m, err := filepath.Glob(filepath.Join(workflowsDir, ext))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no workflows found in %s", workflowsDir)
 	}
 	out := map[string]workflow{}
 	for _, f := range files {
@@ -56,6 +68,25 @@ func runsOn(j job) string {
 		return s
 	}
 	return fmt.Sprint(j.RunsOn)
+}
+
+// suspectRunsOn reports whether a runs-on value could reach a self-hosted
+// runner other than through RunsOnRouted: any list or map (labels, group), or
+// a string that mentions self-hosted or bench. A job that calls a reusable
+// workflow has no runs-on (nil).
+func suspectRunsOn(v any) bool {
+	switch r := v.(type) {
+	case nil:
+		return false
+	case string:
+		if r == RunsOnRouted {
+			return false
+		}
+		l := strings.ToLower(r)
+		return strings.Contains(l, "self-hosted") || strings.Contains(l, "bench")
+	default:
+		return true
+	}
 }
 
 // triggers returns the event names of a workflow whatever the shape of "on".
@@ -89,11 +120,48 @@ func routedJobs(wfs map[string]workflow) []string {
 	return ids
 }
 
+func TestLoadWorkflowsReadsYAMLExtension(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sneaky.yaml"), []byte("on: push\njobs:\n  x:\n    runs-on: [self-hosted, bench]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := workflowsDir
+	workflowsDir = dir
+	defer func() { workflowsDir = old }()
+	if _, ok := loadWorkflows(t)["sneaky.yaml"]; !ok {
+		t.Error("a workflow with the .yaml extension is not checked")
+	}
+}
+
+func TestSuspectRunsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v    any
+		want bool
+	}{
+		{"hosted", "ubuntu-24.04", false},
+		{"matrix", "${{ matrix.os }}", false},
+		{"reusable workflow call", nil, false},
+		{"routed", RunsOnRouted, false},
+		{"self-hosted string", "self-hosted", true},
+		{"bench label string", "bench", true},
+		{"bench in an expression", "${{ github.event_name == 'push' && 'bench' || 'ubuntu-24.04' }}", true},
+		{"list", []any{"ubuntu-24.04"}, true},
+		{"self-hosted list", []any{"self-hosted", "linux"}, true},
+		{"group map", map[string]any{"group": "default"}, true},
+		{"labels map", map[string]any{"labels": "ubuntu-24.04"}, true},
+	} {
+		if got := suspectRunsOn(tc.v); got != tc.want {
+			t.Errorf("%s: suspectRunsOn(%v) = %v, want %v", tc.name, tc.v, got, tc.want)
+		}
+	}
+}
+
 func TestSelfHostedOnlyThroughRouting(t *testing.T) {
 	for name, w := range loadWorkflows(t) {
 		for id, j := range w.Jobs {
-			if strings.Contains(runsOn(j), "self-hosted") && runsOn(j) != RunsOnRouted {
-				t.Errorf("%s/%s uses self-hosted outside the routing expression", name, id)
+			if suspectRunsOn(j.RunsOn) {
+				t.Errorf("%s/%s: runs-on %v could reach a self-hosted runner outside the routing expression", name, id, j.RunsOn)
 			}
 		}
 	}

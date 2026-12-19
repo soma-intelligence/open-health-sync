@@ -3,6 +3,7 @@
 package bench
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -24,6 +25,7 @@ type ciUser struct {
 }
 
 type ciConfig struct {
+	Groups     any      `yaml:"groups"`
 	Packages   []string `yaml:"packages"`
 	Users      []any    `yaml:"users"`
 	WriteFiles []ciFile `yaml:"write_files"`
@@ -104,7 +106,7 @@ func TestCloudInitData(t *testing.T) {
 	if !strings.Contains(c.file(t, "/etc/docker/daemon.json"), `"data-root": "/data/docker"`) {
 		t.Fatal("daemon.json lacks data-root /data/docker")
 	}
-	for _, p := range []string{"docker.io", "docker-buildx", "docker-compose-v2", "git", "git-lfs", "jq", "curl", "iptables-persistent"} {
+	for _, p := range []string{"docker.io", "docker-buildx", "docker-compose-v2", "git", "git-lfs", "jq", "curl", "iptables-persistent", "make"} {
 		ok := false
 		for _, q := range c.Packages {
 			ok = ok || q == p
@@ -119,10 +121,65 @@ func TestCloudInitData(t *testing.T) {
 		}
 	}
 	rc := c.runcmd()
-	for _, want := range []string{"@@RUNNER_VERSION@@", "sha256sum -c", "@@RUNNER_SHA256@@", "chown -R runner"} {
+	for _, want := range []string{"@@RUNNER_VERSION@@", "sha256sum -c", "@@RUNNER_SHA256@@", "chown -R runner", "/data/runner/bin/installdependencies.sh"} {
 		if !strings.Contains(rc, want) {
 			t.Errorf("runcmd lacks %q", want)
 		}
+	}
+	if strings.Index(rc, "/data/runner/bin/installdependencies.sh") < strings.Index(rc, "tar -xzf /tmp/actions-runner.tar.gz") {
+		t.Error("installdependencies.sh runs before the runner is extracted")
+	}
+}
+
+// runcmd is one shell script: it must stop at the first failing step, and the
+// box must be reachable over Tailscale before anything else can fail.
+func TestRunCmdStopsOnError(t *testing.T) {
+	_, c := readCI(t)
+	if len(c.RunCmd) < 3 {
+		t.Fatalf("runcmd too short: %v", c.RunCmd)
+	}
+	if c.RunCmd[0] != "set -eu" {
+		t.Fatalf("runcmd[0] = %v, want \"set -eu\"", c.RunCmd[0])
+	}
+	if s, _ := c.RunCmd[1].(string); !strings.Contains(s, "https://tailscale.com/install.sh") {
+		t.Errorf("runcmd[1] = %v, want the Tailscale install", c.RunCmd[1])
+	}
+	rc := c.runcmd()
+	up := strings.Index(rc, "tailscale up")
+	if up < 0 || up > strings.Index(rc, "systemctl restart docker") {
+		t.Error("tailscale up must come before the docker restart")
+	}
+}
+
+func TestRunnerStartSetsJobStartedHook(t *testing.T) {
+	s := readFile(t, "runner/runner-start.sh")
+	want := "export ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/bench/job-started.sh"
+	i := strings.Index(s, want)
+	if i < 0 {
+		t.Fatalf("runner-start.sh lacks %q", want)
+	}
+	if e := strings.Index(s, "exec /data/runner/run.sh"); e < 0 || e < i {
+		t.Error("the hook variable must be exported before exec of the runner")
+	}
+}
+
+func TestHookEnvFromPlaceholder(t *testing.T) {
+	_, c := readCI(t)
+	var perm string
+	for _, f := range c.WriteFiles {
+		if f.Path == "/etc/bench/hook.env" {
+			perm = f.Permissions
+		}
+	}
+	if got := c.file(t, "/etc/bench/hook.env"); strings.TrimSpace(got) != "BENCH_REPO=@@REPO_SLUG@@" {
+		t.Errorf("hook.env = %q, want BENCH_REPO=@@REPO_SLUG@@", got)
+	}
+	if perm != "0644" {
+		t.Errorf("hook.env permissions = %q, want 0644 (the runner user reads it)", perm)
+	}
+	rc := c.runcmd()
+	if !strings.Contains(rc, "chmod 711 /etc/bench") || strings.Contains(rc, "chmod 700 /etc/bench") {
+		t.Error("/etc/bench must be 711: the runner reads hook.env by name, never lists the directory")
 	}
 }
 
@@ -157,6 +214,8 @@ func TestRunnerUnitMintsAsRoot(t *testing.T) {
 		"ExecStart=/usr/local/lib/bench/runner-start.sh",
 		"Restart=always",
 		"RestartSec=5",
+		"RestartSteps=10",
+		"RestartMaxDelaySec=10min",
 	} {
 		if !strings.Contains(u, want) {
 			t.Errorf("unit lacks %q", want)
@@ -195,13 +254,23 @@ func TestUsersNoSudo(t *testing.T) {
 		if m["lock_passwd"] != true {
 			t.Errorf("user %s password not locked", name)
 		}
-		groups, _ := m["groups"].(string)
-		if !strings.Contains(groups, "docker") {
-			t.Errorf("user %s not in docker group: %v", name, m["groups"])
+		// The docker group comes with the docker.io package, after users are
+		// created: membership is added in runcmd, not here.
+		if g, has := m["groups"]; has && strings.Contains(fmt.Sprint(g), "docker") {
+			t.Errorf("user %s gets docker in users:, which runs before the package exists", name)
 		}
 	}
 	if !seen["runner"] || !seen["bench"] {
 		t.Fatalf("users seen: %v", seen)
+	}
+	if c.Groups != nil {
+		t.Errorf("top-level groups: %v, want none (docker comes from the package)", c.Groups)
+	}
+	rc := c.runcmd()
+	for _, u := range []string{"runner", "bench"} {
+		if !strings.Contains(rc, "usermod -aG docker "+u+"\n") {
+			t.Errorf("runcmd lacks usermod -aG docker %s", u)
+		}
 	}
 }
 
@@ -228,7 +297,7 @@ func TestCloudInitInstallsFromRepo(t *testing.T) {
 		"go@@GO_VERSION@@.linux-amd64.tar.gz",
 		"@@GO_SHA256@@",
 		"/usr/local/go",
-		"git clone --depth 1 --branch @@REPO_REF@@ https://github.com/soma-intelligence/open-health-sync /opt/bench-src",
+		"git clone --depth 1 --branch @@REPO_REF@@ @@REPO_URL@@ /opt/bench-src",
 		"/opt/bench-src/deploy/bench/install.sh",
 	} {
 		if !strings.Contains(rc, want) {
@@ -247,5 +316,25 @@ func TestUsersKeepDefault(t *testing.T) {
 	_, c := readCI(t)
 	if len(c.Users) == 0 || c.Users[0] != "default" {
 		t.Fatalf("users must start with default so the admin user from az vm create exists: %v", c.Users)
+	}
+}
+
+// Every @@NAME@@ in cloud-init.yaml has a sed rule in provision.sh, and the
+// header comment lists it.
+func TestPlaceholdersFilledByProvision(t *testing.T) {
+	raw, _ := readCI(t)
+	prov := readFile(t, "provision.sh")
+	header, _, _ := strings.Cut(raw, "package_update:")
+	names := regexp.MustCompile(`@@[A-Z0-9_]+@@`).FindAllString(raw, -1)
+	if len(names) == 0 {
+		t.Fatal("no placeholder found")
+	}
+	for _, n := range names {
+		if !strings.Contains(prov, `"s|`+n+`|`) {
+			t.Errorf("provision.sh does not fill %s", n)
+		}
+		if !strings.Contains(header, n) {
+			t.Errorf("the header comment of cloud-init.yaml does not list %s", n)
+		}
 	}
 }

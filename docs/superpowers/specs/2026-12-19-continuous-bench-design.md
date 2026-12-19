@@ -71,6 +71,13 @@ that path:
 - Pull requests from forks stay on GitHub-hosted `ubuntu-latest` runners and never reach the VM.
 - Every self-hosted job carries
   `if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`.
+- That expression in the workflow file only routes: a pull request runs the workflow file of its
+  own merge commit, so a fork can rewrite it. Trust is enforced on the VM by a job-started hook
+  (`deploy/bench/runner/job-started.sh`, root-owned, set through
+  `ACTIONS_RUNNER_HOOK_JOB_STARTED`): it fails the job at "Set up job" unless the repository is
+  this one, the workflow file is `e2e-docker.yml`, the event is `push`, `schedule`,
+  `workflow_dispatch` or a same-repository `pull_request`, and the actor is not
+  `dependabot[bot]`. The hook and the approval setting below are what enforce trust.
 - The runner sits in a runner group limited to this repository and to the bench workflows.
 - The runner is ephemeral (`--ephemeral`): it registers again after each job, with no state left.
 - Repository setting "Require approval for all outside collaborators" stays on. The maintainer
@@ -89,9 +96,16 @@ rule above is what guards against hostile code.
 
 ### 3.3 GitHub identity for fix pull requests
 
-A private, de-identified GitHub App, `build-07-bot`, installed on this repository and on the
-reports repository only. Permissions: contents write, pull requests write, issues write. No
-merge right; branch protection on `main` is unchanged. Branches are named `bench/fix-<id>`.
+Two identities, never merged into one:
+
+- Rollout step 1: a private, de-identified GitHub App, `build-07-bot`, installed on this
+  repository only. It holds a single permission, the organization permission "Self-hosted
+  runners: Read and write", used by the root-only mint script to register the ephemeral runner.
+- Rollout step 4 (autofix): contents write, pull requests write and issues write arrive under a
+  separate identity, held by the `bench` user and installed on this repository and on the
+  reports repository only. The runner user never holds it.
+
+No merge right; branch protection on `main` is unchanged. Branches are named `bench/fix-<id>`.
 Commits follow the repository rules: conventional messages, no AI attribution of any kind (the
 `no-ai-attribution` job must pass).
 

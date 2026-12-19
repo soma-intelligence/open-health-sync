@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Benchmark VM: Ubuntu 24.04, ephemeral self-hosted GitHub Actions runner.
-# provision.sh fills in the six marked values before passing this file as custom
+# provision.sh fills in the eight marked values (@@TS_AUTHKEY@@,
+# @@RUNNER_VERSION@@, @@RUNNER_SHA256@@, @@GO_VERSION@@, @@GO_SHA256@@,
+# @@REPO_REF@@, @@REPO_URL@@, @@REPO_SLUG@@) before passing this file as custom
 # data. No secret lives here: the Tailscale key is a one-shot placeholder and
 # the GitHub App key is placed by hand under /etc/bench.
 
@@ -17,19 +19,16 @@ packages:
   - jq
   - curl
   - iptables-persistent
+  - make
 
-# The docker group must exist before the users below are created.
-groups:
-  - docker
-
+# The docker group comes with the docker.io package, which is installed after
+# users are created: membership is added in runcmd.
 users:
   - default
   - name: runner
-    groups: docker
     shell: /bin/bash
     lock_passwd: true
   - name: bench
-    groups: docker
     shell: /bin/bash
     lock_passwd: true
 
@@ -54,10 +53,26 @@ write_files:
     content: |
       [Unit]
       RequiresMountsFor=/data
+  # Read by the runner's job-started hook (runner/job-started.sh).
+  - path: /etc/bench/hook.env
+    permissions: "0644"
+    owner: root:root
+    content: |
+      BENCH_REPO=@@REPO_SLUG@@
 
+# runcmd is one shell script: stop at the first failing step.
 runcmd:
+  - set -eu
+  # Tailscale first, joined with a one-shot key, so the box is reachable if a
+  # later step fails.
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07
   - mkdir -p /data/docker /data/runner /etc/bench
-  - chmod 700 /etc/bench
+  # Secrets in /etc/bench are 0600 each; 711 lets the runner read hook.env by
+  # name without listing the directory.
+  - chmod 711 /etc/bench
+  - usermod -aG docker runner
+  - usermod -aG docker bench
   - systemctl daemon-reload
   - systemctl restart docker
   # The VM metadata service is off limits to the users that run jobs.
@@ -66,14 +81,12 @@ runcmd:
   # And the containers, through the chain Docker leaves for operators.
   - iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT
   - netfilter-persistent save
-  # Tailscale, joined with a one-shot key.
-  - curl -fsSL https://tailscale.com/install.sh | sh
-  - tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07
   # Actions runner, checked against a pinned hash.
   - curl -fsSL -o /tmp/actions-runner.tar.gz https://github.com/actions/runner/releases/download/v@@RUNNER_VERSION@@/actions-runner-linux-x64-@@RUNNER_VERSION@@.tar.gz
   - echo "@@RUNNER_SHA256@@  /tmp/actions-runner.tar.gz" | sha256sum -c -
   - tar -xzf /tmp/actions-runner.tar.gz -C /data/runner
   - rm -f /tmp/actions-runner.tar.gz
+  - /data/runner/bin/installdependencies.sh
   - mkdir -p /data/runner/work
   - chown -R runner:runner /data/runner
   # Go, only to build bench-jitconfig, checked against a pinned hash.
@@ -83,5 +96,5 @@ runcmd:
   - tar -xzf /tmp/go@@GO_VERSION@@.linux-amd64.tar.gz -C /usr/local
   - rm -f /tmp/go@@GO_VERSION@@.linux-amd64.tar.gz
   # Runner scripts, bench-jitconfig and bench-runner.service come from the repository.
-  - git clone --depth 1 --branch @@REPO_REF@@ https://github.com/soma-intelligence/open-health-sync /opt/bench-src
+  - git clone --depth 1 --branch @@REPO_REF@@ @@REPO_URL@@ /opt/bench-src
   - /opt/bench-src/deploy/bench/install.sh

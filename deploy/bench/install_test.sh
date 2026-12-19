@@ -14,7 +14,7 @@ run() { bash "$here/install.sh" >/dev/null; }
 run
 run || fail "second run failed"
 
-for s in runner-clean.sh runner-mint.sh runner-start.sh; do
+for s in runner-clean.sh runner-mint.sh runner-start.sh job-started.sh; do
   f="$tmp/root/usr/local/lib/bench/$s"
   [ -f "$f" ] || fail "$s not installed"
   [ "$(mode "$f")" = 755 ] || fail "$s mode $(mode "$f")"
