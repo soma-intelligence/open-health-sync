@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Benchmark VM: Ubuntu 24.04, ephemeral self-hosted GitHub Actions runner.
-# provision.sh replaces the @@PLACEHOLDERS@@ before passing this file as custom
+# provision.sh fills in the six marked values before passing this file as custom
 # data. No secret lives here: the Tailscale key is a one-shot placeholder and
 # the GitHub App key is placed by hand under /etc/bench.
 
