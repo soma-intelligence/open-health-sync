@@ -41,11 +41,29 @@ require_private "${BENCH_GH_APP_KEY:?runner-mint: BENCH_GH_APP_KEY is not set in
 
 jit="$(bench-jitconfig)"
 
+# $run stays root-owned: the runner user cannot create or replace anything in
+# it. The file is built here, then moved into a fresh runner-owned handoff dir.
 umask 077
 mkdir -p "$run"
-printf '%s\n' "$jit" >"$run/jit.tmp"
-chmod 600 "$run/jit.tmp"
-if [ "${BENCH_TEST:-}" != 1 ]; then
-  chown runner:runner "$run" "$run/jit.tmp"
+chmod 755 "$run"
+tmp="$run/jit.tmp"
+final="$run/jit"
+handoff="$run/handoff"
+
+rm -f "$tmp" "$final"
+if [ -L "$tmp" ] || [ -L "$final" ]; then
+  echo "runner-mint: $tmp or $final is a symlink, refusing" >&2
+  exit 1
 fi
-mv -f "$run/jit.tmp" "$run/jit"
+
+( set -C; printf '%s\n' "$jit" >"$tmp" )
+chmod 600 "$tmp"
+
+rm -rf "$handoff"
+mkdir -m 0700 "$handoff"
+# Not mv -T: BSD mv has no -T. The target name is new inside a fresh root-owned
+# directory, so nothing can sit there.
+mv -f "$tmp" "$handoff/jit"
+if [ "${BENCH_TEST:-}" != 1 ]; then
+  chown -h runner:runner "$handoff/jit" "$handoff"
+fi

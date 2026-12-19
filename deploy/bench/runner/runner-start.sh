@@ -5,7 +5,8 @@
 # nothing else can reuse it, and replaces itself with the runner.
 set -euo pipefail
 
-file="${BENCH_JIT_FILE:-/run/bench-runner/jit}"
+file="${BENCH_JIT_FILE:-/run/bench-runner/handoff/jit}"
 jit="$(cat "$file")"
 rm -f "$file"
-exec /data/runner/run.sh --jitconfig "$jit"
+# Passed by environment: argv is readable by every user through /proc.
+ACTIONS_RUNNER_INPUT_JITCONFIG="$jit" exec /data/runner/run.sh

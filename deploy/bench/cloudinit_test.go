@@ -213,6 +213,9 @@ func TestIMDSBlocked(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
+	if !strings.Contains(raw, "iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT") {
+		t.Error("containers can reach the metadata service")
+	}
 	if !strings.Contains(raw, "netfilter-persistent save") {
 		t.Error("rules are not persisted")
 	}
@@ -237,5 +240,12 @@ func TestCloudInitInstallsFromRepo(t *testing.T) {
 	}
 	if strings.Index(rc, "/opt/bench-src/deploy/bench/install.sh") < strings.Index(rc, "git clone") {
 		t.Error("install.sh runs before the clone")
+	}
+}
+
+func TestUsersKeepDefault(t *testing.T) {
+	_, c := readCI(t)
+	if len(c.Users) == 0 || c.Users[0] != "default" {
+		t.Fatalf("users must start with default so the admin user from az vm create exists: %v", c.Users)
 	}
 }

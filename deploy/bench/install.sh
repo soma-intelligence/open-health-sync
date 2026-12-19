@@ -23,6 +23,7 @@ if [ "$test_mode" = 1 ]; then
   printf '#!/bin/sh\necho stub\n' >"$bin_dir/bench-jitconfig"
   chmod 755 "$bin_dir/bench-jitconfig"
 else
+  export HOME="${HOME:-/root}" GOCACHE="${GOCACHE:-/root/.cache/go-build}"
   (cd "$src" && /usr/local/go/bin/go build -o "$bin_dir/bench-jitconfig" ./deploy/bench/jitconfig)
 fi
 

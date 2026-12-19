@@ -12,6 +12,7 @@ WorkingDirectory=/data/runner
 ExecStartPre=+/usr/local/lib/bench/runner-clean.sh
 ExecStartPre=+/usr/local/lib/bench/runner-mint.sh
 ExecStart=/usr/local/lib/bench/runner-start.sh
+TimeoutStartSec=600
 Restart=always
 RestartSec=5
 
