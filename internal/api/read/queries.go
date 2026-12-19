@@ -6,9 +6,10 @@
 // user (or the parent workout or sleep session) does not belong to that
 // tenant or is being deleted, and filters every row on both ids.
 //
-// Lists are ordered by (time, id) ascending and paged by an opaque cursor:
-// base64url of the last row's time and id. Time windows are half open,
-// [Start, End), and a zero bound is open.
+// Lists are ordered by (time, id), ascending unless Query.Order is
+// OrderDesc, and paged by an opaque cursor: base64url of the last row's time
+// and id, which a newest first read follows backward. Time windows are half
+// open, [Start, End), and a zero bound is open.
 package read
 
 import (
@@ -75,6 +76,9 @@ type Query struct {
 	// Policy ranks the user's sources in the merged view; nil reads the
 	// user's stored orders over the built-in defaults.
 	Policy *fusion.Policy
+	// Order is OrderAsc (the default, also when empty) or OrderDesc. A list
+	// served oldest first only refuses OrderDesc.
+	Order Order
 }
 
 type normalized struct {
@@ -99,6 +103,10 @@ func (q Query) normalize(typeRequired bool) (normalized, error) {
 		return n, &QueryError{Msg: fmt.Sprintf("limit must be between 1 and %d", MaxLimit)}
 	}
 	if _, err := ParseView(string(q.View)); err != nil {
+		return n, err
+	}
+	var err error
+	if n.Order, err = ParseOrder(string(q.Order)); err != nil {
 		return n, err
 	}
 	if q.Cursor != "" {
@@ -213,20 +221,38 @@ type list struct {
 
 func run[T any](ctx context.Context, db Querier, tenantID, userID uuid.UUID, l list, q normalized,
 	scan func(pgx.Rows) (T, time.Time, int64, error)) (Page[T], error) {
-	if l.where == nil || !q.End.IsZero() || l.date {
+	// The open side is the one the list reads toward: the end oldest first,
+	// the start newest first.
+	open := q.End.IsZero()
+	if q.desc() {
+		open = q.Start.IsZero()
+	}
+	if l.where == nil || !open || l.date {
 		return runOnce(ctx, db, tenantID, userID, l, q, scan)
 	}
-	since := q.Start
-	if q.paged && q.afterT.After(since) {
-		since = q.afterT
-	}
-	first := func(from time.Time) (time.Time, error) {
+	sets := func() ([]timed, []any) {
 		where, args := "tenant_id = $1 AND user_id = $2", []any{tenantID, userID}
 		if l.typeCol != "" && q.Type != "" {
 			args = append(args, q.Type)
 			where += " AND " + l.typeCol + " = $3"
 		}
-		return firstFrom(ctx, db, []timed{{l.table + " WHERE " + where, l.timeCol}}, args, from)
+		return []timed{{l.table + " WHERE " + where, l.timeCol}}, args
+	}
+	since, until := q.span()
+	if q.desc() {
+		last := func(before time.Time) (time.Time, error) {
+			s, args := sets()
+			return lastBefore(ctx, db, s, args, before)
+		}
+		return windowedDesc(until, last, func(start, end time.Time) (Page[T], error) {
+			wq := q
+			wq.Start, wq.End = start, end
+			return runOnce(ctx, db, tenantID, userID, l, wq, scan)
+		})
+	}
+	first := func(from time.Time) (time.Time, error) {
+		s, args := sets()
+		return firstFrom(ctx, db, s, args, from)
 	}
 	return windowed(since, first, func(end time.Time) (Page[T], error) {
 		wq := q
@@ -335,14 +361,24 @@ func runOnce[T any](ctx context.Context, db Querier, tenantID, userID uuid.UUID,
 		where = append(where, l.timeCol+" < "+bound(q.End))
 	}
 	if q.paged {
-		// The scalar bound lets TimescaleDB exclude chunks before the cursor;
-		// the row comparison breaks ties on time by id.
+		// The scalar bound lets TimescaleDB exclude the chunks the cursor has
+		// passed (before it, or after it newest first); the row comparison
+		// breaks ties on time by id.
 		after := bound(q.afterT)
-		where = append(where, l.timeCol+" >= "+after,
-			"("+l.timeCol+", id) > ("+after+", "+arg(q.afterID)+")")
+		if q.desc() {
+			where = append(where, l.timeCol+" <= "+after,
+				"("+l.timeCol+", id) < ("+after+", "+arg(q.afterID)+")")
+		} else {
+			where = append(where, l.timeCol+" >= "+after,
+				"("+l.timeCol+", id) > ("+after+", "+arg(q.afterID)+")")
+		}
+	}
+	dir := ""
+	if q.desc() {
+		dir = " DESC"
 	}
 	sql := "SELECT " + l.cols + " FROM " + l.table + " r WHERE " + strings.Join(where, " AND ") +
-		" ORDER BY " + l.timeCol + ", id LIMIT " + arg(q.Limit+1)
+		" ORDER BY " + l.timeCol + dir + ", id" + dir + " LIMIT " + arg(q.Limit+1)
 
 	if l.where != nil {
 		args = append([]any{customPlan}, args...)
@@ -388,11 +424,7 @@ func mergeWhere(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q n
 		metric = q.Type // "" for category samples of every type
 	}
 	l.where = func(arg func(any) string, q normalized) []string {
-		since := q.Start
-		if q.paged && q.afterT.After(since) {
-			since = q.afterT
-		}
-		return []string{"NOT " + f.covered(bindMerge(p, nil, arg).window(since, q.End), "r", metric)}
+		return []string{"NOT " + f.covered(bindMerge(p, nil, arg).window(q.span()), "r", metric)}
 	}
 	return nil
 }
@@ -735,15 +767,24 @@ func WorkoutRoute(ctx context.Context, db Querier, tenantID, userID uuid.UUID, w
 
 // routeOfBlob pages the route of a workout held by a blob. A point's id is
 // its position in the route, from 1, which is also its order among points
-// that share a time: the cursor (time, id) pages it as it pages rows.
+// that share a time: the cursor (time, id) pages it as it pages rows, newest
+// first when q says so.
 func routeOfBlob(b seriesBlob, workoutID int64, prov Provenance, q normalized) Page[RoutePoint] {
 	out := Page[RoutePoint]{Records: []RoutePoint{}}
-	for i, pt := range b.points {
+	for k := range b.points {
+		i := k
+		if q.desc() {
+			i = len(b.points) - 1 - k
+		}
+		pt := b.points[i]
 		id, at := int64(i+1), pt.Time()
 		if (!q.Start.IsZero() && at.Before(q.Start)) || (!q.End.IsZero() && !at.Before(q.End)) {
 			continue
 		}
-		if q.paged && (at.Before(q.afterT) || (at.Equal(q.afterT) && id <= q.afterID)) {
+		if q.paged && q.desc() && (at.After(q.afterT) || (at.Equal(q.afterT) && id >= q.afterID)) {
+			continue
+		}
+		if q.paged && !q.desc() && (at.Before(q.afterT) || (at.Equal(q.afterT) && id <= q.afterID)) {
 			continue
 		}
 		if len(out.Records) == q.Limit {

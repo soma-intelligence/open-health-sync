@@ -42,7 +42,7 @@ func listRoute[T any](s *server, fn listFunc[T]) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		q, err := parseReadQuery(r)
+		q, err := parseListQuery(r)
 		if err != nil {
 			badRequest(w, err.Error())
 			return
@@ -68,7 +68,7 @@ func childRoute[T any](s *server, param, what string, fn childFunc[T]) http.Hand
 			notFound(w, what)
 			return
 		}
-		q, err := parseReadQuery(r)
+		q, err := parseListQuery(r)
 		if err != nil {
 			badRequest(w, err.Error())
 			return
