@@ -475,6 +475,13 @@ sources["docs/how-to/intervals-icu-export.md"] = [
       "Export intervals.icu activities and daily wellness (HRV, resting heart rate, weight, sleep score) as CSV or Parquet and query them in PostgreSQL, from a self-hosted instance.",
   },
 ];
+sources["docs/how-to/withings-sleep-export.md"] = [
+  {
+    page: "(guides)/how-to/withings-sleep-export",
+    description:
+      "Export Withings Sleep Analyzer and ScanWatch nights (stages, sleep score, heart rate, breathing rate, snoring) as CSV or Parquet and query them in PostgreSQL, from a self-hosted instance.",
+  },
+];
 for (const file of readdirSync(join(repo, "docs", "how-to")).sort()) {
   if (!file.endsWith(".md") || file === "README.md" || sources[`docs/how-to/${file}`]) continue;
   sources[`docs/how-to/${file}`] = [{ page: `(guides)/how-to/${file.replace(/\.md$/, "")}` }];
