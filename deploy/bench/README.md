@@ -157,6 +157,9 @@ between restarts up to one try every 10 minutes.
   Playwright in `console_ui.sh`) are not covered: their traffic leaves under the container's own
   uid, not `runner` or `bench`. No managed identity is attached to the VM, so the metadata service
   hands out no Azure token.
+- Docker images live under `/data/docker` (overlay2) because the containerd snapshotter is off.
+  Check with `docker info --format '{{.Driver}} {{.DockerRootDir}}'`, which prints
+  `overlay2 /data/docker`.
 
 ## CI
 

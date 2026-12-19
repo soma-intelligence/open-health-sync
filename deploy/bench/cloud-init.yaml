@@ -46,7 +46,8 @@ write_files:
     permissions: "0644"
     content: |
       {
-        "data-root": "/data/docker"
+        "data-root": "/data/docker",
+        "features": { "containerd-snapshotter": false }
       }
   - path: /etc/systemd/system/docker.service.d/data.conf
     permissions: "0644"

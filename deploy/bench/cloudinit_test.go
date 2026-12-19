@@ -3,6 +3,7 @@
 package bench
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -103,8 +104,18 @@ func TestCloudInitData(t *testing.T) {
 	if !found {
 		t.Fatalf("no LABEL=data /data ext4 defaults,noatime,nofail mount: %v", c.Mounts)
 	}
-	if !strings.Contains(c.file(t, "/etc/docker/daemon.json"), `"data-root": "/data/docker"`) {
-		t.Fatal("daemon.json lacks data-root /data/docker")
+	var daemon struct {
+		DataRoot string          `json:"data-root"`
+		Features map[string]bool `json:"features"`
+	}
+	if err := json.Unmarshal([]byte(c.file(t, "/etc/docker/daemon.json")), &daemon); err != nil {
+		t.Fatalf("daemon.json is not valid JSON: %v", err)
+	}
+	if daemon.DataRoot != "/data/docker" {
+		t.Fatalf("daemon.json data-root = %q, want /data/docker", daemon.DataRoot)
+	}
+	if v, ok := daemon.Features["containerd-snapshotter"]; !ok || v {
+		t.Fatalf("daemon.json features[containerd-snapshotter] = %v (set %v), want false", v, ok)
 	}
 	for _, p := range []string{"docker.io", "docker-buildx", "docker-compose-v2", "git", "git-lfs", "jq", "curl", "iptables-persistent", "make"} {
 		ok := false
