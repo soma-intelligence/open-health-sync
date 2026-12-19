@@ -1431,6 +1431,12 @@
                   "key": "limit",
                   "value": "100",
                   "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
+                  "disabled": true
                 }
               ],
               "variable": [
@@ -1562,6 +1568,12 @@
                   "key": "limit",
                   "value": "100",
                   "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
+                  "disabled": true
                 }
               ],
               "variable": [
@@ -1619,6 +1631,12 @@
                   "key": "limit",
                   "value": "100",
                   "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
+                  "disabled": true
                 }
               ],
               "variable": [
@@ -1671,6 +1689,12 @@
                 {
                   "key": "limit",
                   "value": "100",
+                  "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
                   "disabled": true
                 }
               ],
@@ -1739,6 +1763,12 @@
                   "key": "limit",
                   "value": "100",
                   "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
+                  "disabled": true
                 }
               ],
               "variable": [
@@ -1791,6 +1821,12 @@
                 {
                   "key": "limit",
                   "value": "100",
+                  "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
                   "disabled": true
                 }
               ],
@@ -1846,6 +1882,12 @@
                 {
                   "key": "limit",
                   "value": "100",
+                  "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
                   "disabled": true
                 }
               ],
@@ -1903,6 +1945,12 @@
                 {
                   "key": "limit",
                   "value": "100",
+                  "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
                   "disabled": true
                 }
               ],
@@ -2119,6 +2167,12 @@
                 {
                   "key": "limit",
                   "value": "100",
+                  "disabled": true
+                },
+                {
+                  "key": "order",
+                  "value": "asc",
+                  "description": "`asc` (the default): oldest first. `desc`: newest first, records that share a time by\nid descending. The cursor follows the order: pass the same `order` with `next_cursor`.",
                   "disabled": true
                 }
               ],

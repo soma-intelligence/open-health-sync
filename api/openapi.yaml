@@ -26,7 +26,8 @@ info:
     that key's scopes. See docs/api.md.
 
     **Lists** are ordered by time ascending and paged with `cursor` and `limit` (default
-    100, at most 1000; a larger limit is a 400). Every list answers
+    100, at most 1000; a larger limit is a 400). The data lists that take `order=desc`
+    answer newest first, their cursor following that order. Every list answers
     `{"data": [...], "next_cursor": "..." | null}`; pass `next_cursor` back as `cursor`
     until it is null. Time windows are half open: `start` <= record time < `end`.
     `start` and `end` take an RFC 3339 time or a `YYYY-MM-DD` date (midnight UTC).
@@ -1370,6 +1371,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -1464,6 +1466,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -1489,6 +1492,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by bedtime_start.
@@ -1517,6 +1521,7 @@ paths:
         - $ref: "#/components/parameters/End"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -1546,6 +1551,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -1574,6 +1580,7 @@ paths:
         - $ref: "#/components/parameters/End"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by timestamp.
@@ -1602,6 +1609,7 @@ paths:
         - $ref: "#/components/parameters/End"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -1632,6 +1640,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by date.
@@ -1761,6 +1770,7 @@ paths:
         - $ref: "#/components/parameters/End"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -4552,6 +4562,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by date.
@@ -4588,6 +4599,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -4679,6 +4691,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by bedtime_start.
@@ -4714,6 +4727,7 @@ paths:
         - $ref: "#/components/parameters/View"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -4744,6 +4758,7 @@ paths:
         - $ref: "#/components/parameters/End"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Order"
       responses:
         "200":
           description: One page, by start_date.
@@ -6072,6 +6087,13 @@ components:
       name: limit
       in: query
       schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    Order:
+      name: order
+      in: query
+      description: |
+        `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+        id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+      schema: { type: string, enum: [asc, desc], default: asc }
     View:
       name: view
       in: query

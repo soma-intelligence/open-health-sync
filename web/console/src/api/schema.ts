@@ -6762,6 +6762,10 @@ export interface components {
         /** @description The next_cursor of the previous page. */
         Cursor: string;
         Limit: number;
+        /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+         *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+         *      */
+        Order: "asc" | "desc";
         /** @description `merged` (the default): when several sources recorded the same thing (a ring and a
          *     watch the same night, a phone and a watch the same steps, one sample directly and
          *     through an aggregator), only the best ranked source's record is listed, so nothing
@@ -8067,6 +8071,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8156,6 +8164,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8197,6 +8209,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8231,6 +8247,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8275,6 +8295,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8309,6 +8333,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8344,6 +8372,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8385,6 +8417,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -8525,6 +8561,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -11477,6 +11517,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -11522,6 +11566,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -11613,6 +11661,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -11658,6 +11710,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {
@@ -11694,6 +11750,10 @@ export interface operations {
                 /** @description The next_cursor of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
+                /** @description `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                 *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
+                 *      */
+                order?: components["parameters"]["Order"];
             };
             header?: never;
             path: {

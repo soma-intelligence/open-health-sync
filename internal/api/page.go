@@ -95,3 +95,14 @@ func parseReadQuery(r *http.Request) (read.Query, error) {
 	}
 	return q, nil
 }
+
+// parseListQuery is parseReadQuery with order, for the lists that page
+// newest first on request.
+func parseListQuery(r *http.Request) (read.Query, error) {
+	q, err := parseReadQuery(r)
+	if err != nil {
+		return q, err
+	}
+	q.Order, err = read.ParseOrder(r.URL.Query().Get("order"))
+	return q, err
+}

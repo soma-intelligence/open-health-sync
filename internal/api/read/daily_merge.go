@@ -187,7 +187,8 @@ func dailyDays(ctx context.Context, db Querier, keys *vault.Reader, days string,
 	return out, nil
 }
 
-// dailyMerged lists one summary per day (mergeDay), a page of n.Limit days.
+// dailyMerged lists one summary per day (mergeDay), a page of n.Limit days,
+// newest first when n says so.
 func dailyMerged(ctx context.Context, db Querier, tenantID, userID uuid.UUID, n normalized, p fusion.Policy) (Page[DailySummary], error) {
 	args := []any{tenantID, userID}
 	arg := func(v any) string {
@@ -202,14 +203,21 @@ func dailyMerged(ctx context.Context, db Querier, tenantID, userID uuid.UUID, n 
 	if !n.End.IsZero() {
 		where = append(where, "s.summary_date < "+date(n.End))
 	}
+	cmp, dir := " > ", ""
+	if n.desc() {
+		cmp, dir = " < ", " DESC"
+	}
 	if n.paged {
-		where = append(where, "s.summary_date > "+date(n.afterT))
+		where = append(where, "s.summary_date"+cmp+date(n.afterT))
 	}
 	days, err := dailyDays(ctx, db, keysFor(ctx, tenantID, userID),
 		"SELECT DISTINCT s.summary_date FROM ohs_data.daily_summaries s WHERE "+strings.Join(where, " AND ")+
-			" ORDER BY 1 LIMIT "+arg(n.Limit+1), args)
+			" ORDER BY 1"+dir+" LIMIT "+arg(n.Limit+1), args)
 	if err != nil {
 		return Page[DailySummary]{}, err
+	}
+	if n.desc() {
+		slices.Reverse(days)
 	}
 	out := Page[DailySummary]{Records: []DailySummary{}}
 	for _, rows := range days {

@@ -1112,6 +1112,7 @@ class OpenHealthSync:
         view: Optional[Literal["merged", "all"]] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> SamplePage:
         """Quantity samples of one type.
 
@@ -1127,6 +1128,8 @@ class OpenHealthSync:
                 counts twice. The order of sources is the user's (see source-priorities). `all`:
                 every stored record of every source.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1138,6 +1141,7 @@ class OpenHealthSync:
                 "view": view,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1150,6 +1154,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         view: Optional[Literal["merged", "all"]] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[Sample]:
         """Every item of :meth:`list_samples`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1161,6 +1166,7 @@ class OpenHealthSync:
                 view=view,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1228,6 +1234,7 @@ class OpenHealthSync:
         view: Optional[Literal["merged", "all"]] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> CategorySamplePage:
         """Category samples (events).
 
@@ -1243,6 +1250,8 @@ class OpenHealthSync:
                 counts twice. The order of sources is the user's (see source-priorities). `all`:
                 every stored record of every source.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1254,6 +1263,7 @@ class OpenHealthSync:
                 "view": view,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1266,6 +1276,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         view: Optional[Literal["merged", "all"]] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[CategorySample]:
         """Every item of :meth:`list_category_samples`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1277,6 +1288,7 @@ class OpenHealthSync:
                 view=view,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1289,6 +1301,7 @@ class OpenHealthSync:
         view: Optional[Literal["merged", "all"]] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> SleepSessionPage:
         """Sleep sessions.
 
@@ -1303,6 +1316,8 @@ class OpenHealthSync:
                 counts twice. The order of sources is the user's (see source-priorities). `all`:
                 every stored record of every source.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1313,6 +1328,7 @@ class OpenHealthSync:
                 "view": view,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1324,6 +1340,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         view: Optional[Literal["merged", "all"]] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[SleepSession]:
         """Every item of :meth:`list_sleep`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1334,6 +1351,7 @@ class OpenHealthSync:
                 view=view,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1346,6 +1364,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> SleepPhasePage:
         """Phases of one sleep session.
 
@@ -1355,6 +1374,8 @@ class OpenHealthSync:
             start: Inclusive lower bound, RFC 3339 or YYYY-MM-DD.
             end: Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1364,6 +1385,7 @@ class OpenHealthSync:
                 "end": end,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1375,6 +1397,7 @@ class OpenHealthSync:
         start: Optional[str] = None,
         end: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[SleepPhase]:
         """Every item of :meth:`list_sleep_phases`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1385,6 +1408,7 @@ class OpenHealthSync:
                 end=end,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1398,6 +1422,7 @@ class OpenHealthSync:
         view: Optional[Literal["merged", "all"]] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> WorkoutPage:
         """Workouts.
 
@@ -1413,6 +1438,8 @@ class OpenHealthSync:
                 counts twice. The order of sources is the user's (see source-priorities). `all`:
                 every stored record of every source.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1424,6 +1451,7 @@ class OpenHealthSync:
                 "view": view,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1436,6 +1464,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         view: Optional[Literal["merged", "all"]] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[Workout]:
         """Every item of :meth:`list_workouts`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1447,6 +1476,7 @@ class OpenHealthSync:
                 view=view,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1459,6 +1489,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> RoutePointPage:
         """GPS route of one workout.
 
@@ -1468,6 +1499,8 @@ class OpenHealthSync:
             start: Inclusive lower bound, RFC 3339 or YYYY-MM-DD.
             end: Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1477,6 +1510,7 @@ class OpenHealthSync:
                 "end": end,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1488,6 +1522,7 @@ class OpenHealthSync:
         start: Optional[str] = None,
         end: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[RoutePoint]:
         """Every item of :meth:`get_workout_route`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1498,6 +1533,7 @@ class OpenHealthSync:
                 end=end,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1509,6 +1545,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> NutritionLogPage:
         """Nutrition logs.
 
@@ -1522,6 +1559,8 @@ class OpenHealthSync:
             start: Inclusive lower bound, RFC 3339 or YYYY-MM-DD.
             end: Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1531,6 +1570,7 @@ class OpenHealthSync:
                 "end": end,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1541,6 +1581,7 @@ class OpenHealthSync:
         start: Optional[str] = None,
         end: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[NutritionLog]:
         """Every item of :meth:`list_nutrition`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1550,6 +1591,7 @@ class OpenHealthSync:
                 end=end,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1562,6 +1604,7 @@ class OpenHealthSync:
         view: Optional[Literal["merged", "all"]] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> DailySummaryPage:
         """Daily summaries.
 
@@ -1581,6 +1624,8 @@ class OpenHealthSync:
                 counts twice. The order of sources is the user's (see source-priorities). `all`:
                 every stored record of every source.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1591,6 +1636,7 @@ class OpenHealthSync:
                 "view": view,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1602,6 +1648,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         view: Optional[Literal["merged", "all"]] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[DailySummary]:
         """Every item of :meth:`list_daily`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1612,6 +1659,7 @@ class OpenHealthSync:
                 view=view,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
@@ -1797,6 +1845,7 @@ class OpenHealthSync:
         end: Optional[str] = None,
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> ECGRecordingPage:
         """ECG recordings, metadata only.
 
@@ -1811,6 +1860,8 @@ class OpenHealthSync:
             start: Inclusive lower bound, RFC 3339 or YYYY-MM-DD.
             end: Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.
             cursor: The next_cursor of the previous page.
+            order: `asc` (the default): oldest first. `desc`: newest first, records that share a time by
+                id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
         """
         return self._request(
             "GET",
@@ -1820,6 +1871,7 @@ class OpenHealthSync:
                 "end": end,
                 "cursor": cursor,
                 "limit": limit,
+                "order": order,
             },
         )
 
@@ -1830,6 +1882,7 @@ class OpenHealthSync:
         start: Optional[str] = None,
         end: Optional[str] = None,
         limit: Optional[int] = None,
+        order: Optional[Literal["asc", "desc"]] = None,
     ) -> Iterator[ECGRecording]:
         """Every item of :meth:`list_ecg_recordings`, page after page, following ``next_cursor``."""
         return paginate(
@@ -1839,6 +1892,7 @@ class OpenHealthSync:
                 end=end,
                 cursor=cursor,
                 limit=limit,
+                order=order,
             )
         )
 
