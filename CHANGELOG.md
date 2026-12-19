@@ -9,6 +9,14 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
+  `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
+  with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion
+  worker as `DELETE /v1/users/{id}` does, then the tenant goes. A dry run counts what would go. Refused for the
+  caller's own tenant, the `OHS_BOOTSTRAP_TENANT` tenant, the last tenant and the last instance admin. Recorded as
+  `tenant.delete` on the deleted tenant, an event that outlives it, and `tenant.erased` when the worker removes it.
+  Tenants gain `status` (`active` or `deleting`); `ohs admin tenant list` shows it. Migration `0060` adds
+  `ohs_core.tenants.deleting_at`.
 - `order=asc|desc` on the data lists (`samples`, `category-samples`, `sleep` and its phases, `workouts` and
   their route, `nutrition`, `daily`, `ecg`, and the admin reads of a tenant's user): `desc` lists newest first,
   and the cursor follows that order. `asc` stays the default. `menstrual-cycles` answers `order=desc` with a 400.

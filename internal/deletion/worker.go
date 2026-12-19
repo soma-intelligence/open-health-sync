@@ -17,6 +17,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/audit"
 	"github.com/soma-intelligence/open-health-sync/internal/ops"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
+	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 	"github.com/soma-intelligence/open-health-sync/internal/webhook"
 )
@@ -181,6 +182,40 @@ func (w *Worker) pass(ctx, jobCtx context.Context) (int, error) {
 		w.clearFailure(j.id)
 		if finished {
 			done++
+		}
+	}
+	if ctx.Err() == nil {
+		n, err := w.finishTenants(jobCtx)
+		done += n
+		if err != nil {
+			slog.ErrorContext(ctx, "deletion: finishing tenant deletions failed", "error", err)
+			errs = append(errs, err)
+		}
+	}
+	return done, errors.Join(errs...)
+}
+
+// finishTenants removes the tenants being deleted whose last user is gone,
+// with their keys, webhooks and settings (tenant.Store.FinishTenantDeletion).
+// Raw files are all under a user's prefix and went with each user. It
+// returns how many tenants it removed.
+func (w *Worker) finishTenants(ctx context.Context) (int, error) {
+	store := tenant.New(w.pool)
+	ids, err := store.DeletingTenantsWithoutUsers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	done := 0
+	for _, id := range ids {
+		ok, err := store.FinishTenantDeletion(ctx, id, audit.Event{ActorType: audit.System, ActorID: "deletion worker"})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("tenant %s: %w", id, err))
+			continue
+		}
+		if ok {
+			done++
+			slog.InfoContext(ctx, "deletion: tenant deleted", "tenant_id", id)
 		}
 	}
 	return done, errors.Join(errs...)

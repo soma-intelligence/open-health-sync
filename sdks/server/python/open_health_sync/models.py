@@ -207,6 +207,25 @@ class AdminTenant(TypedDict):
     created_at: str
     # The tenant's keys that are neither revoked nor expired.
     active_keys: int
+    # `deleting` while the deletion worker erases the users of a tenant whose deletion was
+    # asked; it is then removed.
+    status: Literal["active", "deleting"]
+
+
+class TenantDeletion(TypedDict):
+    # The tenant as it was before it went (`deleted`), or as it is now.
+    tenant: AdminTenant
+    # `planned` for a dry run, `deleting` while its users are erased, `deleted` once it is
+    # gone.
+    status: Literal["planned", "deleting", "deleted"]
+    # The tenant's users, those already being deleted included.
+    users: int
+    # Their provider connections, revoked at the provider as each user is erased.
+    connections: int
+    # The raw files their uploads and pulls stored.
+    raw_files: int
+    # The keys this call revoked (in a dry run, would revoke).
+    keys_revoked: int
 
 
 class CreatedAdminTenant(TypedDict):
@@ -217,6 +236,9 @@ class CreatedAdminTenant(TypedDict):
     created_at: str
     # The tenant's keys that are neither revoked nor expired.
     active_keys: int
+    # `deleting` while the deletion worker erases the users of a tenant whose deletion was
+    # asked; it is then removed.
+    status: Literal["active", "deleting"]
     # The tenant's first key, with its secret, returned this once.
     key: CreatedAPIKey
 
@@ -2894,6 +2916,7 @@ __all__ = [
     "SyncConnectionRequest",
     "SyncRun",
     "Tenant",
+    "TenantDeletion",
     "TenantKey",
     "TenantSyncRun",
     "TestWebhookRequest",

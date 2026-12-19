@@ -131,6 +131,10 @@ type Deps struct {
 	// Version is the instance version the user archive's manifest states.
 	// Empty leaves it out.
 	Version string
+	// BootstrapTenant (OHS_BOOTSTRAP_TENANT) names the tenant made at every
+	// start: DELETE /v1/admin/tenants/{tenant_id} refuses it. Empty refuses
+	// none.
+	BootstrapTenant string
 	// SetupToken (OHS_SETUP_TOKEN) mounts the first-run setup, GET and POST
 	// /v1/setup. Empty leaves the routes out.
 	SetupToken string

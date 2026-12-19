@@ -2694,7 +2694,28 @@ export interface paths {
         get: operations["getAdminTenant"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a tenant (instance admin)
+         * @description Deletes a tenant with its API keys, webhooks, provider settings and users. The tenant's
+         *     name is typed again in `confirm`. A tenant with no user goes at once (200, `status`
+         *     `deleted`). A tenant with users is refused (409) unless `erase_users=true`: then its keys
+         *     are revoked, its users are marked deleting and erased one by one by the deletion worker,
+         *     exactly as `DELETE /v1/users/{id}` does (provider connections revoked, raw files and rows
+         *     removed), and the answer is 202 with `status` `deleting`. The tenant stays listed with
+         *     `status` `deleting` until its last user is gone, then the worker removes it. Nothing new
+         *     (user, key, demo data, change through the admin tenant routes) is made in a tenant being
+         *     deleted (409). Asking again while it is being deleted answers 202 and changes nothing.
+         *
+         *     `dry_run=true` counts what would go and changes nothing; it needs no `confirm`.
+         *
+         *     Refused with 409: the tenant of the key making the call, the `OHS_BOOTSTRAP_TENANT`
+         *     tenant, the last tenant of the instance and the last instance admin tenant (tenants being
+         *     deleted do not count), so the instance keeps a tenant to manage it and the first-run
+         *     setup stays closed. Recorded as `tenant.delete` in the caller's audit log and in the
+         *     deleted tenant's, which outlives it; the worker adds `tenant.erased` when it removes it.
+         *
+         */
+        delete: operations["deleteAdminTenant"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4287,6 +4308,32 @@ export interface components {
             created_at: string;
             /** @description The tenant's keys that are neither revoked nor expired. */
             active_keys: number;
+            /**
+             * @description `deleting` while the deletion worker erases the users of a tenant whose deletion was
+             *     asked; it is then removed.
+             *
+             * @enum {string}
+             */
+            status: "active" | "deleting";
+        };
+        TenantDeletion: {
+            /** @description The tenant as it was before it went (`deleted`), or as it is now. */
+            tenant: components["schemas"]["AdminTenant"];
+            /**
+             * @description `planned` for a dry run, `deleting` while its users are erased, `deleted` once it is
+             *     gone.
+             *
+             * @enum {string}
+             */
+            status: "planned" | "deleting" | "deleted";
+            /** @description The tenant's users, those already being deleted included. */
+            users: number;
+            /** @description Their provider connections, revoked at the provider as each user is erased. */
+            connections: number;
+            /** @description The raw files their uploads and pulls stored. */
+            raw_files: number;
+            /** @description The keys this call revoked (in a dry run, would revoke). */
+            keys_revoked: number;
         };
         CreatedAdminTenant: components["schemas"]["AdminTenant"] & {
             /** @description The tenant's first key, with its secret, returned this once. */
@@ -10945,6 +10992,50 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    deleteAdminTenant: {
+        parameters: {
+            query?: {
+                /** @description The tenant's name, typed again. Required unless `dry_run=true`. */
+                confirm?: string;
+                /** @description Erase the tenant's users with it. Without it a tenant with users is refused. */
+                erase_users?: boolean;
+                /** @description Count what the deletion would remove, and change nothing. */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The `id` of a tenant; any other value is a 404. */
+                tenant_id: components["parameters"]["TenantID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tenant is gone (`deleted`), or what it would remove (`planned`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantDeletion"];
+                };
+            };
+            /** @description The tenant is being deleted while its users are erased (`deleting`). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantDeletion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getAdminTenantPipeline: {

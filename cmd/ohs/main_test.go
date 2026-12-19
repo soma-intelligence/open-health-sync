@@ -131,6 +131,8 @@ func TestAdminUsage(t *testing.T) {
 		{"admin", "key", "create", "--expires-at", "2099-01-01"},
 		{"admin", "key", "list", "--tenant", "x", "--scopes", "data:read"},
 		{"admin", "key", "revoke", "--tenant", "x", "--key", "y", "--scopes", "data:read"},
+		{"admin", "tenant", "delete", "--confirm", "x"}, {"admin", "tenant", "delete", "--tenant", "x", "--name", "n"},
+		{"admin", "tenant", "delete", "--tenant", "x", "extra"},
 	} {
 		err := run(args, &buf)
 		if err == nil || !strings.Contains(err.Error(), "usage: ohs admin") {

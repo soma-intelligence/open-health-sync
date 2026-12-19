@@ -111,8 +111,8 @@ transaction as the change: if the event cannot be written, nothing changes and t
 
 ## Out of scope
 
-- Renaming or deleting a tenant. Tenants are never deleted today (the first-run setup relies on
-  it); deleting one means erasing every user, and is its own change.
+- Renaming a tenant. Deleting one came later, as its own change
+  (`DELETE /v1/admin/tenants/{tenant_id}`, see [admin-api.md](../admin-api.md#delete-a-tenant)).
 - Making a tenant an instance admin, or clearing the mark, over HTTP. It stays a command run on
   the server.
 - The admin console. It still shows the tenant of the key signed in.

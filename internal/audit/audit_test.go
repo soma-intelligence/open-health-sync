@@ -59,6 +59,7 @@ func TestClassify(t *testing.T) {
 		{"DELETE", "DELETE /v1/admin/providers/{provider}", ConfigWrite},
 		{"GET", "GET /v1/admin/tenants", ConfigRead},
 		{"POST", "POST /v1/admin/tenants", TenantCreate},
+		{"DELETE", "DELETE /v1/admin/tenants/{tenant_id}", TenantDelete},
 		{"GET", "GET /v1/admin/tenants/{tenant_id}", ConfigRead},
 		{"GET", "GET /v1/admin/tenants/{tenant_id}/pipeline", ConfigRead},
 		{"GET", "GET /v1/admin/tenants/{tenant_id}/keys", ConfigRead},

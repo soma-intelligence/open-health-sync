@@ -113,12 +113,22 @@ paste into .env.
                                  create a tenant and print its first API key;
                                  the first tenant of an instance, or one made
                                  with --admin, is an instance admin
-  tenant list                    list the tenants, with their ids and which
-                                 ones are instance admins
+  tenant list                    list the tenants, with their ids, which ones
+                                 are instance admins and which are being
+                                 deleted
   tenant admin --tenant <id> [--off]
                                  make a tenant an instance admin (its keys may
                                  turn providers on from the console), or with
                                  --off stop it being one
+  tenant delete --tenant <id> [--confirm <name>] [--erase-users] [--dry-run]
+                                 delete a tenant, its keys, webhooks and
+                                 settings; --confirm is its name typed again;
+                                 a tenant with users needs --erase-users, and
+                                 its users are then erased by the running
+                                 server's deletion worker before it goes;
+                                 --dry-run counts what would go; refused for
+                                 OHS_BOOTSTRAP_TENANT, the last tenant and
+                                 the last instance admin
   key create --tenant <id> [--expires-at <time>] [--scopes <a,b>]
                                  add an API key to a tenant (rotation); with
                                  --expires-at it stops working at that time,

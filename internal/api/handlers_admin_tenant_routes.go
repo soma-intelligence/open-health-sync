@@ -106,6 +106,12 @@ func (s *server) asTenant(h http.Handler) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		// A tenant being deleted is read, never changed: its users are
+		// being erased and nothing new is made in it.
+		if t.DeletingAt != nil && r.Method != http.MethodGet {
+			problem(w, http.StatusConflict, tenantDeletingDetail)
+			return
+		}
 		aw := &adminWriter{statusWriter: statusWriter{ResponseWriter: w}, prefix: "/v1/admin/tenants/" + t.ID.String()}
 		h.ServeHTTP(aw, r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{TenantID: t.ID, KeyID: admin.KeyID})))
 		if t.ID == admin.Actor() {

@@ -95,6 +95,14 @@ const (
 	// whether keys are set after the change and how many connections were
 	// set needs_reauth, never a key.
 	TenantProviderKeys = "tenant.provider_keys"
+	// TenantDelete is a tenant's deletion asked by an instance admin;
+	// detail has its name, the status (deleted at once, or deleting while
+	// its users are erased) and what it counted. It is recorded on the
+	// tenant deleted and outlives it.
+	TenantDelete = "tenant.delete"
+	// TenantErased is a tenant removed by the deletion worker once its last
+	// user was erased; detail has its name.
+	TenantErased = "tenant.erased"
 	// VaultKeyCreated is a tenant or user key of the vault created; detail
 	// has which (tenant or user) and its version, never key material.
 	VaultKeyCreated = "vault.key_created"
@@ -286,6 +294,8 @@ func Classify(method, pattern string) string {
 		return AuditRead
 	case path == "/v1/admin/tenants" && method == "POST":
 		return TenantCreate
+	case path == "/v1/admin/tenants/{tenant_id}" && method == "DELETE":
+		return TenantDelete
 	case path == "/v1/admin/tenants/{tenant_id}/keys" && method == "POST":
 		return KeyCreate
 	case path == "/v1/admin/tenants/{tenant_id}/keys/{key_id}" && method == "DELETE":

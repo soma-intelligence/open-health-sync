@@ -246,7 +246,7 @@ func TestBufferedActions(t *testing.T) {
 		}
 	}
 	for _, a := range []string{KeyCreate, KeyRevoke, TokenCreate, TokenRevoke, UserDelete, UserErased, DataExport,
-		ConsentWrite, ShareCreate, ShareRevoke, ShareAccess, TenantCreate, TenantProviderKeys, WebhookWrite,
+		ConsentWrite, ShareCreate, ShareRevoke, ShareAccess, TenantCreate, TenantDelete, TenantErased, TenantProviderKeys, WebhookWrite,
 		ConfigWrite, ConnectionCreate, ConnectionDelete, UserCreate, "something.new"} {
 		if Buffered(a) {
 			t.Errorf("%s must be written synchronously", a)
