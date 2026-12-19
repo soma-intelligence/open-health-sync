@@ -61,18 +61,14 @@ prov() {
   rc=0
   out="$(bash "$here/provision.sh" "$@" 2>&1)" || rc=$?
 }
-logged() { grep -q -- "$1" "$AZ_RAW"; }
+logged() { grep -qF -- "$1" "$AZ_RAW"; }
 mutating='group create|nsg create|public-ip create|nat gateway create|vnet create|subnet create|subnet update|vm create|rest --method put'
 
-# missing required env
-for v in TS_AUTHKEY BUDGET_EMAIL; do
-  : >"$AZ_RAW"
-  rc=0
-  out="$(env -u "$v" bash "$here/provision.sh" 2>&1)" || rc=$?
-  [ "$rc" = 2 ] || fail "missing $v: exit $rc, want 2"
-  case "$out" in *"$v"*) ;; *) fail "missing $v: message does not name it: $out" ;; esac
-  [ ! -s "$AZ_RAW" ] || fail "missing $v: az was called"
-done
+# no env is required: neither TS_AUTHKEY nor BUDGET_EMAIL
+: >"$AZ_RAW"
+rc=0
+out="$(env -u TS_AUTHKEY -u BUDGET_EMAIL FAKE_EXISTING="" bash "$here/provision.sh" --dry-run 2>&1)" || rc=$?
+[ "$rc" = 0 ] || fail "no optional env: exit $rc: $out"
 
 # missing public key, before any az call
 : >"$AZ_RAW"
@@ -128,6 +124,26 @@ logged 'ops@example.invalid' || fail "fresh: budget contact"
 [ "$(grep -o '"threshold":100' "$AZ_RAW" | wc -l | tr -d ' ')" = 2 ] || fail "fresh: want two 100 percent notifications"
 logged '"thresholdType":"Forecasted"' || fail "fresh: no forecasted notification"
 logged '"operator":"GreaterThanOrEqualTo"' || fail "fresh: operator"
+
+# budget with an email: Owner role and the address
+logged '"contactRoles":["Owner"]' || fail "budget lacks contactRoles Owner"
+logged '"contactEmails":["ops@example.invalid"]' || fail "budget lacks the contact email"
+
+# runs without TS_AUTHKEY: VM created, guard in custom data with an empty value
+rm -f "$AZ_CAPTURE"
+env -u TS_AUTHKEY FAKE_EXISTING="" bash "$here/provision.sh" >"$tmp/out-nots" 2>&1 || fail "without TS_AUTHKEY: provision failed: $(cat "$tmp/out-nots")"
+[ -f "$AZ_CAPTURE" ] || fail "without TS_AUTHKEY: no vm create"
+grep -q 'if \[ -n "" \]' "$AZ_CAPTURE" || fail "without TS_AUTHKEY: guard lacks an empty value: $(grep -n tailscale "$AZ_CAPTURE")"
+! grep -q '@@' "$AZ_CAPTURE" || fail "without TS_AUTHKEY: placeholder left"
+rm -f "$AZ_CAPTURE"
+FAKE_EXISTING="" prov
+grep -q 'if \[ -n "tskey-test-secret" \]' "$AZ_CAPTURE" || fail "with TS_AUTHKEY: guard lacks the key"
+
+# without BUDGET_EMAIL: Owner role, no email key
+: >"$AZ_RAW"
+env -u BUDGET_EMAIL FAKE_EXISTING="group nsg pip nat vnet subnet vm" bash "$here/provision.sh" >/dev/null 2>&1 || fail "without BUDGET_EMAIL: provision failed"
+logged '"contactRoles":["Owner"]' || fail "no email: budget lacks contactRoles Owner"
+! logged 'contactEmails' || fail "no email: budget has contactEmails"
 
 # second run creates nothing and keeps the budget (and its start date)
 FAKE_EXISTING="$all" prov

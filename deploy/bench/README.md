@@ -2,12 +2,25 @@
 
 One Azure VM (`vm-wus-07` in `rg-build-07`, `westus`, `Standard_D8as_v6`) runs the `e2e-docker`
 jobs as an ephemeral self-hosted GitHub Actions runner. The VM has no public IP and no inbound
-rule: you reach it over Tailscale. It reaches the internet through a NAT gateway (outbound only).
+rule. Tailscale is optional; without it you administer it through `az vm run-command` (see
+"Access"). It reaches the internet through a NAT gateway (outbound only).
 Runner labels: `self-hosted,linux,x64,bench`; runner name prefix `linux-x64-07`.
 
 Each start of the `bench-runner` service cleans the previous job's compose projects, orphan
 volumes, buildx builders and work directory, mints a single-use JIT config, and runs exactly one
 job.
+
+## Access
+
+The VM has no public IP and no inbound rule. Tailscale is optional: when `provision.sh` gets a
+`TS_AUTHKEY` the VM joins your tailnet at first boot. Without it, run commands on the VM through
+the Azure control plane:
+
+```sh
+az vm run-command invoke -g rg-build-07 -n vm-wus-07 --command-id RunShellScript --scripts 'systemctl status bench-runner --no-pager'
+az vm run-command invoke -g rg-build-07 -n vm-wus-07 --command-id RunShellScript --scripts 'journalctl -u bench-runner -n 50 --no-pager'
+az vm run-command invoke -g rg-build-07 -n vm-wus-07 --command-id RunShellScript --scripts 'cloud-init status --long'
+```
 
 ## Who can run a job here
 
@@ -32,7 +45,8 @@ Trust is enforced by two things:
 | File | What |
 |---|---|
 | `provision.sh` | creates the resource group, NSG, NAT gateway and its IP, VNet and subnet, VM and a budget alert; idempotent |
-| `cloud-init.yaml` | first boot: Tailscale, Docker, runner, Go, `hook.env`, then `install.sh` |
+| `vm-secrets.sh` | places `runner.env` and the App key on the VM through `az vm run-command`; never prints them |
+| `cloud-init.yaml` | first boot: Tailscale (optional), Docker, runner, Go, `hook.env`, then `install.sh` |
 | `install.sh` | installs the runner scripts, the job-started hook, `bench-jitconfig` and the unit; enables it, does not start it |
 | `runner/` | the systemd unit, the clean, mint and start scripts and the job-started hook |
 | `jitconfig/` | `bench-jitconfig`, which mints the JIT config through a GitHub App |
@@ -44,8 +58,9 @@ In this order.
 1. Log in to Azure on the maintainer's machine (`az login`) and select the subscription
    (`az account set`); `provision.sh` stops if no subscription is selected. Make sure
    `~/.ssh/vm07_ed25519.pub` exists (or set `SSH_PUBKEY`).
-2. Create a Tailscale auth key: single use, pre-authorized, 1 h expiry. It passes through
-   cloud-init (custom data), so it must be worthless after first boot.
+2. Optional: create a Tailscale auth key (single use, pre-authorized, 1 h expiry). It passes
+   through cloud-init (custom data), so it must be worthless after first boot. Skip it to run
+   without Tailscale.
 3. Create the GitHub App `build-07-bot`. Organization permission "Self-hosted runners: Read and
    write", and nothing else. Install it on this repository only. Download its private key. The
    Contents, Pull requests and Issues permissions the autofix needs come with rollout step 4
@@ -53,18 +68,20 @@ In this order.
 4. Check the organization plan, then create the runner group. The group must tick "Allow public
    repositories" (this repository is public). Custom runner groups and "selected workflows" need
    a paid organization plan: on a paid plan, limit the group to this repository and to the
-   workflow `e2e-docker.yml`. On the Free plan the runner goes to the default group, and the
-   job-started hook is the only workflow restriction.
+   workflow `e2e-docker.yml`. On the Free plan the runner goes to the default group (id `1`, which
+   is the `BENCH_RUNNER_GROUP_ID` default); its "Allow public repositories" must be on. The
+   job-started hook is then the only workflow restriction.
 5. Check the VM size and the quota in `westus`, then run the provisioning script:
 
    ```sh
    az vm list-skus -l westus --size Standard_D8as_v6 -o table   # empty Restrictions column
    az vm list-usage -l westus -o table | grep -i 'DASv6'         # 8 vCPUs free at least
-   TS_AUTHKEY=... BUDGET_EMAIL=... deploy/bench/provision.sh --dry-run   # review
-   TS_AUTHKEY=... BUDGET_EMAIL=... deploy/bench/provision.sh
+   deploy/bench/provision.sh --dry-run   # review
+   deploy/bench/provision.sh
    ```
 
-   `TS_AUTHKEY` and `BUDGET_EMAIL` are required. Pinned defaults exist for `RUNNER_VERSION`,
+   No env is required. `TS_AUTHKEY` (optional) joins the VM to Tailscale. Budget alerts go to the
+   subscription Owner role; `BUDGET_EMAIL` (optional) adds an address. Pinned defaults exist for `RUNNER_VERSION`,
    `RUNNER_SHA256`, `GO_VERSION` and `GO_SHA256`; override them by environment to bump a version
    (always with the matching sha256). `REPO_REF` (default `main`) is the ref the VM builds
    root-run scripts from: keep it a protected branch or a tag. `REPO_URL` (default: the `origin`
@@ -76,15 +93,25 @@ In this order.
    an NVMe disk controller (`Standard_D8as_v6` has no SCSI). Outbound traffic leaves through the
    NAT gateway `nat-07` and its static IP `pip-nat-07`; the gateway costs about 35 USD a month,
    inside the monthly budget of 300 USD (alerts at 100 percent actual and forecasted spend).
-6. On the VM, over Tailscale, check that the data disk is there and mounted:
+6. Check that the data disk is there and mounted, through run-command (or Tailscale):
    `ls -l /dev/disk/azure/data/by-lun/` lists `0`, and `findmnt /data` shows it. Then place
-   `/etc/bench/runner.env` and the App private key. Both must be `root:root`, mode `600`; the
-   mint script refuses anything else. `runner.env` sets `BENCH_GH_APP_KEY` to the key path, plus
-   `BENCH_GH_ORG`, `BENCH_GH_APP_ID`, `BENCH_RUNNER_GROUP_ID`, `BENCH_RUNNER_LABELS`
-   (`self-hosted,linux,x64,bench`), `BENCH_RUNNER_NAME_PREFIX` (`linux-x64-07`) and
-   `BENCH_RUNNER_WORK=/data/runner/work`, all read by `bench-jitconfig`. `runner-clean.sh`
-   empties that same `BENCH_RUNNER_WORK` before each job.
-7. Start the service: `sudo systemctl start bench-runner`. It is enabled at boot already.
+   `/etc/bench/runner.env` and the App private key with `vm-secrets.sh`, from the maintainer's
+   machine (no inbound network needed):
+
+   ```sh
+   APP_KEY_FILE=~/Downloads/build-07-bot.private-key.pem BENCH_GH_APP_ID=<app id> BENCH_GH_ORG=<org> \
+     deploy/bench/vm-secrets.sh --dry-run
+   APP_KEY_FILE=... BENCH_GH_APP_ID=... BENCH_GH_ORG=... deploy/bench/vm-secrets.sh --start
+   ```
+
+   It writes both files `root:root`, mode `600` (the mint script refuses anything else), and with
+   `--start` restarts the service. Optional env: `BENCH_RUNNER_GROUP_ID` (default `1`),
+   `BENCH_RUNNER_LABELS` (`self-hosted,linux,x64,bench`), `BENCH_RUNNER_NAME_PREFIX`
+   (`linux-x64-07`), `BENCH_RUNNER_WORK` (`/data/runner/work`, emptied by `runner-clean.sh`
+   before each job). The key and the payload are never printed; the script deletes its own copy
+   on the VM.
+7. Start the service if you did not pass `--start`: `systemctl start bench-runner` (through
+   run-command, or `sudo` over Tailscale). It is enabled at boot already.
 8. Set the repository variable `BENCH_RUNNER=on`.
 
 ## Updating the VM
@@ -132,6 +159,6 @@ between restarts up to one try every 10 minutes.
 ## CI
 
 Job `test` in `.github/workflows/ci.yml` has a step "Bench scripts self-test" that runs
-`provision_test.sh`, `install_test.sh`, `runner/runner-mint_test.sh`,
+`provision_test.sh`, `install_test.sh`, `vm-secrets_test.sh`, `runner/runner-mint_test.sh`,
 `runner/runner-clean_test.sh` and `runner/job-started_test.sh`. None of them calls Azure or
 GitHub.

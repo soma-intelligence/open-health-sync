@@ -5,8 +5,8 @@
 # provision.sh fills in the eight marked values (@@TS_AUTHKEY@@,
 # @@RUNNER_VERSION@@, @@RUNNER_SHA256@@, @@GO_VERSION@@, @@GO_SHA256@@,
 # @@REPO_REF@@, @@REPO_URL@@, @@REPO_SLUG@@) before passing this file as custom
-# data. No secret lives here: the Tailscale key is a one-shot placeholder and
-# the GitHub App key is placed by hand under /etc/bench.
+# data. No secret lives here: the Tailscale key (optional) is a one-shot placeholder
+# and the GitHub App key is placed by vm-secrets.sh under /etc/bench.
 
 package_update: true
 
@@ -63,10 +63,9 @@ write_files:
 # runcmd is one shell script: stop at the first failing step.
 runcmd:
   - set -eu
-  # Tailscale first, joined with a one-shot key, so the box is reachable if a
-  # later step fails.
-  - curl -fsSL https://tailscale.com/install.sh | sh
-  - tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07
+  # Tailscale first when a key was given (one-shot), so the box is reachable if
+  # a later step fails. Without a key, admin goes through az vm run-command.
+  - if [ -n "@@TS_AUTHKEY@@" ]; then curl -fsSL https://tailscale.com/install.sh | sh && tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07; fi
   - mkdir -p /data/docker /data/runner /etc/bench
   # Secrets in /etc/bench are 0600 each; 711 lets the runner read hook.env by
   # name without listing the directory.

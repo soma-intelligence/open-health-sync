@@ -28,6 +28,7 @@ jobs:
         run: |
           bash deploy/bench/provision_test.sh
           bash deploy/bench/install_test.sh
+          bash deploy/bench/vm-secrets_test.sh
           bash deploy/bench/runner/runner-mint_test.sh
           bash deploy/bench/runner/runner-clean_test.sh
           bash deploy/bench/runner/job-started_test.sh

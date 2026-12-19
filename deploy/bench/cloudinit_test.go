@@ -115,7 +115,7 @@ func TestCloudInitData(t *testing.T) {
 			t.Errorf("package %s missing", p)
 		}
 	}
-	for _, want := range []string{"tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07", "/data/runner"} {
+	for _, want := range []string{`if [ -n "@@TS_AUTHKEY@@" ]`, "tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07", "/data/runner"} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("cloud-init.yaml lacks %q", want)
 		}

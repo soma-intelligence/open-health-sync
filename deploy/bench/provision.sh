@@ -9,10 +9,11 @@
 #
 # Usage: provision.sh [--dry-run]
 #
-# Required env:
-#   TS_AUTHKEY    Tailscale key: single use, pre-authorized, 1 h expiry
-#   BUDGET_EMAIL  address that receives the budget alerts
-# Optional env (pinned defaults below):
+# No env is required. Optional env (pinned defaults below):
+#   TS_AUTHKEY    Tailscale key (single use, pre-authorized, 1 h expiry); empty
+#                 skips Tailscale, admin then goes through az vm run-command
+#   BUDGET_EMAIL  extra address for the budget alerts; they always go to the
+#                 subscription Owner role
 #   RUNNER_VERSION RUNNER_SHA256 GO_VERSION GO_SHA256
 #   REPO_REF      ref the VM builds root-run scripts from (default main)
 #   REPO_URL      repository the VM clones (default: the origin remote, as
@@ -59,8 +60,8 @@ die() {
   exit 2
 }
 
-[ -n "${TS_AUTHKEY:-}" ] || die "TS_AUTHKEY is required"
-[ -n "${BUDGET_EMAIL:-}" ] || die "BUDGET_EMAIL is required"
+TS_AUTHKEY="${TS_AUTHKEY:-}"
+BUDGET_EMAIL="${BUDGET_EMAIL:-}"
 [ -f "$ssh_pubkey" ] || die "SSH public key not found at $ssh_pubkey (set SSH_PUBKEY)"
 
 # Repository URL, normalised to https://github.com/<owner>/<repo>.
@@ -76,9 +77,17 @@ REPO_SLUG="$repo_slug"
 REPO_URL="https://github.com/$repo_slug"
 
 # Values go through sed into the custom data: keep them to a safe alphabet.
-for v in TS_AUTHKEY RUNNER_VERSION RUNNER_SHA256 GO_VERSION GO_SHA256 REPO_REF REPO_SLUG; do
+for v in RUNNER_VERSION RUNNER_SHA256 GO_VERSION GO_SHA256 REPO_REF REPO_SLUG; do
   printf '%s' "${!v}" | grep -Eq '^[A-Za-z0-9._/-]+$' || die "$v has characters outside A-Za-z0-9._/-"
 done
+
+# The Tailscale key is optional: empty is fine, anything else is checked.
+if [ -n "$TS_AUTHKEY" ]; then
+  printf '%s' "$TS_AUTHKEY" | grep -Eq '^[A-Za-z0-9._/-]+$' || die "TS_AUTHKEY has characters outside A-Za-z0-9._/-"
+fi
+if [ -n "$BUDGET_EMAIL" ]; then
+  printf '%s' "$BUDGET_EMAIL" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$' || die "BUDGET_EMAIL is not an email address"
+fi
 
 # Prints and runs a mutating command; with --dry-run only prints it. The
 # custom data path is never shown.
@@ -165,11 +174,14 @@ if ! "$az_bin" vm show -g "$rg" -n "$vm" >/dev/null 2>&1; then
     --custom-data "$custom_data"
 fi
 
-# Budget: 300 per month, alert at 100 percent actual and forecasted spend.
+# Budget: 300 per month, alert at 100 percent actual and forecasted spend, to
+# the subscription Owner role, plus BUDGET_EMAIL when set.
 start="$(date -u +%Y-%m-01)"
 end="$(date -u -d '+5 years' +%Y-%m-01 2>/dev/null || date -u -v+5y +%Y-%m-01)"
 notification() {
-  printf '{"enabled":true,"operator":"GreaterThanOrEqualTo","threshold":100,"thresholdType":"%s","contactEmails":["%s"]}' "$1" "$BUDGET_EMAIL"
+  local emails=""
+  if [ -n "$BUDGET_EMAIL" ]; then emails="$(printf ',"contactEmails":["%s"]' "$BUDGET_EMAIL")"; fi
+  printf '{"enabled":true,"operator":"GreaterThanOrEqualTo","threshold":100,"thresholdType":"%s","contactRoles":["Owner"]%s}' "$1" "$emails"
 }
 body="$(printf '{"properties":{"category":"Cost","amount":300,"timeGrain":"Monthly","timePeriod":{"startDate":"%sT00:00:00Z","endDate":"%sT00:00:00Z"},"notifications":{"actual100":%s,"forecasted100":%s}}}' \
   "$start" "$end" "$(notification Actual)" "$(notification Forecasted)")"
