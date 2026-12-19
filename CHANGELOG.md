@@ -283,7 +283,8 @@ release may change the API, the configuration or the database schema.
 
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
-  library advisories `govulncheck` reports for Go 1.26.11.
+  library advisories `govulncheck` reports for Go 1.26.11. `golang.org/x/net` moves to 0.64.0 for GO-2026-7052, with
+  `x/crypto`, `x/sync`, `x/sys` and `x/text` updated along with it.
 
 - A Health Connect line whose time is Go's zero instant (`0001-01-01T00:00:00Z`) is refused by the
   mapper as a zero time instead of leaving it as a sample with no start date (#281).
