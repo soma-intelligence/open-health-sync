@@ -65,7 +65,7 @@ runcmd:
   - set -eu
   # Tailscale first when a key was given (one-shot), so the box is reachable if
   # a later step fails. Without a key, admin goes through az vm run-command.
-  - if [ -n "@@TS_AUTHKEY@@" ]; then curl -fsSL https://tailscale.com/install.sh | sh && tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07; fi
+  - if [ -n "@@TS_AUTHKEY@@" ]; then curl -fsSL -o /tmp/tailscale-install.sh https://tailscale.com/install.sh; sh /tmp/tailscale-install.sh; tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07; fi
   - mkdir -p /data/docker /data/runner /etc/bench
   # Secrets in /etc/bench are 0600 each; 711 lets the runner read hook.env by
   # name without listing the directory.

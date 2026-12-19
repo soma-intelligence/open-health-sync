@@ -109,7 +109,9 @@ In this order.
    `BENCH_RUNNER_LABELS` (`self-hosted,linux,x64,bench`), `BENCH_RUNNER_NAME_PREFIX`
    (`linux-x64-07`), `BENCH_RUNNER_WORK` (`/data/runner/work`, emptied by `runner-clean.sh`
    before each job). The key and the payload are never printed; the script deletes its own copy
-   on the VM.
+   on the VM. It exits 1 and shows the remote output unless the VM confirms. Confirm anyway:
+   `az vm run-command invoke -g rg-build-07 -n vm-wus-07 --command-id RunShellScript --scripts 'ls -l /etc/bench'`
+   (`runner.env` and `app.pem`, both `-rw------- root root`).
 7. Start the service if you did not pass `--start`: `systemctl start bench-runner` (through
    run-command, or `sudo` over Tailscale). It is enabled at boot already.
 8. Set the repository variable `BENCH_RUNNER=on`.

@@ -21,11 +21,14 @@ prev=""
 for a in "$@"; do
   if [ "$prev" = --scripts ]; then
     case "$a" in
-      @*) cp "${a#@}" "$AZ_SCRIPT"; echo "${a#@}" >"$AZ_SCRIPT.path"; stat -f '%Lp' "${a#@}" >"$AZ_SCRIPT.mode" 2>/dev/null || stat -c '%a' "${a#@}" >"$AZ_SCRIPT.mode" ;;
+      @*) cp "${a#@}" "$AZ_SCRIPT"; echo "${a#@}" >"$AZ_SCRIPT.path"; stat -c '%a' "${a#@}" >"$AZ_SCRIPT.mode" 2>/dev/null || stat -f '%Lp' "${a#@}" >"$AZ_SCRIPT.mode" ;;
     esac
   fi
   prev="$a"
 done
+# What the remote script printed (value[0].message), or a failure.
+echo "${FAKE_MSG-vm-secrets-ok}"
+exit "${FAKE_RC:-0}"
 FAKE
 chmod 755 "$tmp/bin/az"
 
@@ -77,7 +80,12 @@ grep -qx 'install -d -m 711 -o root -g root /etc/bench' "$s" || fail "script lac
 grep -q 'chown root:root /etc/bench/runner.env /etc/bench/app.pem' "$s" || fail "script lacks chown"
 grep -q 'chmod 600 /etc/bench/runner.env /etc/bench/app.pem' "$s" || fail "script lacks chmod 600"
 ! grep -q 'systemctl' "$s" || fail "restart without --start"
-[ "$(tail -n 1 "$s")" = 'rm -f -- "$0"' ] || fail "last line is not rm -f -- \"\$0\": $(tail -n 1 "$s")"
+grep -qx "trap 'rm -f -- \"\$0\"' EXIT" "$s" || fail "script lacks the EXIT trap that removes itself"
+[ "$(sed -n 2p "$s")" = "trap 'rm -f -- \"\$0\"' EXIT" ] || fail "trap is not the second line"
+[ "$(tail -n 1 "$s")" = 'echo vm-secrets-ok' ] || fail "last line is not the success marker: $(tail -n 1 "$s")"
+grep -qx 'rm -f /etc/bench/runner.env /etc/bench/app.pem' "$s" || fail "old files are not removed before writing"
+grep -q -- "--query value\\[0\\].message -o tsv" "$AZ_RAW" || fail "az call lacks --query/-o tsv: $(cat "$AZ_RAW")"
+case "$out" in *vm-secrets-ok*|*placed*) ;; *) fail "no success line: $out" ;; esac
 
 payload() {
   sed -n "s#^printf '%s' '\\([^']*\\)' | base64 -d >$1\$#\\1#p" "$s"
@@ -116,10 +124,21 @@ done
 run --start
 [ "$rc" = 0 ] || fail "--start: exit $rc: $out"
 grep -qx 'systemctl restart bench-runner' "$AZ_SCRIPT" || fail "--start: no restart"
-[ "$(tail -n 1 "$AZ_SCRIPT")" = 'rm -f -- "$0"' ] || fail "--start: last line is not the self-delete"
+[ "$(tail -n 1 "$AZ_SCRIPT")" = 'echo vm-secrets-ok' ] || fail "--start: last line is not the success marker"
 a="$(grep -n 'systemctl restart' "$AZ_SCRIPT" | cut -d: -f1)"
 b="$(grep -n 'base64 -d >/etc/bench/app.pem' "$AZ_SCRIPT" | cut -d: -f1)"
 [ "$a" -gt "$b" ] || fail "--start: restart before the key is placed"
+
+# remote failure: non-zero exit, the remote message shown, no payload
+FAKE_MSG="install: cannot create directory: boom" run
+[ "$rc" != 0 ] || fail "remote failure: exit 0: $out"
+case "$out" in *"cannot create directory: boom"*) ;; *) fail "remote failure: message not shown: $out" ;; esac
+case "$out" in *vm-secrets-ok*) fail "remote failure: reported success" ;; esac
+case "$out" in *"$(payload /etc/bench/app.pem)"*) fail "remote failure: payload in output" ;; esac
+FAKE_MSG="" run
+[ "$rc" != 0 ] || fail "empty remote message: exit 0"
+FAKE_RC=1 FAKE_MSG="" run
+[ "$rc" != 0 ] || fail "az failure: exit 0"
 
 # dry run: no call, redacted
 run --dry-run --start

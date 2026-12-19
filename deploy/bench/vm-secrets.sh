@@ -76,16 +76,19 @@ ENV
 
 {
   echo 'set -eu'
+  # run-command keeps a copy of the script on the VM: remove it however we end.
+  # shellcheck disable=SC2016 # $0 expands on the VM
+  echo "trap 'rm -f -- \"\$0\"' EXIT"
   echo 'umask 077'
   echo 'install -d -m 711 -o root -g root /etc/bench'
+  # No window with an old file mode: remove, then write under umask 077.
+  echo 'rm -f /etc/bench/runner.env /etc/bench/app.pem'
   echo "printf '%s' '$(b64 "$env_file")' | base64 -d >/etc/bench/runner.env"
   echo "printf '%s' '$(b64 "$APP_KEY_FILE")' | base64 -d >/etc/bench/app.pem"
   echo 'chown root:root /etc/bench/runner.env /etc/bench/app.pem'
   echo 'chmod 600 /etc/bench/runner.env /etc/bench/app.pem'
   if [ "$start" = 1 ]; then echo 'systemctl restart bench-runner'; fi
-  # run-command keeps a copy of the script on the VM: remove it.
-  # shellcheck disable=SC2016 # $0 expands on the VM
-  echo 'rm -f -- "$0"'
+  echo 'echo vm-secrets-ok'
 } >"$script"
 
 if [ "$dry_run" = 1 ]; then
@@ -94,4 +97,19 @@ if [ "$dry_run" = 1 ]; then
 fi
 
 echo "run: az vm run-command invoke -g $rg -n $vm --command-id RunShellScript --scripts <redacted>"
-"$az_bin" vm run-command invoke -g "$rg" -n "$vm" --command-id RunShellScript --scripts "@$script"
+# run-command exits 0 even when the script fails: the script ends with a marker
+# and only its output (never the payload) is shown.
+rc=0
+msg="$("$az_bin" vm run-command invoke -g "$rg" -n "$vm" --command-id RunShellScript \
+  --query 'value[0].message' -o tsv --scripts "@$script")" || rc=$?
+if [ "$rc" = 0 ]; then
+  case "$msg" in
+    *vm-secrets-ok*)
+      echo "vm-secrets: runner.env and app.pem placed on $vm"
+      exit 0
+      ;;
+  esac
+fi
+echo "vm-secrets: the VM did not confirm the placement (az exit $rc). Remote output:" >&2
+printf '%s\n' "$msg" >&2
+exit 1

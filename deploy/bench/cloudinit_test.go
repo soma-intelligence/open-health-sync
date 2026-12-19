@@ -131,6 +131,26 @@ func TestCloudInitData(t *testing.T) {
 	}
 }
 
+// The Tailscale guard must not swallow a failed install: no `&&` list (set -e
+// ignores a failure inside it) and no `curl | sh` (a failed download is lost).
+func TestTailscaleGuardFailsLoudly(t *testing.T) {
+	_, c := readCI(t)
+	g, _ := c.RunCmd[1].(string)
+	if !strings.HasPrefix(g, `if [ -n "@@TS_AUTHKEY@@" ]; then `) || !strings.HasSuffix(g, "; fi") {
+		t.Fatalf("runcmd[1] is not the TS_AUTHKEY guard: %q", g)
+	}
+	for _, bad := range []string{"&&", "| sh", "|sh"} {
+		if strings.Contains(g, bad) {
+			t.Errorf("guard contains %q: %q", bad, g)
+		}
+	}
+	for _, want := range []string{"curl -fsSL -o /tmp/tailscale-install.sh https://tailscale.com/install.sh;", "sh /tmp/tailscale-install.sh;", "tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07"} {
+		if !strings.Contains(g, want) {
+			t.Errorf("guard lacks %q", want)
+		}
+	}
+}
+
 // runcmd is one shell script: it must stop at the first failing step, and the
 // box must be reachable over Tailscale before anything else can fail.
 func TestRunCmdStopsOnError(t *testing.T) {
