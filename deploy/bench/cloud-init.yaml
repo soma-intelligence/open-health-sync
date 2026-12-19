@@ -1,0 +1,100 @@
+#cloud-config
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Benchmark VM: Ubuntu 24.04, ephemeral self-hosted GitHub Actions runner.
+# provision.sh fills in the eight marked values (@@TS_AUTHKEY@@,
+# @@RUNNER_VERSION@@, @@RUNNER_SHA256@@, @@GO_VERSION@@, @@GO_SHA256@@,
+# @@REPO_REF@@, @@REPO_URL@@, @@REPO_SLUG@@) before passing this file as custom
+# data. No secret lives here: the Tailscale key (optional) is a one-shot placeholder
+# and the GitHub App key is placed by vm-secrets.sh under /etc/bench.
+
+package_update: true
+
+packages:
+  - docker.io
+  - docker-buildx
+  - docker-compose-v2
+  - git
+  - git-lfs
+  - jq
+  - curl
+  - iptables-persistent
+  - make
+
+# The docker group comes with the docker.io package, which is installed after
+# users are created: membership is added in runcmd.
+users:
+  - default
+  - name: runner
+    shell: /bin/bash
+    lock_passwd: true
+  - name: bench
+    shell: /bin/bash
+    lock_passwd: true
+
+fs_setup:
+  - label: data
+    filesystem: ext4
+    device: /dev/disk/azure/data/by-lun/0
+    partition: none
+
+mounts:
+  - ["LABEL=data", "/data", "ext4", "defaults,noatime,nofail", "0", "2"]
+
+write_files:
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {
+        "data-root": "/data/docker",
+        "features": { "containerd-snapshotter": false }
+      }
+  - path: /etc/systemd/system/docker.service.d/data.conf
+    permissions: "0644"
+    content: |
+      [Unit]
+      RequiresMountsFor=/data
+  # Read by the runner's job-started hook (runner/job-started.sh).
+  - path: /etc/bench/hook.env
+    permissions: "0644"
+    owner: root:root
+    content: |
+      BENCH_REPO=@@REPO_SLUG@@
+
+# runcmd is one shell script: stop at the first failing step.
+runcmd:
+  - set -eu
+  # Tailscale first when a key was given (one-shot), so the box is reachable if
+  # a later step fails. Without a key, admin goes through az vm run-command.
+  - if [ -n "@@TS_AUTHKEY@@" ]; then curl -fsSL -o /tmp/tailscale-install.sh https://tailscale.com/install.sh; sh /tmp/tailscale-install.sh; tailscale up --authkey=@@TS_AUTHKEY@@ --hostname=vm-wus-07; fi
+  - mkdir -p /data/docker /data/runner /etc/bench
+  # Secrets in /etc/bench are 0600 each; 711 lets the runner read hook.env by
+  # name without listing the directory.
+  - chmod 711 /etc/bench
+  - usermod -aG docker runner
+  - usermod -aG docker bench
+  - systemctl daemon-reload
+  - systemctl restart docker
+  # The VM metadata service is off limits to the users that run jobs.
+  - iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner runner -j REJECT 2>/dev/null || iptables -A OUTPUT -d 169.254.169.254 -m owner --uid-owner runner -j REJECT
+  - iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner bench -j REJECT 2>/dev/null || iptables -A OUTPUT -d 169.254.169.254 -m owner --uid-owner bench -j REJECT
+  # And the containers, through the chain Docker leaves for operators.
+  - iptables -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j REJECT
+  - netfilter-persistent save
+  # Actions runner, checked against a pinned hash.
+  - curl -fsSL -o /tmp/actions-runner.tar.gz https://github.com/actions/runner/releases/download/v@@RUNNER_VERSION@@/actions-runner-linux-x64-@@RUNNER_VERSION@@.tar.gz
+  - echo "@@RUNNER_SHA256@@  /tmp/actions-runner.tar.gz" | sha256sum -c -
+  - tar -xzf /tmp/actions-runner.tar.gz -C /data/runner
+  - rm -f /tmp/actions-runner.tar.gz
+  - /data/runner/bin/installdependencies.sh
+  - mkdir -p /data/runner/work
+  - chown -R runner:runner /data/runner
+  # Go, only to build bench-jitconfig, checked against a pinned hash.
+  - curl -fsSL -o /tmp/go@@GO_VERSION@@.linux-amd64.tar.gz https://go.dev/dl/go@@GO_VERSION@@.linux-amd64.tar.gz
+  - echo "@@GO_SHA256@@  /tmp/go@@GO_VERSION@@.linux-amd64.tar.gz" | sha256sum -c -
+  - rm -rf /usr/local/go
+  - tar -xzf /tmp/go@@GO_VERSION@@.linux-amd64.tar.gz -C /usr/local
+  - rm -f /tmp/go@@GO_VERSION@@.linux-amd64.tar.gz
+  # Runner scripts, bench-jitconfig and bench-runner.service come from the repository.
+  - git clone --depth 1 --branch @@REPO_REF@@ @@REPO_URL@@ /opt/bench-src
+  - /opt/bench-src/deploy/bench/install.sh
