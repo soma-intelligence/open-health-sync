@@ -1,0 +1,19 @@
+[Unit]
+Description=Ephemeral GitHub Actions runner (one job per start)
+After=docker.service network-online.target tailscaled.service
+Wants=network-online.target
+Requires=docker.service
+RequiresMountsFor=/data
+
+[Service]
+User=runner
+Group=runner
+WorkingDirectory=/data/runner
+ExecStartPre=+/usr/local/lib/bench/runner-clean.sh
+ExecStartPre=+/usr/local/lib/bench/runner-mint.sh
+ExecStart=/usr/local/lib/bench/runner-start.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

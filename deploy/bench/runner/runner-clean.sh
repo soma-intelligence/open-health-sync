@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Runs as root (ExecStartPre=+) before the JIT config is minted. Removes what
+# the previous job left behind: its compose projects (with volumes) and the
+# runner work directory. Projects that are not ours are left alone.
+set -euo pipefail
+
+work="${BENCH_WORK:-/data/runner/work}"
+
+while IFS= read -r project; do
+  case "$project" in
+    ohs-e2e* | bench-*)
+      docker compose -p "$project" down -v || echo "runner-clean: could not bring down $project" >&2
+      ;;
+  esac
+done < <(docker compose ls -q)
+
+if [ -d "$work" ]; then
+  find "$work" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+fi
