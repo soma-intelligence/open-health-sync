@@ -287,6 +287,10 @@ release may change the API, the configuration or the database schema.
   it its old id (the Fitbit app rewrites sleep sessions this way), and the tombstone of the first
   deletion held back every later copy. A tombstone now carries the time its deletion was captured,
   a later deletion moves it forward, and only copies modified up to it are skipped.
+- The Kotlin SDK's `HealthConnectSync` no longer sends the deletion of a Health Connect record that
+  is written again under the same id in the same changes run. Both reached the server together, and
+  the record, modified before the deletion was received, was held back. Only the last change of an id
+  is kept, and deletions are queued at the end of the run (#312).
 - A `SupersedeMoved` sample (a Health Connect record whose start moved) whose stored copy sits in a
   compressed chunk no longer fails its upload. The supersede step ran a `DELETE` with no time bound on
   `external_id`, which is not a segmentby or orderby column, so TimescaleDB decompressed every batch of

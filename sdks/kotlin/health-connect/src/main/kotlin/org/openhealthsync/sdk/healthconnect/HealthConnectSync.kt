@@ -116,8 +116,10 @@ public data class SyncReport(
  * For each record type, the first sync reads a backfill window
  * ([HealthConnectSyncOptions.initialBackfill]); later syncs read the changes since the stored
  * changes token: the records added or edited become upload lines, grouped into parts by type
- * and local day, and the ids of the deleted records follow as `Deletion` lines. A token that
- * has expired is replaced, and the type read again over a time window.
+ * and local day, and the ids of the deleted records follow as `Deletion` lines at the end of
+ * the run. A record deleted and then written again under the same id in one run is sent
+ * without its deletion. A token that has expired is replaced, and the type read again over a
+ * time window.
  *
  * Every part is written to the [queue] on disk before the token is saved, then uploaded in
  * order. A part that cannot be sent (no network, server down, token refused) stays in the
@@ -240,7 +242,10 @@ public class HealthConnectSync(
                 round.commit(token)
                 return
             }
-            if (round.builder.bufferedBytes >= options.maxBufferedBytes) round.commit(token)
+            if (round.builder.bufferedBytes >= options.maxBufferedBytes) {
+                // The token moves only past deletions on disk; held ones are read again after a failure.
+                if (round.holdsDeletions) round.flush() else round.commit(token)
+            }
         }
     }
 
@@ -261,7 +266,18 @@ public class HealthConnectSync(
     private inner class Round(val type: HealthConnectRecordType, val builder: HealthConnectPartBuilder, val report: Report) {
         private val zone = options.zone ?: ZoneId.systemDefault()
 
+        /**
+         * The ids deleted in this changes run, queued only at its end: Health Connect gives a
+         * record deleted and inserted again its old id, and the server holds back a copy modified
+         * before the deletion reached it, so the deletion of a record a later change writes
+         * again must not be sent.
+         */
+        private val deletions = LinkedHashSet<String>()
+
+        val holdsDeletions: Boolean get() = deletions.isNotEmpty()
+
         fun add(record: androidx.health.connect.client.records.Record) {
+            deletions.remove(record.metadata.id)
             val line = HealthConnectLines.line(record)
             if (line == null || !builder.add(type.wireName, HealthConnectLines.day(record, zone), line)) {
                 report.skippedRecords++
@@ -271,10 +287,7 @@ public class HealthConnectSync(
         }
 
         fun addDeletion(recordId: String) {
-            if (recordId.isEmpty()) return
-            // A deletion has no time of its own: its part is dated today, like the Swift SDK's.
-            builder.addDeletion(AppleHealthPartBuilder.localDay(now(), zone), recordId)
-            report.deletionsByType.merge(type.wireName, 1, Int::plus)
+            if (recordId.isNotEmpty()) deletions += recordId
         }
 
         /** Writes the lines held in memory to the queue. */
@@ -285,8 +298,13 @@ public class HealthConnectSync(
             if (builder.batch !in report.batchIds) report.batchIds += builder.batch
         }
 
-        /** [flush], then saves [token]: everything read before it is now on disk. */
+        /** Adds the deletions held, [flush], then saves [token]: everything read before it is now on disk. */
         suspend fun commit(token: String) {
+            // A deletion has no time of its own: its part is dated today, like the Swift SDK's.
+            val day = AppleHealthPartBuilder.localDay(now(), zone)
+            for (recordId in deletions) builder.addDeletion(day, recordId)
+            if (deletions.isNotEmpty()) report.deletionsByType.merge(type.wireName, deletions.size, Int::plus)
+            deletions.clear()
             flush()
             tokens.setToken(type.wireName, token)
         }

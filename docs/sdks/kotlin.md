@@ -234,6 +234,8 @@ What a sync does, per record type:
   grant unless the app holds the history permission.
 - **Later runs**: it reads the changes since the stored changes token. Records added or edited
   go up as lines; the ids of deleted records go up as `Deletion` lines, which the server applies.
+  Only the last change of a record in a run is sent: a record deleted and written again under
+  the same id (some apps rewrite a sleep session this way) goes up without its deletion.
 - **Expired token**: Health Connect keeps changes about 30 days. After a longer gap the token is
   replaced and the type read again over `expiredTokenWindow` (30 days). Records deleted during
   the gap are not known and stay on the server.
