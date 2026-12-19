@@ -102,6 +102,8 @@ fails at processing.
   `metadata.lastModifiedTime` is after the deletion reached the server. Health Connect gives a
   record its app writes again (same `clientRecordId`) its old id: some apps, the Fitbit app among
   them, rewrite a sleep session by deleting it and inserting it again, and that copy is stored.
+  Send only the last change of an id in a changes run: a deletion and the copy written after it,
+  sent together, both reach the server after the copy was modified, and the copy is skipped.
 - **Glucose**: `specimenSource` goes to `metadata.specimen`. When it is `interstitial_fluid` (a
   CGM), the [FHIR output](../fhir.md) codes the Observation with LOINC `99504-3` instead of
   `2339-0`.

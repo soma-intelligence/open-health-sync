@@ -10,7 +10,11 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.Instant
 
-/** One page of the changes since a token. */
+/**
+ * One page of the changes since a token. An id is in at most one of [upserted] and
+ * [deletedIds], as its last change in the page: a record deleted and written again is only in
+ * [upserted], a record written and then deleted only in [deletedIds].
+ */
 public class HealthConnectChanges(
     /** The records added or edited, in the order Health Connect reports them. */
     public val upserted: List<Record>,
@@ -76,7 +80,15 @@ public class ClientHealthConnectReader(
         }
         val upserted = ArrayList<Record>()
         val deleted = ArrayList<String>()
-        for (change in res.changes) {
+        // The two lists lose the order of the changes, so only the last change of an id is kept.
+        val last = lastChangePerId(res.changes) { change ->
+            when (change) {
+                is UpsertionChange -> change.record.metadata.id
+                is DeletionChange -> change.recordId
+                else -> ""
+            }
+        }
+        for (change in last) {
             when (change) {
                 is UpsertionChange -> upserted += change.record
                 is DeletionChange -> deleted += change.recordId
@@ -97,4 +109,14 @@ public class ClientHealthConnectReader(
         )
         return HealthConnectPage(res.records, res.pageToken)
     }
+}
+
+/**
+ * [changes] without the ones a later change of the same id replaces, in their order. A change
+ * whose [id] is empty is kept.
+ */
+internal fun <C> lastChangePerId(changes: List<C>, id: (C) -> String): List<C> {
+    val lastIndex = HashMap<String, Int>()
+    changes.forEachIndexed { i, change -> id(change).takeIf { it.isNotEmpty() }?.let { lastIndex[it] = i } }
+    return changes.filterIndexed { i, change -> id(change).let { it.isEmpty() || lastIndex[it] == i } }
 }

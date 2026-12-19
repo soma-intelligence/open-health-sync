@@ -167,6 +167,62 @@ class HealthConnectSyncTest {
     }
 
     @Test
+    fun aRecordDeletedAndWrittenAgainInOneRunIsSentWithoutItsDeletion() = runTest {
+        // The server holds back a copy modified before a deletion reached it, and the
+        // deletion and the copy written again would reach it together (#312).
+        val h = Harness()
+        h.tokens.setToken("Steps", "t0")
+        h.reader.changesByToken["t0"] = HealthConnectChanges(listOf(steps("st-1")), listOf("st-2", "st-3"), "t1", hasMore = true)
+        h.reader.changesByToken["t1"] = HealthConnectChanges(listOf(steps("st-2")), listOf("st-1"), "t2", hasMore = false)
+        val report = h.sync.sync(setOf(STEPS))
+
+        // st-2 deleted, then written again: only the record goes. st-1 written, then deleted:
+        // its deletion goes, after the record.
+        assertEquals(mapOf("Steps" to 2), report.linesByType)
+        assertEquals(mapOf("Steps" to 2), report.deletionsByType)
+        assertEquals(listOf("Steps", "Deletion"), h.uploader.stored.map { it.type })
+        assertEquals(listOf("st-1", "st-2"), linesOf(h.uploader.stored[0]).map { it.getValue("metadata").jsonObject.getValue("id").jsonPrimitive.content })
+        assertEquals(listOf("st-3", "st-1"), linesOf(h.uploader.stored[1]).map { it.getValue("recordId").jsonPrimitive.content })
+        assertEquals("t2", h.tokens.token("Steps"))
+    }
+
+    @Test
+    fun aDeletionWaitsForTheEndOfTheRunAcrossAFlush() = runTest {
+        // Each Steps line is about 230 bytes: the buffer is flushed after every page.
+        val options = HealthConnectSyncOptions(maxPartBytes = 300, maxBufferedBytes = 200, zone = ZoneId.of("UTC"))
+        val h = Harness(options)
+        h.tokens.setToken("Steps", "t0")
+        h.reader.changesByToken["t0"] = HealthConnectChanges(listOf(steps("st-1")), listOf("st-2"), "t1", hasMore = true)
+        h.reader.changesByToken["t1"] = HealthConnectChanges(listOf(steps("st-3")), emptyList(), "t2", hasMore = true)
+        // The third page fails: the records read are queued, but the token does not move past
+        // a deletion that is not queued yet, so the next sync reads it again.
+        val failing = object : HealthConnectReader by h.reader {
+            override suspend fun changes(token: String): HealthConnectChanges =
+                if (token == "t2") throw IOException("health connect went away") else h.reader.changes(token)
+        }
+        val sync = HealthConnectSync(failing, h.uploader, h.tokens, h.queue, options) { h.now }
+        assertFailsWith<IOException> { sync.sync(setOf(STEPS)) }
+        assertEquals("t0", h.tokens.token("Steps"))
+        assertEquals(listOf("Steps", "Steps"), h.uploader.stored.map { it.type })
+
+        // Read again to the end: st-2 comes back after its deletion, two flushes later, so
+        // no deletion goes.
+        h.reader.changesByToken["t2"] = HealthConnectChanges(listOf(steps("st-2")), emptyList(), "t3", hasMore = false)
+        val report = h.sync.sync(setOf(STEPS))
+        assertEquals("t3", h.tokens.token("Steps"))
+        assertEquals(emptyMap(), report.deletionsByType)
+        assertEquals(mapOf("Steps" to 3), report.linesByType)
+        assertTrue(h.uploader.stored.none { it.type == "Deletion" })
+    }
+
+    @Test
+    fun onlyTheLastChangeOfAnIdIsKept() {
+        val changes = listOf("up a", "del b", "up c", "del a", "up b", "del ", "up c", "up ")
+        val last = lastChangePerId(changes) { it.substringAfter(' ') }
+        assertEquals(listOf("del a", "up b", "del ", "up c", "up "), last)
+    }
+
+    @Test
     fun anExpiredTokenIsReplacedAndTheWindowReadAgain() = runTest {
         val h = Harness(HealthConnectSyncOptions(expiredTokenWindow = Duration.ofDays(7), zone = ZoneId.of("UTC")))
         h.tokens.setToken("Steps", "old")
