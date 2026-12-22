@@ -25,7 +25,8 @@ release may change the API, the configuration or the database schema.
   nightly `body_temperature_deviation` and, with a baseline, `skin_temperature` points), activity intensity (as
   `moderate_activity_time` and `vigorous_activity_time`), mindfulness sessions, menstruation periods, sexual
   activity, ovulation tests and cervical mucus ([health-connect.md](docs/connectors/health-connect.md)). The
-  title and notes of a mindfulness session are not kept. Menstruation periods do not feed the
+  title and notes of a mindfulness session are not kept. A menstruation period or a mindfulness session that an
+  app extends under the same record id keeps its latest end. Menstruation periods do not feed the
   [menstrual cycles](docs/menstrual-cycles.md). Migration `0063` seeds the new names. The Kotlin SDK reads 18 of
   them (40 record types in all; `ActivityIntensity` waits for a `connect-client` that has the record). An app that
   passes `HealthConnectSync.allSupportedTypes` now asks the user for 15 more Health Connect permissions after the

@@ -121,4 +121,5 @@ Both connectors also store intermenstrual bleeding (`HKCategoryTypeIdentifierInt
 `GET /v1/users/{id}/category-samples?type=intermenstrual_bleeding`. Health Connect's
 `MenstruationPeriod` record (a span with no flow per day) is stored as `menstrual_period`, with
 the span as its start and end. It does not feed the cycles, since it has no flow per day: only
-`menstrual_flow` does.
+`menstrual_flow` does. An app can extend the span day by day under the same record id: the stored
+period takes the latest end. If the start moves, the older copy stays until the record is deleted.

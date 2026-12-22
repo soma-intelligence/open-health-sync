@@ -120,7 +120,10 @@ fails at processing.
   id and start, not its value, so a re-sent record replaces the stored value, and a record whose
   start moved replaces its older copy. The points of a series (heart rate, cadence, power, speed
   and the points of a skin temperature) are identified by time and value, so a series sent again
-  adds nothing.
+  adds nothing. A `MenstruationPeriod` or `MindfulnessSession` an app extends under the same
+  record id keeps its latest end: the stored row takes the new end. If its start moves, the older
+  copy stays until the record is deleted. The other cycle records (flow, bleeding, sexual
+  activity, ovulation test, cervical mucus) are one instant each: the first copy stays.
 - **Deletions**: send the `DeletionChange` record ids from the changes API as `Deletion` lines.
   The stored records of that id are removed, and a copy sent later is skipped unless its
   `metadata.lastModifiedTime` is after the deletion reached the server. Health Connect gives a
@@ -156,7 +159,8 @@ fails at processing.
   the [menstrual cycles](../menstrual-cycles.md). They are identified by record id and time: a
   re-sent record is a no-op, and an edited flow keeps the stored value until a `Deletion` of the
   record. `MenstruationPeriod` is stored as `menstrual_period` over its span, with value 0; it has
-  no flow per day, so it does not feed the cycles.
+  no flow per day, so it does not feed the cycles. Unlike the flow, a period an app extends keeps
+  its latest end.
 - **Cycle records**: `OvulationTest` `negative` is value 1, `positive` is 2
   (`luteinizing_hormone_surge`), `inconclusive` is 3 (`indeterminate`) and `high` is 4
   (`estrogen_surge`), the values Apple Health uses; the word sent is kept in `metadata.result`.

@@ -604,6 +604,7 @@ func (b *builder) menstruation() (*model.MapResult, error) {
 // categorySample builds one category sample. The sample is hashed on the
 // record id and start, so it is written first-wins: a re-sent record is a
 // no-op, and an edit keeps the stored value until the record is deleted.
+// intervalCategory makes the sample of an interval record Replaceable.
 func (b *builder) categorySample(ct string, value int, label string, start, end time.Time, md map[string]any) model.CategorySample {
 	s := model.CategorySample{
 		UserID:       b.userID,
@@ -651,13 +652,18 @@ func (b *builder) instantCategory(ct string, value int, label string, md map[str
 	return &model.MapResult{CategorySamples: []model.CategorySample{b.categorySample(ct, value, label, at, at, md)}}, nil
 }
 
-// intervalCategory gives the category sample of an interval record.
+// intervalCategory gives the category sample of an interval record. It is
+// Replaceable: an app can extend a period or a session under the same record
+// id, and the copy with the latest figures wins. A copy whose start moved is a
+// new row; the older one stays until the record is deleted.
 func (b *builder) intervalCategory(ct string, value int, label string, md map[string]any) (*model.MapResult, error) {
 	start, end, err := b.span()
 	if err != nil {
 		return nil, err
 	}
-	return &model.MapResult{CategorySamples: []model.CategorySample{b.categorySample(ct, value, label, start, end, md)}}, nil
+	s := b.categorySample(ct, value, label, start, end, md)
+	s.Replaceable = true
+	return &model.MapResult{CategorySamples: []model.CategorySample{s}}, nil
 }
 
 // mindfulness gives one mindful_session sample labelled with the session type

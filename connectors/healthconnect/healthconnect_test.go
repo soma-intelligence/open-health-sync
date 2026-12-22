@@ -760,6 +760,7 @@ func TestMapMindfulnessSession(t *testing.T) {
 		require.NotContains(t, fmt.Sprint(v), "secret")
 		require.NotContains(t, fmt.Sprint(v), "private")
 	}
+	require.True(t, s.Replaceable, "an edited session replaces the stored one")
 	require.Empty(t, mapOne(t, line("unknown")).CategorySamples[0].ValueLabel)
 	require.Empty(t, mapOne(t, line("")).CategorySamples[0].ValueLabel)
 	require.Equal(t, "meditation", mapOne(t, line("meditation")).CategorySamples[0].ValueLabel)
@@ -789,6 +790,7 @@ func TestMapCycleRecords(t *testing.T) {
 		require.Empty(t, s.ValueLabel)
 		require.Equal(t, time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), s.StartDate)
 		require.Equal(t, time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC), s.EndDate)
+		require.True(t, s.Replaceable, "a period an app extends day by day keeps its latest end")
 	})
 
 	t.Run("SexualActivity", func(t *testing.T) {
@@ -835,6 +837,16 @@ func TestMapCycleRecords(t *testing.T) {
 		}
 		s := mapOne(t, instantLine("CervicalMucus", map[string]any{"appearance": "dry", "sensation": "unknown"})).CategorySamples[0]
 		require.NotContains(t, s.Metadata, "sensation")
+	})
+
+	t.Run("instant records are never replaceable", func(t *testing.T) {
+		for recordType, fields := range map[string]map[string]any{
+			"SexualActivity": {}, "OvulationTest": {"result": "negative"}, "CervicalMucus": {"appearance": "dry"},
+			"MenstruationFlow": {"flow": "heavy"}, "IntermenstrualBleeding": {},
+		} {
+			s := mapOne(t, instantLine(recordType, fields)).CategorySamples[0]
+			require.False(t, s.Replaceable, recordType)
+		}
 	})
 
 	t.Run("first write wins, like the flow", func(t *testing.T) {

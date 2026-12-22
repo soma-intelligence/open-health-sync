@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -575,4 +576,33 @@ func TestHealthConnectResend(t *testing.T) {
 	deviation = quantitySamples(t, url, key, user, "body_temperature_deviation")
 	require.Len(t, deviation, 1, "the edit replaces the stored deviation")
 	assert.InDelta(t, 0.7, deviation[0].Value, 1e-9)
+}
+
+// TestHealthConnectPeriodExtended: an app extends a menstruation period day by
+// day under the same record id. The stored row keeps the latest end, once.
+func TestHealthConnectPeriodExtended(t *testing.T) {
+	url, key, user, drain := biomarkerServer(t)
+	period := func(end string) hcLine {
+		return hcRecord("MenstruationPeriod", "hc-period", `"startTime":"2026-03-01T00:00:00Z","endTime":"`+end+`"`)
+	}
+	periods := func() []read.CategorySample {
+		var out []read.CategorySample
+		for _, c := range categorySamples(t, url, key, user) {
+			if c.Type == "menstrual_period" {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	uploadHealthConnect(t, url, key, user, drain, "day1", []hcLine{period("2026-03-02T00:00:00Z")})
+	got := periods()
+	require.Len(t, got, 1)
+	require.NotNil(t, got[0].EndDate)
+	assert.Equal(t, "2026-03-02T00:00:00Z", got[0].EndDate.UTC().Format(time.RFC3339))
+
+	uploadHealthConnect(t, url, key, user, drain, "day5", []hcLine{period("2026-03-06T00:00:00Z")})
+	got = periods()
+	require.Len(t, got, 1, "the extension replaces the stored period")
+	require.NotNil(t, got[0].EndDate)
+	assert.Equal(t, "2026-03-06T00:00:00Z", got[0].EndDate.UTC().Format(time.RFC3339))
 }
