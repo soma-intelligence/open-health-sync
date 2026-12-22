@@ -76,6 +76,7 @@ private fun t(s: String): Instant = Instant.parse(s)
 private val CET: ZoneOffset = ZoneOffset.ofHours(1)
 private const val AUTO = Metadata.RECORDING_METHOD_AUTOMATICALLY_RECORDED
 private const val MANUAL = Metadata.RECORDING_METHOD_MANUAL_ENTRY
+private val bodyComp = Device(type = Device.TYPE_SCALE, manufacturer = "Withings", model = "Body Comp")
 
 /**
  * The records that Health Connect would return for the lines of the server's own fixture,
@@ -171,6 +172,22 @@ internal val fixtureRecords: Map<String, Record> = listOf(
     BasalMetabolicRateRecord(
         time = t("2026-03-02T06:50:00Z"), zoneOffset = CET, basalMetabolicRate = Power.kilocaloriesPerDay(1650.0),
         metadata = meta("bm-1", "com.withings.wiscale2", AUTO),
+    ),
+    LeanBodyMassRecord(
+        time = t("2026-03-02T06:50:00Z"), zoneOffset = CET, mass = Mass.kilograms(55.1),
+        metadata = meta("lb-1", "com.withings.wiscale2", AUTO, device = bodyComp),
+    ),
+    BoneMassRecord(
+        time = t("2026-03-02T06:50:00Z"), zoneOffset = CET, mass = Mass.kilograms(2.9),
+        metadata = meta("bo-1", "com.withings.wiscale2", AUTO, device = bodyComp),
+    ),
+    BodyWaterMassRecord(
+        time = t("2026-03-02T06:50:00Z"), zoneOffset = CET, mass = Mass.kilograms(40.2),
+        metadata = meta("bw-1", "com.withings.wiscale2", AUTO, device = bodyComp),
+    ),
+    LeanBodyMassRecord(
+        time = t("2026-03-03T07:10:00Z"), zoneOffset = CET, mass = Mass.kilograms(58.3),
+        metadata = meta("lb-2", "com.example.scale", AUTO),
     ),
 ).associateBy { it.metadata.id }
 
