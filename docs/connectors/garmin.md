@@ -309,7 +309,7 @@ specification). Garmin times are Unix seconds plus an offset to local time
 | Skin temperature (`skinTemp`) | `avgDeviationCelsius` as `body_temperature_deviation` (celsius) |
 | Stress details, Body Battery (`stressDetails`) | `timeOffsetStressLevelValues` as `garmin_stress_level` and `timeOffsetBodyBatteryValues` as `garmin_body_battery`, one sample per value (unit `score`, 0 to 100). Garmin sends negative stress values as status codes, not as levels; they are skipped, and a stress level of 0 is kept |
 
-**Garmin scores.** The stress level is Garmin's own all-day stress figure, from 0 (rest) to 100.
+**Garmin scores.** The stress level is Garmin's own all-day stress figure, from 0 to 100.
 Body Battery is Garmin's own energy figure, from 0 to 100. Both names carry the vendor, because
 they are Garmin's scores: this connector does not know how Garmin calculates them, and they must
 not be compared with another vendor's stress or energy figure. Open Health Sync files the stress

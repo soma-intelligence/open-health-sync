@@ -217,10 +217,10 @@ func TestPolicyAllows(t *testing.T) {
 // today. A quantity leaves it when a rule files it elsewhere.
 var filedUnderOther = map[string]bool{
 	"blood_alcohol_content":         true,
-	"garmin_body_battery":           true,
 	"electrodermal_activity":        true,
 	"environmental_audio_exposure":  true,
 	"environmental_sound_reduction": true,
+	"garmin_body_battery":           true,
 	"headphone_audio_exposure":      true,
 	"nike_fuel":                     true,
 	"number_of_alcoholic_beverages": true,

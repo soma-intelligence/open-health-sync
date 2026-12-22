@@ -625,17 +625,21 @@ func TestHealthConnectPeriodExtended(t *testing.T) {
 }
 
 // deviceScoreLines is one raw line of each provider that stores a device score:
-// the data type the connector pulls or receives, and the line as stored.
-var deviceScoreLines = []struct{ provider, dataType, line string }{
+// the data type the connector pulls or receives, and the line as stored. A
+// line in also is stored in the same raw object: a control reading of the
+// provider that no consent state used here refuses.
+var deviceScoreLines = []struct{ provider, dataType, line, also string }{
 	{"garmin", "stressDetails", `{"summaryId":"sd-1","calendarDate":"2026-03-01","startTimeInSeconds":1772319600,` +
 		`"startTimeOffsetInSeconds":3600,"timeOffsetStressLevelValues":{"0":25,"180":30,"360":-1},` +
-		`"timeOffsetBodyBatteryValues":{"0":70,"180":69}}`},
-	{"oura", "daily_spo2", `{"id":"spo2-1","day":"2026-03-01","spo2_percentage":{"average":96.5},"breathing_disturbance_index":4}`},
+		`"timeOffsetBodyBatteryValues":{"0":70,"180":69}}`, ""},
+	{"oura", "daily_spo2", `{"id":"spo2-1","day":"2026-03-01","spo2_percentage":{"average":96.5},"breathing_disturbance_index":4}`, ""},
+	{"oura", "heartrate", `{"bpm":61,"source":"rest","timestamp":"2026-03-01T10:00:00+00:00"}`, ""},
 	{"ultrahuman", "daily_metrics", `{"date":"2026-03-08","body":{"data":{"metric_data":[` +
 		`{"type":"recovery_index","object":{"value":80}},{"type":"movement_index","object":{"value":60}},` +
-		`{"type":"metabolic_score","object":{"value":null}}]}}}`},
+		`{"type":"metabolic_score","object":{"value":null}}]}}}`, ""},
 	{"xiaomi", "fitness_data", `{"table":"fitness_data","sid":"2000000001","key":"stress","time":1772960400,` +
-		`"value":{"time":1772960400,"stress":35,"timezone":4}}`},
+		`"value":{"time":1772960400,"stress":35,"timezone":4}}`,
+		`{"table":"fitness_data","sid":"2000000001","key":"heart_rate","time":1772928240,"value":{"bpm":62}}`},
 }
 
 // storeDeviceScoreLines stores each raw line of deviceScoreLines for the user
@@ -647,7 +651,11 @@ func storeDeviceScoreLines(t *testing.T, e *env, raw rawstore.Store, user uuid.U
 	for i, l := range deviceScoreLines {
 		var gz bytes.Buffer
 		zw := gzip.NewWriter(&gz)
-		_, err := zw.Write([]byte(l.line + "\n"))
+		body := l.line + "\n"
+		if l.also != "" {
+			body += l.also + "\n"
+		}
+		_, err := zw.Write([]byte(body))
 		require.NoError(t, err)
 		require.NoError(t, zw.Close())
 		batch := fmt.Sprintf("scores%d", i)
@@ -713,6 +721,10 @@ func TestDeviceScoresRespectConsent(t *testing.T) {
 	for _, name := range []string{"garmin_body_battery", "ultrahuman_recovery_index", "ultrahuman_movement_index"} {
 		assert.NotEmpty(t, quantitySamples(t, url, key, user, name), "%s is filed under Other, which is allowed", name)
 	}
+	// Positive controls: an allowed reading of the same provider, stored through the same
+	// path, is there. Without them the absences below would also hold for a line that
+	// was never processed.
+	assert.Len(t, quantitySamples(t, url, key, user, model.QTHeartRate), 2, "the Xiaomi and Oura heart rates are allowed")
 	for _, name := range []string{"garmin_stress_level", "xiaomi_stress_level", "breathing_disturbance_index",
 		"oxygen_saturation", "ultrahuman_metabolic_score"} {
 		assert.Empty(t, quantitySamples(t, url, key, user, name), "%s is stored although its category is refused", name)

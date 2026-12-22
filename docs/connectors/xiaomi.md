@@ -101,7 +101,7 @@ zone in `Metadata["timezone"]`, which files the record under its local day.
 | `sport_record` / any sport key | `start_time`, `end_time`, `duration` (s), `distance` (m), `calories` (kcal), `avg_hrm`, `max_hrm`, `rise_height` (m), `vo2_max` | a workout; `outdoor_running` is `running`, `outdoor_walking` `walking`, `outdoor_riding` `cycling`, `pool_swimming` `swimming`, `dumbbell_training` `traditional_strength_training`; other keys are kept as they are |
 
 `xiaomi_stress_level` is Mi Fitness's own stress figure, from 1 to 100. It is not comparable with
-another vendor's stress score (Garmin's, for one), and this connector does not know how Xiaomi
+another vendor's stress figure, and this connector does not know how Xiaomi
 calculates it. It is filed under the `mental` consent category, and it is a reading for your own
 trends, not a medical measurement. Days stored before this release are filled in by the
 re-process recipe in [self-hosting.md](../self-hosting.md#operating-notes): the raw lines hold
