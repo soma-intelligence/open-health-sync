@@ -308,7 +308,7 @@ func TestMapDeletionAndUnknown(t *testing.T) {
 	res := mapOne(t, lines(t)["st-0"])
 	require.Equal(t, []model.Deletion{{ExternalID: "st-0"}}, res.Deletions)
 
-	res = mapOne(t, lines(t)["vo-1"])
+	res = mapOne(t, lines(t)["pl-1"])
 	require.Equal(t, model.MapResult{}, res)
 
 	_, err := New().Map(connector.RawRecord{Fields: map[string]any{"recordType": "Deletion"}})
@@ -437,4 +437,156 @@ func TestParseOffset(t *testing.T) {
 	}
 	_, ok := parseOffset("Europe/Paris")
 	require.False(t, ok)
+}
+
+// TestMapBiomarkerRecords pins the simple records of the biomarkers work: the
+// name, the unit, the value, and the metadata each one keeps.
+func TestMapBiomarkerRecords(t *testing.T) {
+	at := time.Date(2026, 5, 4, 6, 30, 0, 0, time.UTC)
+	start := time.Date(2026, 5, 4, 8, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC)
+	instantCases := []struct {
+		recordType string
+		fields     map[string]any
+		qt, unit   string
+		value      float64
+		md         map[string]any
+	}{
+		{"Vo2Max", map[string]any{"vo2MillilitersPerMinuteKilogram": 45.0, "measurementMethod": "cooper_test"},
+			"vo2_max", "mL/kg/min", 45, map[string]any{"measurement_method": "cooper_test"}},
+		{"Vo2Max", map[string]any{"vo2MillilitersPerMinuteKilogram": 45.0, "measurementMethod": "other"},
+			"vo2_max", "mL/kg/min", 45, nil},
+		{"LeanBodyMass", map[string]any{"massKilograms": 55.5}, "lean_body_mass", "kg", 55.5, nil},
+		{"BoneMass", map[string]any{"massKilograms": 55.5}, "bone_mass", "kg", 55.5, nil},
+		{"BodyWaterMass", map[string]any{"massKilograms": 55.5}, "water_mass", "kg", 55.5, nil},
+		{"BasalBodyTemperature", map[string]any{"temperatureCelsius": 36.4, "measurementLocation": "mouth"},
+			"basal_body_temperature", "celsius", 36.4, map[string]any{"measurement_location": "mouth"}},
+	}
+	for _, tc := range instantCases {
+		t.Run(tc.recordType, func(t *testing.T) {
+			line := map[string]any{
+				"recordType": tc.recordType, "metadata": map[string]any{"id": "b-1"}, "time": "2026-05-04T06:30:00Z",
+			}
+			for k, v := range tc.fields {
+				line[k] = v
+			}
+			res := mapOne(t, line)
+			require.Len(t, res.QuantitySamples, 1)
+			s := res.QuantitySamples[0]
+			require.Equal(t, tc.qt, s.QuantityType)
+			require.Equal(t, tc.unit, s.Unit)
+			require.Equal(t, tc.value, s.Value)
+			require.Equal(t, at, s.StartDate)
+			for k, v := range tc.md {
+				require.Equal(t, v, s.Metadata[k])
+			}
+			if tc.md == nil {
+				require.NotContains(t, s.Metadata, "measurement_method")
+			}
+		})
+	}
+	for _, tc := range []struct {
+		recordType, field string
+		v                 float64
+		qt, unit          string
+	}{
+		{"FloorsClimbed", "floors", 3.5, "flights_climbed", "count"},
+		{"WheelchairPushes", "count", 120, "push_count", "count"},
+		{"ElevationGained", "elevationMeters", 42, "elevation_gain", "m"},
+	} {
+		t.Run(tc.recordType, func(t *testing.T) {
+			res := mapOne(t, map[string]any{
+				"recordType": tc.recordType, "metadata": map[string]any{"id": "b-2"},
+				"startTime": "2026-05-04T08:00:00Z", "endTime": "2026-05-04T09:00:00Z", tc.field: tc.v,
+			})
+			require.Len(t, res.QuantitySamples, 1)
+			s := res.QuantitySamples[0]
+			require.Equal(t, tc.qt, s.QuantityType)
+			require.Equal(t, tc.unit, s.Unit)
+			require.Equal(t, tc.v, s.Value)
+			require.Equal(t, start, s.StartDate)
+			require.Equal(t, end, s.EndDate)
+		})
+	}
+}
+
+// seriesLine is a series record with the given points.
+func seriesLine(recordType, id string, points ...map[string]any) map[string]any {
+	samples := make([]any, len(points))
+	for i, p := range points {
+		samples[i] = p
+	}
+	return map[string]any{
+		"recordType": recordType, "metadata": map[string]any{"id": id, "dataOrigin": "com.example.app"},
+		"startTime": "2026-05-04T10:00:00Z", "endTime": "2026-05-04T10:10:00Z", "samples": samples,
+	}
+}
+
+// TestMapSeriesRecords: each point of a series record is a sample of its own
+// name and unit, and a zero cadence is no reading.
+func TestMapSeriesRecords(t *testing.T) {
+	p := func(field string, v float64) map[string]any {
+		return map[string]any{"time": "2026-05-04T10:00:00Z", field: v}
+	}
+	p2 := func(field string, v float64) map[string]any {
+		return map[string]any{"time": "2026-05-04T10:01:00Z", field: v}
+	}
+	for _, tc := range []struct {
+		recordType, field string
+		in                []float64
+		qt, unit          string
+		want              []float64
+		indexes           []string
+	}{
+		{"StepsCadence", "rate", []float64{168, 0}, "step_cadence", "count/min", []float64{168}, []string{"s-1_0"}},
+		{"CyclingPedalingCadence", "revolutionsPerMinute", []float64{85}, "cycling_cadence", "count/min", []float64{85}, []string{"s-1_0"}},
+		{"CyclingPedalingCadence", "revolutionsPerMinute", []float64{0, 85}, "cycling_cadence", "count/min", []float64{85}, []string{"s-1_1"}},
+		{"Power", "powerWatts", []float64{210, 0}, "exercise_power", "W", []float64{210, 0}, []string{"s-1_0", "s-1_1"}},
+		{"Speed", "speedMetersPerSecond", []float64{3.1}, "exercise_speed", "m/s", []float64{3.1}, []string{"s-1_0"}},
+		{"HeartRate", "beatsPerMinute", []float64{61, 0}, "heart_rate", "bpm", []float64{61, 0}, []string{"s-1_0", "s-1_1"}},
+	} {
+		t.Run(tc.recordType, func(t *testing.T) {
+			points := []map[string]any{p(tc.field, tc.in[0])}
+			if len(tc.in) > 1 {
+				points = append(points, p2(tc.field, tc.in[1]))
+			}
+			res := mapOne(t, seriesLine(tc.recordType, "s-1", points...))
+			require.Len(t, res.QuantitySamples, len(tc.want))
+			for i, s := range res.QuantitySamples {
+				require.Equal(t, tc.qt, s.QuantityType)
+				require.Equal(t, tc.unit, s.Unit)
+				require.Equal(t, tc.want[i], s.Value)
+				require.Equal(t, tc.indexes[i], s.ExternalID)
+				require.False(t, s.Replaceable)
+				require.Equal(t, tc.recordType, s.Metadata["record_type"])
+			}
+		})
+	}
+
+	t.Run("a series of zero cadences stores nothing", func(t *testing.T) {
+		res := mapOne(t, seriesLine("StepsCadence", "s-2", p("rate", 0)))
+		require.Equal(t, model.MapResult{}, res)
+	})
+	t.Run("an unreadable time names the record type", func(t *testing.T) {
+		_, err := New().Map(connector.RawRecord{UserID: testUser, Provider: Slug,
+			Fields: seriesLine("Power", "s-3", map[string]any{"time": "later", "powerWatts": 100})})
+		require.ErrorContains(t, err, "Power s-3 sample 0")
+	})
+}
+
+// TestSeriesSentTwice: the same cadence record mapped twice gives the same
+// content hashes in the same order.
+func TestSeriesSentTwice(t *testing.T) {
+	line := func() map[string]any {
+		return seriesLine("StepsCadence", "s-4",
+			map[string]any{"time": "2026-05-04T10:00:00Z", "rate": 168.0},
+			map[string]any{"time": "2026-05-04T10:00:30Z", "rate": 171.0})
+	}
+	first, second := mapOne(t, line()), mapOne(t, line())
+	require.Len(t, first.QuantitySamples, 2)
+	require.Len(t, second.QuantitySamples, 2)
+	for i := range first.QuantitySamples {
+		require.Equal(t, first.QuantitySamples[i].ContentHash, second.QuantitySamples[i].ContentHash)
+	}
+	require.NotEqual(t, first.QuantitySamples[0].ContentHash, first.QuantitySamples[1].ContentHash)
 }

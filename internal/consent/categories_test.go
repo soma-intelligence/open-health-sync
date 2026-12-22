@@ -78,6 +78,10 @@ func TestOf(t *testing.T) {
 		"swimming_stroke_count":                 Activity,
 		"workout_effort_score":                  Activity,
 		"estimated_workout_effort_score":        Activity,
+		"step_cadence":                          Activity,
+		"exercise_power":                        Activity,
+		"exercise_speed":                        Activity,
+		"elevation_gain":                        Activity,
 	} {
 		cases[name] = want
 	}

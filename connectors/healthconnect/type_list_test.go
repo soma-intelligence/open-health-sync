@@ -14,22 +14,13 @@ import (
 // store, with the reason. A type leaves this map in the change that maps it.
 var excludedTypes = map[string]string{
 	"ActivityIntensity":      "not mapped yet",
-	"BasalBodyTemperature":   "not mapped yet",
 	"CervicalMucus":          "not mapped yet",
-	"CyclingPedalingCadence": "not mapped yet",
-	"ElevationGained":        "not mapped yet",
-	"FloorsClimbed":          "not mapped yet",
 	"MenstruationPeriod":     "not mapped yet",
 	"MindfulnessSession":     "not mapped yet",
 	"OvulationTest":          "not mapped yet",
 	"PlannedExerciseSession": "a plan, not a measurement",
-	"Power":                  "not mapped yet",
 	"SexualActivity":         "not mapped yet",
 	"SkinTemperature":        "not mapped yet",
-	"Speed":                  "not mapped yet",
-	"StepsCadence":           "not mapped yet",
-	"Vo2Max":                 "not mapped yet",
-	"WheelchairPushes":       "not mapped yet",
 }
 
 // isMapped reports whether mapRecord knows the record type: a known type

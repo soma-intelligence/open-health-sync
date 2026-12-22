@@ -48,6 +48,10 @@ type record struct {
 	VolumeLiters        *float64 `json:"volumeLiters"`
 	BasalMetabolicRate  *float64 `json:"basalMetabolicRateKilocaloriesPerDay"`
 	EnergyFromFat       *float64 `json:"energyFromFatKilocalories"`
+	Vo2                 *float64 `json:"vo2MillilitersPerMinuteKilogram"`
+	Floors              *float64 `json:"floors"`
+	ElevationMeters     *float64 `json:"elevationMeters"`
+	MeasurementMethod   string   `json:"measurementMethod"`
 	MeasurementLocation string   `json:"measurementLocation"`
 	BodyPosition        string   `json:"bodyPosition"`
 	SpecimenSource      string   `json:"specimenSource"`
@@ -55,10 +59,7 @@ type record struct {
 	RelationToMeal      string   `json:"relationToMeal"`
 	Flow                string   `json:"flow"`
 
-	Samples []struct {
-		Time           string   `json:"time"`
-		BeatsPerMinute *float64 `json:"beatsPerMinute"`
-	} `json:"samples"`
+	Samples []seriesPoint `json:"samples"`
 
 	Title        string `json:"title"`
 	Name         string `json:"name"`
@@ -71,6 +72,17 @@ type record struct {
 
 	// Deletion.
 	RecordID string `json:"recordId"`
+}
+
+// seriesPoint is one point of a series record. Every field of every supported
+// series type is listed; a type reads only its own.
+type seriesPoint struct {
+	Time                 string   `json:"time"`
+	BeatsPerMinute       *float64 `json:"beatsPerMinute"`
+	Rate                 *float64 `json:"rate"`
+	RevolutionsPerMinute *float64 `json:"revolutionsPerMinute"`
+	PowerWatts           *float64 `json:"powerWatts"`
+	SpeedMetersPerSecond *float64 `json:"speedMetersPerSecond"`
 }
 
 type metadata struct {
@@ -107,6 +119,8 @@ var instants = map[string]instant{
 	"BoneMass":                  {"bone_mass", "kg", func(r *record) *float64 { return r.MassKilograms }},
 	"BodyWaterMass":             {"water_mass", "kg", func(r *record) *float64 { return r.MassKilograms }},
 	"BasalMetabolicRate":        {model.QTBasalMetabolicRate, "kcal/d", func(r *record) *float64 { return r.BasalMetabolicRate }},
+	"Vo2Max":                    {"vo2_max", "mL/kg/min", func(r *record) *float64 { return r.Vo2 }},
+	"BasalBodyTemperature":      {"basal_body_temperature", "celsius", func(r *record) *float64 { return r.TemperatureCelsius }},
 }
 
 // intervals are the interval record types that give one quantity sample.
@@ -115,6 +129,35 @@ var intervals = map[string]instant{
 	"ActiveCaloriesBurned": {model.QTActiveEnergyBurned, "kcal", func(r *record) *float64 { return r.EnergyKilocalories }},
 	"Distance":             {model.QTDistanceWalkingRunning, "m", func(r *record) *float64 { return r.DistanceMeters }},
 	"TotalCaloriesBurned":  {model.QTTotalEnergyBurned, "kcal", func(r *record) *float64 { return r.EnergyKilocalories }},
+	"FloorsClimbed":        {model.QTFlightsClimbed, "count", func(r *record) *float64 { return r.Floors }},
+	"WheelchairPushes":     {"push_count", "count", func(r *record) *float64 { return r.Count }},
+	"ElevationGained":      {"elevation_gain", "m", func(r *record) *float64 { return r.ElevationMeters }},
+}
+
+// seriesType is a quantity type read from one field of the points of a series
+// record. A value func that gives nil leaves the point out.
+type seriesType struct {
+	qt, unit string
+	value    func(p *seriesPoint) *float64
+}
+
+// series are the record types whose points are one sample each. A cadence of 0
+// is the sensor reporting no movement, not a reading, so the two cadences drop
+// it; a power or a speed of 0 is a reading and stays.
+var series = map[string]seriesType{
+	"HeartRate":              {model.QTHeartRate, "bpm", func(p *seriesPoint) *float64 { return p.BeatsPerMinute }},
+	"StepsCadence":           {"step_cadence", "count/min", func(p *seriesPoint) *float64 { return nonZero(p.Rate) }},
+	"CyclingPedalingCadence": {"cycling_cadence", "count/min", func(p *seriesPoint) *float64 { return nonZero(p.RevolutionsPerMinute) }},
+	"Power":                  {"exercise_power", "W", func(p *seriesPoint) *float64 { return p.PowerWatts }},
+	"Speed":                  {"exercise_speed", "m/s", func(p *seriesPoint) *float64 { return p.SpeedMetersPerSecond }},
+}
+
+// nonZero gives nil for a value of 0.
+func nonZero(v *float64) *float64 {
+	if v != nil && *v == 0 {
+		return nil
+	}
+	return v
 }
 
 // nutritionMasses maps the mass fields of a Nutrition line, each in grams
@@ -185,7 +228,8 @@ func mapRecord(fields map[string]any, userID string) (*model.MapResult, error) {
 	}
 	_, isInstant := instants[r.RecordType]
 	_, isInterval := intervals[r.RecordType]
-	known := isInstant || isInterval || r.RecordType == "BloodPressure" || r.RecordType == "HeartRate" ||
+	_, isSeries := series[r.RecordType]
+	known := isInstant || isInterval || isSeries || r.RecordType == "BloodPressure" ||
 		r.RecordType == "SleepSession" || r.RecordType == "ExerciseSession" ||
 		r.RecordType == "MenstruationFlow" || r.RecordType == "IntermenstrualBleeding" ||
 		r.RecordType == "Nutrition" || r.RecordType == "Hydration"
@@ -202,12 +246,12 @@ func mapRecord(fields map[string]any, userID string) (*model.MapResult, error) {
 		return b.instant()
 	case isInterval:
 		return b.interval()
+	case isSeries:
+		return b.series()
 	}
 	switch r.RecordType {
 	case "BloodPressure":
 		return b.bloodPressure()
-	case "HeartRate":
-		return b.heartRate()
 	case "SleepSession":
 		return b.sleep()
 	case "MenstruationFlow", "IntermenstrualBleeding":
@@ -322,6 +366,10 @@ func (b *builder) instant() (*model.MapResult, error) {
 		md = maps.Clone(md)
 		md["measurement_location"] = b.r.MeasurementLocation
 	}
+	if m := b.r.MeasurementMethod; m != "" && m != "other" {
+		md = maps.Clone(md)
+		md["measurement_method"] = m
+	}
 	s := b.sample(b.r.Metadata.ID, b.instantType(spec.qt), spec.unit, *v, at, at, md)
 	return &model.MapResult{QuantitySamples: []model.QuantitySample{s}}, nil
 }
@@ -377,24 +425,27 @@ func (b *builder) bloodPressure() (*model.MapResult, error) {
 	}}, nil
 }
 
-// heartRate gives one heart_rate sample per series sample, "<id>_<index>".
-func (b *builder) heartRate() (*model.MapResult, error) {
+// series gives one sample per point of a series record, "<id>_<index>".
+func (b *builder) series() (*model.MapResult, error) {
+	spec := series[b.r.RecordType]
 	res := &model.MapResult{HighFrequency: len(b.r.Samples) > 100}
-	for i, p := range b.r.Samples {
-		if p.BeatsPerMinute == nil {
+	for i := range b.r.Samples {
+		p := &b.r.Samples[i]
+		v := spec.value(p)
+		if v == nil {
 			continue
 		}
 		at, err := parseTime(p.Time)
 		if err != nil {
-			return nil, fmt.Errorf("health_connect: HeartRate %s sample %d: %w", b.r.Metadata.ID, i, err)
+			return nil, fmt.Errorf("health_connect: %s %s sample %d: %w", b.r.RecordType, b.r.Metadata.ID, i, err)
 		}
-		s := b.sample(b.r.Metadata.ID+"_"+strconv.Itoa(i), model.QTHeartRate, "bpm", *p.BeatsPerMinute, at, at, b.md)
+		s := b.sample(b.r.Metadata.ID+"_"+strconv.Itoa(i), spec.qt, spec.unit, *v, at, at, b.md)
 		// A series is re-sent whole when edited; its points keep their own
 		// identity, so plain first-write-wins on time and value is right.
 		s.Replaceable, s.SupersedeMoved = false, false
 		s.ContentHash = model.ComputeContentHash(map[string]string{
-			"user_id": b.userID, "provider": Slug, "quantity_type": model.QTHeartRate,
-			"start_date": at.UTC().Format(time.RFC3339Nano), "value": model.CanonicalFloat(*p.BeatsPerMinute),
+			"user_id": b.userID, "provider": Slug, "quantity_type": spec.qt,
+			"start_date": at.UTC().Format(time.RFC3339Nano), "value": model.CanonicalFloat(*v),
 			"source": b.source,
 		})
 		res.QuantitySamples = append(res.QuantitySamples, s)

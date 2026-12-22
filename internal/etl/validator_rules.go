@@ -599,6 +599,25 @@ var rangeRules = map[string]rangeRule{
 		Unit:    "score",
 		HardMin: 0, HardMax: 10, SoftMin: 1, SoftMax: 10,
 	},
+
+	// Health Connect records that do not name a sport. Elevation gain is a total over
+	// a window the validator cannot see, so only its soft ceiling bounds it.
+	"step_cadence": {
+		Unit:    "count/min",
+		HardMin: 0, HardMax: 400, SoftMin: 40, SoftMax: 260,
+	},
+	"exercise_power": {
+		Unit:    "W",
+		HardMin: 0, HardMax: 3000, SoftMin: 0, SoftMax: 1500,
+	},
+	"exercise_speed": {
+		Unit:    "m/s",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 30,
+	},
+	"elevation_gain": {
+		Unit:    "m",
+		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 6000,
+	},
 }
 
 // selfReportRule is the rule of a self report type: its scale, as hard and
