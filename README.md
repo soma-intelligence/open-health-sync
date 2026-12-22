@@ -11,6 +11,8 @@
 
 **One API for all your health data. Free, open source, on your own server.**
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-soma-intelligence-open-health-sync-78bbe5f9/badge.svg)](https://www.tensorblock.co/mcp/servers/github-soma-intelligence-open-health-sync-78bbe5f9)
+
 [![CI](https://github.com/soma-intelligence/open-health-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/soma-intelligence/open-health-sync/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/soma-intelligence/open-health-sync?color=0e9f8e)](https://github.com/soma-intelligence/open-health-sync/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-555)](LICENSE)
