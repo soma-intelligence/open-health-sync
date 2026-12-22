@@ -310,6 +310,9 @@ release may change the API, the configuration or the database schema.
   staying silent for the whole run.
 - The console's script and styles are sent gzipped to a browser that takes it: 197 kB instead of
   549 kB on the first load.
+- Lab results are listed on a Postgres whose collation is a language's (`en_US.UTF-8`, the default of
+  many servers). They were stored, but `labs`, the FHIR reads and the exports answered none of them.
+  The database of the shipped compose files was not affected.
 
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard

@@ -19,15 +19,15 @@ import (
 )
 
 // Lab results (docs/labs.md) are rows of ohs_data.observations whose
-// canonical code starts with "lab:". The range below keeps them with the
-// btree index on canonical_code: every code from "lab:" up to "lab;" (the
-// character after ':').
-const labCond = "canonical_code >= 'lab:' AND canonical_code < 'lab;'"
+// canonical code starts with "lab:". A range of codes ("lab:" up to "lab;")
+// would not tell them apart: a database whose collation is a language's
+// (en_US.UTF-8, the default of many Postgres servers) sorts "lab:loinc:..."
+// after "lab;", and TimescaleDB 2.31 drops a COLLATE "C" from the condition
+// when it reads the chunks of an ordered page one by one.
+const labCond = "canonical_code LIKE 'lab:%'"
 
 // labCondOn is labCond on alias a.
-func labCondOn(a string) string {
-	return a + ".canonical_code >= 'lab:' AND " + a + ".canonical_code < 'lab;'"
-}
+func labCondOn(a string) string { return a + "." + labCond }
 
 // LabResult is one lab result. Its fields are flat, so the CSV and Parquet
 // exports carry each one as a column.
