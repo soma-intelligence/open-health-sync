@@ -292,6 +292,10 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Upgrading an instance with more than 100,000 samples in compressed chunks (older than 30 days) no
+  longer stops at migration `0050` with "tuple decompression limit exceeded by operation", which left
+  the schema dirty. The migration lifts that TimescaleDB limit for its own transaction.
+
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
   library advisories `govulncheck` reports for Go 1.26.11. `golang.org/x/net` moves to 0.64.0 for GO-2026-7052, with
