@@ -276,7 +276,7 @@ func testCounts(f *fixture) {
 	r.ObserveRead(b, east, 200, false, true, false)                 // did not reach the client
 	r.ObserveRead(b, east, 429, false, true, false)
 	r.ObserveRead(b, east, 500, false, true, false)
-	r.ObserveRead(b, east, 200, true, false, true) // not a project key: no project, no result
+	r.ObserveRead(b, east, 200, true, false, true) // not a project: no name, no result
 	r.ObserveRead(uuid.Nil, east, 401, false, false, false)
 	r.ObserveRead(uuid.Nil, east, 0, false, false, false) // no response at all
 	r.tick(f.Context())

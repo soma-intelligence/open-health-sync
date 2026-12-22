@@ -142,9 +142,10 @@ their first live sync and their first successful call. Off by default;
 `api` process. The counts stay in this database and are deleted after 7 days. Nothing is sent
 anywhere, and no row holds a user, a key, an address or a health value.
 
-Only `GET /v1/users/{id}/samples` counts, and only with a project's own API key: the instance
-admin's key, the console, the admin routes and user tokens are left out. A request whose caller
-was not identified counts under the nil tenant id (`00000000-0000-0000-0000-000000000000`): one
+Only `GET /v1/users/{id}/samples` counts, with a project's own API key or a user token of its app,
+and a token counts for the project: nothing about the user is recorded. The keys and tokens of the
+instance admin tenant, the console and the admin routes are left out. A request whose caller was
+not identified counts under the nil tenant id (`00000000-0000-0000-0000-000000000000`): one
 with no valid credential, and also one whose credential could not be looked up because the
 database did not answer. A 5xx there says that nobody was identified, not that a project failed.
 A 5xx to a client that had already disconnected is not counted at all.

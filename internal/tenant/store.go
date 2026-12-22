@@ -663,7 +663,7 @@ func (s *Store) LookupKey(ctx context.Context, hash string) (auth.Principal, err
 				slog.DebugContext(ctx, "tenant: touch api key", "error", terr)
 			}
 		}
-		return auth.Principal{TenantID: tenantID, KeyID: keyID.String(), Admin: admin, KeyScopes: granted}, nil
+		return auth.Principal{TenantID: tenantID, KeyID: keyID.String(), Admin: admin, AdminTenant: admin, KeyScopes: granted}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return auth.Principal{}, fmt.Errorf("tenant: lookup key: %w", err)
@@ -674,7 +674,7 @@ func (s *Store) LookupKey(ctx context.Context, hash string) (auth.Principal, err
 		scopes []string
 	)
 	err = s.pool.QueryRow(ctx,
-		`SELECT t.tenant_id, t.user_id, t.scopes,
+		`SELECT t.tenant_id, t.user_id, t.scopes, (SELECT admin FROM ohs_core.tenants WHERE id = t.tenant_id),
 		        (SELECT k.scopes FROM ohs_core.api_keys k WHERE k.id = t.minted_by_key)
 		 FROM ohs_core.user_tokens t
 		 JOIN ohs_core.end_users u ON u.tenant_id = t.tenant_id AND u.id = t.user_id
@@ -683,7 +683,7 @@ func (s *Store) LookupKey(ctx context.Context, hash string) (auth.Principal, err
 		                   WHERE k.id = t.minted_by_key
 		                     AND (k.revoked_at IS NOT NULL OR k.expires_at <= now()))`,
 		hash,
-	).Scan(&tenantID, &userID, &scopes, &granted)
+	).Scan(&tenantID, &userID, &scopes, &admin, &granted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.Principal{}, auth.ErrUnauthenticated
 	}
@@ -694,7 +694,7 @@ func (s *Store) LookupKey(ctx context.Context, hash string) (auth.Principal, err
 	// request like the key's revocation and expiry. A token tied to no key
 	// (minted from a shell, or before keys were remembered) has no such
 	// limit: granted is nil.
-	return auth.Principal{TenantID: tenantID, UserID: &userID, Scopes: scopes, KeyID: audit.TokenID(hash), KeyScopes: granted}, nil
+	return auth.Principal{TenantID: tenantID, UserID: &userID, Scopes: scopes, KeyID: audit.TokenID(hash), AdminTenant: admin, KeyScopes: granted}, nil
 }
 
 // RevokeKey revokes an API key or user token of the tenant by hash. Revoking an

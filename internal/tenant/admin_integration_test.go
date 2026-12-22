@@ -33,6 +33,16 @@ func TestFirstTenantIsAdmin(t *testing.T) {
 	p, err = s.LookupKey(ctx, auth.Hash(secondKey))
 	require.NoError(t, err)
 	require.False(t, p.Admin)
+	require.False(t, p.AdminTenant)
+
+	// A user token of the admin tenant says whose it is, and is no admin.
+	user, err := s.CreateUser(ctx, first.ID, "")
+	require.NoError(t, err)
+	token, _, err := s.MintUserToken(ctx, first.ID, user.ID, []string{"read"}, 0)
+	require.NoError(t, err)
+	p, err = s.LookupKey(ctx, auth.Hash(token))
+	require.NoError(t, err)
+	require.Equal(t, []bool{false, true}, []bool{p.Admin, p.AdminTenant})
 
 	// EnsureTenant reports the flag of the tenant it finds.
 	again, key, err := s.EnsureTenant(ctx, "personal")

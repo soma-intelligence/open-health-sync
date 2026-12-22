@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package hostedmetrics counts how the project keys of a hosted instance
-// read samples: response classes and empty or nonempty results by project
-// and UTC day, and the first complete read of each project and day. It also
+// Package hostedmetrics counts how the projects of a hosted instance read
+// samples: response classes and empty or nonempty results by project and
+// UTC day, and the first complete read of each project and day. It also
 // notes the first live sync of each project (LiveSyncs). It is off unless the
 // operator turns it on (OHS_HOSTED_READ_METRICS), it writes to the instance's
 // own database and sends nothing.
@@ -149,14 +149,14 @@ func open(pool *pgxpool.Pool, o options) *Recorder {
 }
 
 // ObserveRead counts one answer of the samples route: its response class,
-// and for a complete 200 to a project key its result and maybe the first
-// read of the day. Without a project key there is no project to name and
-// tenantID is ignored. It only takes a mutex, whatever the database does.
-func (r *Recorder) ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, externalProjectKey, nonempty bool) {
+// and for a complete 200 to a project its result and maybe the first read
+// of the day. Without a project there is nobody to name and tenantID is
+// ignored. It only takes a mutex, whatever the database does.
+func (r *Recorder) ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, project, nonempty bool) {
 	if r == nil || status < 200 || status > 599 {
 		return
 	}
-	if !externalProjectKey {
+	if !project {
 		tenantID = uuid.Nil
 	}
 	class := [...]string{"2xx", "3xx", "4xx", "5xx"}[status/100-2]

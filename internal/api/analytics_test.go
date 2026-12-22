@@ -49,7 +49,8 @@ func TestHostedRead(t *testing.T) {
 	p := auth.Principal{TenantID: uuid.New(), KeyID: uuid.NewString()}
 	known := map[string]auth.Principal{hash: p}
 	var sink observedReads
-	path := "/v1/users/" + uuid.NewString() + "/samples"
+	user := uuid.New()
+	path := "/v1/users/" + user.String() + "/samples"
 	var (
 		rows     []any
 		queryErr error
@@ -61,7 +62,7 @@ func TestHostedRead(t *testing.T) {
 	serve := func(tweak ...func(*Deps)) func(method, key string, w http.ResponseWriter) {
 		g := newGuardServer(t, known, append(tweak, func(d *Deps) { d.HostedReads = &sink })...)
 		mux := http.NewServeMux()
-		g.s.tenantRoute(mux, samplesPattern, listRoute(g.s, func(context.Context, read.Querier, uuid.UUID, uuid.UUID, read.Query) (read.Page[any], error) {
+		g.s.userRoute(mux, auth.UserRead, samplesPattern, listRoute(g.s, func(context.Context, read.Querier, uuid.UUID, uuid.UUID, read.Query) (read.Page[any], error) {
 			if abort {
 				panic(http.ErrAbortHandler)
 			}
@@ -128,13 +129,13 @@ func TestHostedRead(t *testing.T) {
 	one(project(200))
 	leaves = false
 
-	// Only the key of a project that is not the instance admin's is a
-	// project read; the others are not anonymous either.
+	// Neither the instance admin nor the console is a project that reads its
+	// data; they are not anonymous either.
 	for name, change := range map[string]func(*auth.Principal){
-		"admin key":       func(p *auth.Principal) { p.Admin = true },
-		"acting tenant":   func(p *auth.Principal) { p.ActorTenantID = uuid.New() },
-		"console session": func(p *auth.Principal) { p.SessionID = uuid.New() },
-		"user token":      func(p *auth.Principal) { p.UserID = new(uuid.New()) },
+		"admin key":          func(p *auth.Principal) { p.Admin, p.AdminTenant = true, true },
+		"admin's user token": func(p *auth.Principal) { p.UserID, p.Scopes, p.AdminTenant = &user, []string{"read"}, true },
+		"acting tenant":      func(p *auth.Principal) { p.ActorTenantID = uuid.New() },
+		"console session":    func(p *auth.Principal) { p.SessionID = uuid.New() },
 	} {
 		actor := p
 		change(&actor)
@@ -142,7 +143,23 @@ func TestHostedRead(t *testing.T) {
 		w := httptest.NewRecorder()
 		send("GET", key, w)
 		require.Empty(t, sink.take(), name)
-		require.Equal(t, name == "user token", w.Code == http.StatusForbidden, name)
+		require.Equal(t, http.StatusOK, w.Code, name)
+	}
+
+	// A user token is the project's app reading: it counts like a key,
+	// without a word about the user.
+	for _, c := range []struct {
+		user   uuid.UUID
+		scopes []string
+		want   observedRead
+	}{
+		{user, []string{"read"}, observedRead{p.TenantID, 200, true, true, false}},
+		{uuid.New(), []string{"read"}, project(404)},
+		{user, []string{"upload"}, project(403)},
+	} {
+		known[hash] = auth.Principal{TenantID: p.TenantID, UserID: &c.user, Scopes: c.scopes}
+		send("GET", key, httptest.NewRecorder())
+		one(c.want)
 	}
 
 	// Refusals: the project's own, then those of nobody.

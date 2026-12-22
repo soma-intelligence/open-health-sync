@@ -39,7 +39,7 @@ type Config struct {
 	// /metrics presents. MetricsListen (OHS_METRICS_LISTEN) serves /metrics
 	// on an address of its own instead of the API listener.
 	MetricsToken, MetricsListen string
-	// HostedReadMetrics counts how project keys read samples and notes the
+	// HostedReadMetrics counts how projects read samples and notes the
 	// first live sync of each project, in the database of this instance only
 	// (OHS_HOSTED_READ_METRICS, default false), for an instance run as a
 	// hosted service.

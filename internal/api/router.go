@@ -173,12 +173,12 @@ type Deps struct {
 	// Nil writes every event before the request ends, as before.
 	Audit *audit.Writer
 	// HostedReads, when set, is told how each GET /v1/users/{id}/samples of a
-	// project key, or of a caller nobody identified, ended, but not of a 5xx
+	// project, or of a caller nobody identified, ended, but not of a 5xx
 	// after the client left. It is called before the request ends, so it must
 	// not wait for anything. Dropped is the total it lost, for /metrics. Nil
 	// observes nothing (OHS_HOSTED_READ_METRICS off).
 	HostedReads interface {
-		ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, externalProjectKey, nonempty bool)
+		ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, project, nonempty bool)
 		Dropped() int64
 	}
 	// CompressionOff leaves every response as it is, for an instance behind
@@ -494,17 +494,17 @@ func hostedResult(ctx context.Context) *sampleResult {
 	return result
 }
 
-// observeSamples tells the recorder about a samples read of a project key, or
-// of nobody. What the credential resolved to decides, never something the
-// client says: the instance admin's key, a console session and a user token
-// are not a project reading its data.
+// observeSamples tells the recorder about a samples read of a project, with its
+// key or a user token, or of nobody. What the credential resolved to decides,
+// never something the client says: the instance admin and a console session are
+// not a project reading its data.
 func (s *server) observeSamples(result *sampleResult, code int, complete bool) {
 	p := result.caller
 	switch {
 	case result.console:
 	case p == nil:
 		s.d.HostedReads.ObserveRead(uuid.Nil, time.Now(), code, false, false, false)
-	case p.Admin || p.UserID != nil || p.SessionID != uuid.Nil || p.ActorTenantID != uuid.Nil:
+	case p.AdminTenant || p.SessionID != uuid.Nil || p.ActorTenantID != uuid.Nil:
 	default:
 		s.d.HostedReads.ObserveRead(p.TenantID, time.Now(), code, complete, true, complete && result.nonempty)
 	}

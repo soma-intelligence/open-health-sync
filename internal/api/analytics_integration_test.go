@@ -56,8 +56,9 @@ func TestHostedReadsChangeNoAnswer(t *testing.T) {
 	require.Equal(t, off, answers(true))
 }
 
-// A key counts from the moment it is issued, the console never does, and
-// only a request whose credential belongs to nobody is anonymous.
+// A key and a user token count from the moment they are issued, the instance
+// admin and the console never do, and only a request whose credential belongs
+// to nobody is anonymous.
 func TestHostedReadCallers(t *testing.T) {
 	var q *hostedmetrics.Recorder
 	e := newEnv(t, withConsole, func(d *api.Deps) {
@@ -78,8 +79,11 @@ func TestHostedReadCallers(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, e.do("GET", path, "", nil, "Cookie", ck(cookie), "Origin", "null").code)
 	e.exec(`UPDATE ohs_core.console_sessions SET created_at = now() - interval '30 days'`)
 	require.Equal(t, http.StatusUnauthorized, e.do("GET", path, "", nil, "Cookie", ck(cookie)).code)
-	// An app's user token.
-	token, _, err := e.store.MintUserToken(t.Context(), e.tenantB, u, []string{"read"}, 0)
+	// An app's user token: of the instance admin, then of a project.
+	token, _, err := e.store.MintUserToken(t.Context(), e.tenantA, own, []string{"read"}, 0)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, e.do("GET", "/v1/users/"+own.String()+"/samples?type=body_mass", token, nil).code)
+	token, _, err = e.store.MintUserToken(t.Context(), e.tenantB, u, []string{"read"}, 0)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, e.do("GET", path, token, nil).code)
 
@@ -103,8 +107,8 @@ func TestHostedReadCallers(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	require.ElementsMatch(t, []counter{
-		{e.tenantB, "api_requests", "2xx", 1},
-		{e.tenantB, "api_sample_results", "empty", 1},
+		{e.tenantB, "api_requests", "2xx", 2},
+		{e.tenantB, "api_sample_results", "empty", 2},
 		{uuid.Nil, "api_requests", "4xx", 1},
 	}, got)
 	var events int
