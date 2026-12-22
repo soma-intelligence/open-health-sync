@@ -4,8 +4,8 @@ Open Health Sync is an open source, self-hosted alternative to ROOK for wearable
 your product one API for data from wearables and health apps. ROOK runs that API for you, adds
 lab results, medical devices and health records next to it, and charges a monthly plan. Open
 Health Sync is software you run yourself: one Go binary and Postgres, free under AGPL-3.0, with
-the data on servers you choose. It stores lab results you upload (FHIR R4 or JSON) and has no
-EHR connection yet.
+the data on servers you choose. It stores lab results you upload (FHIR R4 or JSON) and, in
+preview, the health record of one health system per instance or tenant.
 
 This page compares the two and says when ROOK is the better pick. Facts about ROOK come from its
 own site and pricing page, checked on 2026-10-18. They change, so check
@@ -22,7 +22,7 @@ own site and pricing page, checked on 2026-10-18. They change, so check
 | Sources | 19 available ([list](../connectors/README.md)) | 500+ devices through one integration advertised (its site also lists 72 data sources), plus medical devices |
 | Garmin | A Health API connector ([guide](../connectors/garmin.md)) for operators with their own Garmin business app (Starter or Enterprise tier; Garmin reopened its program on 2026-10-21). A Personal API connector is planned. Garmin exports import as activity files | Yes |
 | Lab results | Uploads of FHIR R4 or JSON lab results, read back as FHIR Observations and DiagnosticReports ([lab results](../labs.md)). No lab ordering or testing | Lab Data API, with biomarkers coded in LOINC and FHIR R4 output |
-| Health records (EHR) | Planned: SMART on FHIR patient access ([connectors](../connectors/README.md)) | EHR/EMR API with FHIR R4 output, on a waitlist on the pricing page |
+| Health records (EHR) | Preview: SMART on FHIR patient access to one health system per instance or tenant, read back as FHIR R4 ([guide](../connectors/smart-fhir.md)) | EHR/EMR API with FHIR R4 output, on a waitlist on the pricing page |
 | Data model | One canonical model, one unit per quantity, UCUM units and LOINC codes ([data model](../data-model.md)) | ROOK's normalized data |
 | FHIR R4 | Built in, checked with the official HL7 validator ([FHIR R4](../fhir.md)) | "Clinical Ready (FHIR R4)", an add-on on Core, included from Business |
 | Open mHealth | Yes, checked against the official schemas ([Open mHealth](../open-mhealth.md)) | Not found on its site |
@@ -45,8 +45,8 @@ and runs on a Raspberry Pi 5 with 4 GB ([benchmarks](../benchmarks/ingest.md)).
 
 ## Pick ROOK when
 
-- **You need health records next to wearable data**, or lab results that arrive without your
-  own upload, in one API, with FHIR R4 output.
+- **You want health records and lab results collected for you**, without an EHR app or an upload
+  of your own, in one API, with FHIR R4 output.
 - **You need Garmin without a Garmin app of your own**, or devices beyond the 19 sources here, under one contract.
 - **Your users cannot install your app**: the ROOK App collects their data instead.
 - **You want ready-made health scores and threshold alerts** (ROOK Score and ROOK Signals).

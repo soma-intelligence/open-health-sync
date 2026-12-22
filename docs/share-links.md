@@ -89,8 +89,8 @@ recorded the same thing, the user's preferred one; see [api.md](api.md)):
 | `sleep` | Sleep sessions, and the quantity samples of the category |
 
 A metric belongs to the category the [consent model](consent.md) gives it, so a share and a
-consent agree on what `heart` means. `location`, `ecg`, `nutrition`, `reproductive` and `mental`
-have no records in the FHIR view yet and are refused (400). Records of a source whose consent
+consent agree on what `heart` means. `location`, `ecg`, `nutrition`, `reproductive`, `mental`,
+`labs` and `clinical` are refused for now (400). Records of a source whose consent
 refuses the category, or whose revocation is still being purged, are left out, and so are the
 records of a provider whose erasure is queued.
 

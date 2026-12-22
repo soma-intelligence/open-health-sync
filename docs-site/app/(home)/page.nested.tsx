@@ -14,7 +14,7 @@ const available = [
   "CSV and Parquet exports, outgoing webhooks",
   "Swift, Kotlin, React Native and Flutter SDKs",
 ];
-const planned = ["Coros and a Garmin Personal API connector", "Health records (EHR) through SMART on FHIR"];
+const planned = ["Coros and a Garmin Personal API connector", "A health system picked per user (EHR, SMART on FHIR)"];
 
 export const metadata: Metadata = { alternates: { canonical: asset("") || "/" } };
 
