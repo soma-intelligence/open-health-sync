@@ -186,6 +186,10 @@ func (c *Connector) requestToken(ctx context.Context, form url.Values) (connecto
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return connector.Tokens{}, connector.RateLimited(resp.Header, c.now())
+	case resp.StatusCode >= 400 && connector.ClientRejected(body) != nil:
+		// Not the user's grant: the operator's client id or secret. Asking
+		// every user to connect again would not mend it.
+		return connector.Tokens{}, connector.ErrClientRejected
 	case tb.Error == "invalid_grant", resp.StatusCode == http.StatusUnauthorized:
 		return connector.Tokens{}, connector.ErrNeedsReauth
 	case resp.StatusCode >= 400:

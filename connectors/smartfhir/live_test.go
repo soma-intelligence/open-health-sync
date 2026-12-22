@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,15 +22,15 @@ import (
 // TestLive_SMARTLauncher runs a whole standalone patient launch against the
 // public SMART Health IT sandbox (synthetic Synthea patients, no account):
 // discovery, authorize (the launcher skips login and consent), PKCE
-// exchange, a pull of the whole record and the mapping of every Observation.
+// exchange, a pull of the whole record and its mapping.
 //
 //	go test -tags live -run TestLive_SMARTLauncher -v ./connectors/smartfhir/
 //
-// OHS_LIVE_PATIENT picks the sandbox patient (default 4905105).
+// OHS_LIVE_PATIENT picks the sandbox patient (default a Synthea one with lab reports).
 func TestLive_SMARTLauncher(t *testing.T) {
 	patient := os.Getenv("OHS_LIVE_PATIENT")
 	if patient == "" {
-		patient = "4905105"
+		patient = "fa064acf-b7f1-4279-83d3-7a94686da7ba"
 	}
 	// The launcher's encoded launch parameters (smart-launcher-v2,
 	// src/isomorphic/codec.ts): patient-standalone, the patient, skip login
@@ -39,7 +40,7 @@ func TestLive_SMARTLauncher(t *testing.T) {
 
 	ctx := context.Background()
 	c := New(Options{})
-	require.NoError(t, c.Configure(connector.Config{KeyClientID: "ohs-live-test", KeyFHIRBase: base}))
+	require.NoError(t, c.Configure(connector.Config{KeyClientID: "live-test", KeyFHIRBase: base}))
 
 	redirect := "http://localhost:8080/oauth/smart_fhir/callback"
 	auth, err := c.AuthorizeURL("live-state", redirect)
@@ -75,13 +76,11 @@ func TestLive_SMARTLauncher(t *testing.T) {
 	now := time.Now().UTC()
 	require.NoError(t, c.Fetch(ctx, connector.Connection{Provider: Slug, Tokens: tok}, now.AddDate(-20, 0, 0), now, &s))
 
-	lines := map[string]int{}
+	lines, chart := map[string]int{}, map[string]int{}
 	samples, observations := map[string]int{}, map[string]int{}
+	reported := 0
 	for _, o := range s.objects {
 		lines[o.dataType] += len(o.lines)
-		if o.dataType != DataTypeObservation {
-			continue
-		}
 		for _, l := range o.lines {
 			var fields map[string]any
 			require.NoError(t, json.Unmarshal(l, &fields))
@@ -91,21 +90,25 @@ func TestLive_SMARTLauncher(t *testing.T) {
 				samples[q.QuantityType+" ("+q.Unit+")"]++
 			}
 			for _, ob := range r.Observations {
-				observations[ob.CanonicalCode]++
+				kind, _, _ := strings.Cut(ob.CanonicalCode, ":")
+				observations[kind]++
+				if ob.ReportID != "" {
+					reported++
+				}
+			}
+			for _, cr := range r.ClinicalRecords {
+				chart[cr.ResourceType+" ("+cr.Category+")"]++
 			}
 		}
 	}
 	t.Logf("raw lines by resource: %v", lines)
 	t.Logf("quantity samples: %v", samples)
-	t.Logf("generic observations: %d codes, %d records", len(observations), sum(observations))
+	t.Logf("lab results and other observations: %v, %d named by a report", observations, reported)
+	t.Logf("chart: %v", chart)
 	require.NotZero(t, lines[DataTypePatient])
-	require.NotZero(t, lines[DataTypeObservation])
-}
-
-func sum(m map[string]int) int {
-	n := 0
-	for _, v := range m {
-		n += v
-	}
-	return n
+	require.NotEmpty(t, samples)
+	require.NotZero(t, observations["lab"])
+	require.NotZero(t, reported, "a lab report comes with its results")
+	require.NotZero(t, chart["DiagnosticReport (labs)"])
+	require.NotZero(t, chart["Condition (clinical)"])
 }

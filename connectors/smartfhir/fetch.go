@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -40,18 +41,26 @@ var AllDataTypes = []string{
 // allergy list is a state, not a series, and few servers filter them by date.
 var chartTypes = []string{
 	DataTypeCondition, DataTypeAllergy, DataTypeMedicationRequest,
-	DataTypeImmunization, DataTypeProcedure, DataTypeDiagnosticReport,
+	DataTypeImmunization, DataTypeProcedure,
 }
 
-// observationCategories are the Observation categories searched. Epic
-// requires a category (or a code) on every Observation search.
-var observationCategories = []string{"vital-signs", "laboratory"}
+// observationCategories are the Observation categories searched on a server that
+// requires one, as Epic does: those US Core has every server search by patient
+// and date (its vital signs, laboratory, smoking status and screening profiles).
+var observationCategories = []string{"vital-signs", "laboratory", "social-history", "survey"}
 
 // chartFreshness is how recent the end of a window must be for its pull to
 // read the chart resources too. Backfill jobs of older windows skip them: the
 // newest one reads them, and re-reading the same chart 12 times stores
 // nothing new anyway (identical raw objects are skipped).
 const chartFreshness = 48 * time.Hour
+
+// maxResultReads bounds the results one pull reads one by one: those a report
+// of the window names whose own time is outside it.
+const maxResultReads = 200
+
+// maxPanelDepth bounds the panels within panels a report is followed into.
+const maxPanelDepth = 3
 
 // maxPages bounds the pages followed for one search.
 const maxPages = 50
@@ -61,7 +70,8 @@ var fhirID = regexp.MustCompile(`^[A-Za-z0-9\-.]{1,64}$`)
 
 // Fetch pulls the record of the connection's patient. Observations of the
 // window [from, to) are emitted one raw object per UTC day of their effective
-// time; the Patient and the chart resources are read whole, once per pull
+// time, and a DiagnosticReport of the window together with its laboratory
+// results (reports.go); the Patient and the chart resources are read whole, once per pull
 // whose window ends near now, and emitted under the window's last day. A
 // search the server refuses for missing permission (403) or as unsupported
 // (400, 404) is skipped with a warning: one resource the grant lacks never
@@ -89,6 +99,11 @@ func (c *Connector) Fetch(ctx context.Context, conn connector.Connection, from, 
 	if err != nil {
 		return err
 	}
+	fresh := now.Sub(to) <= chartFreshness
+	reports, older, obs, err := c.reports(ctx, token, patient, from, to, fresh, obs)
+	if err != nil {
+		return err
+	}
 	byDay := map[time.Time][][]byte{}
 	for _, r := range obs {
 		day := observationDay(r)
@@ -97,18 +112,21 @@ func (c *Connector) Fetch(ctx context.Context, conn connector.Connection, from, 
 		}
 		byDay[day] = append(byDay[day], r)
 	}
-	days := make([]time.Time, 0, len(byDay))
-	for d := range byDay {
-		days = append(days, d)
+	if err := emitDays(ctx, emit, DataTypeObservation, byDay); err != nil {
+		return err
 	}
-	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
-	for _, d := range days {
-		if err := emit.Emit(ctx, DataTypeObservation, d, sortByID(dedupe(byDay[d]))); err != nil {
-			return fmt.Errorf("smart_fhir: emit Observation %s: %w", d.Format(time.DateOnly), err)
+	if err := emitDays(ctx, emit, DataTypeDiagnosticReport, reports); err != nil {
+		return err
+	}
+	if len(older) > 0 {
+		// An object of their own: it is the same from one pull to the next,
+		// and an unchanged object is not stored again.
+		if err := emit.Emit(ctx, DataTypeDiagnosticReport, to.Truncate(24*time.Hour), older); err != nil {
+			return fmt.Errorf("smart_fhir: emit DiagnosticReport: %w", err)
 		}
 	}
 
-	if now.Sub(to) > chartFreshness {
+	if !fresh {
 		return nil
 	}
 	day := to.Truncate(24 * time.Hour)
@@ -133,6 +151,21 @@ func (c *Connector) Fetch(ctx context.Context, conn connector.Connection, from, 
 		}
 		if err := emit.Emit(ctx, rt, day, sortByID(dedupe(res))); err != nil {
 			return fmt.Errorf("smart_fhir: emit %s: %w", rt, err)
+		}
+	}
+	return nil
+}
+
+// emitDays emits one raw object per day, oldest first.
+func emitDays(ctx context.Context, emit connector.RawSink, dataType string, byDay map[time.Time][][]byte) error {
+	days := make([]time.Time, 0, len(byDay))
+	for d := range byDay {
+		days = append(days, d)
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
+	for _, d := range days {
+		if err := emit.Emit(ctx, dataType, d, sortByID(dedupe(byDay[d]))); err != nil {
+			return fmt.Errorf("smart_fhir: emit %s %s: %w", dataType, d.Format(time.DateOnly), err)
 		}
 	}
 	return nil
@@ -255,7 +288,7 @@ func (c *Connector) read(ctx context.Context, token, resourceType, id string) ([
 }
 
 // classify sorts a request error: skip for a resource the grant or the
-// server does not offer, an error wrapping ErrNeedsReauth for a rejected
+// server does not offer or that was deleted (410), an error wrapping ErrNeedsReauth for a rejected
 // token, the error itself otherwise.
 func (c *Connector) classify(resourceType string, err error) (skip bool, _ error) {
 	var he *httpError
@@ -264,7 +297,7 @@ func (c *Connector) classify(resourceType string, err error) (skip bool, _ error
 		return false, nil
 	case errors.Is(err, errUnauthorized):
 		return false, fmt.Errorf("smart_fhir: %s: %w: %w", resourceType, err, connector.ErrNeedsReauth)
-	case errors.As(err, &he) && (he.status == 400 || he.status == 403 || he.status == 404):
+	case errors.As(err, &he) && slices.Contains([]int{400, 403, 404, 410}, he.status):
 		slog.Warn("smart_fhir: resource skipped", "provider", Slug, "resource", resourceType, "status", he.status)
 		return true, nil
 	}
@@ -336,11 +369,20 @@ func sortByID(lines [][]byte) [][]byte {
 	return lines
 }
 
-// idOf is the id of one compacted resource line.
+// idOf is the id of one compacted resource line: that of its report for a
+// report that came with its results.
 func idOf(line []byte) string {
 	var h struct {
-		ID string `json:"id"`
+		ID    string `json:"id"`
+		Entry []struct {
+			Resource struct {
+				ID string `json:"id"`
+			} `json:"resource"`
+		} `json:"entry"`
 	}
 	_ = json.Unmarshal(line, &h)
+	if h.ID == "" && len(h.Entry) > 0 {
+		return h.Entry[0].Resource.ID
+	}
 	return h.ID
 }

@@ -14,28 +14,33 @@ sandbox is the next check.
 
 | Resource | How | Stored as |
 |---|---|---|
-| `Observation` | the window of each pull, by effective date | raw, then mapped (below) |
-| `Patient` | whole, at each recent pull | raw only |
-| `Condition`, `AllergyIntolerance`, `MedicationRequest`, `Immunization`, `Procedure`, `DiagnosticReport` | whole, at each recent pull | raw only |
+| `Observation`, a vital sign with a LOINC code Open Health Sync knows and a unit that converts | the window of each pull, by effective date | a quantity sample (`heart_rate`, `body_mass`...); one per component of a blood pressure panel |
+| `Observation` of category `laboratory` | the same, and the results a report names | a [lab result](../labs.md), as an uploaded one: `GET /v1/users/{id}/labs`, consent category `labs` |
+| any other `Observation` with a value (smoking status, questionnaire answers) | the window of each pull | an observation coded `ehr:loinc:<code>` or `ehr:<system>\|<code>` |
+| `DiagnosticReport` | every report at each recent pull, with the results of those issued or changed in its window | the report as FHIR; its laboratory results as lab results that name it |
+| `Condition`, `AllergyIntolerance`, `MedicationRequest`, `Immunization`, `Procedure` | whole, at each recent pull | the resource as FHIR |
+| `Patient` | whole, at each recent pull | raw only: the name, address and birth date are not served |
 
-Observations are searched for every category at once; a server that requires a category (Epic)
-is asked for `vital-signs` and `laboratory` instead. The chart resources are read whole at each
-pull whose window ends within 48 hours, and an unchanged chart is recognised and not stored
-again.
+What is stored as FHIR is sealed whole under the user's key and served on the
+[FHIR endpoints](../fhir.md#health-records):
 
-`Map` turns each Observation into records:
+```sh
+curl "$OHS/v1/users/$USER_ID/fhir/Condition" -H "Authorization: Bearer $KEY"
+curl "$OHS/v1/users/$USER_ID/fhir/DiagnosticReport?category=LAB" -H "Authorization: Bearer $KEY"
+curl "$OHS/v1/users/$USER_ID/fhir/Patient/$USER_ID/\$everything" -H "Authorization: Bearer $KEY"
+```
 
-- A vital sign with a LOINC code Open Health Sync knows (heart rate, blood pressure, weight,
-  height, BMI, temperature, SpO2, respiratory rate, blood glucose, body fat) and a unit that
-  converts becomes a quantity sample (`blood_pressure_systolic`, `body_mass`...). A blood pressure
-  panel gives one sample per component.
-- Everything else with a value (labs, coded results, scores) becomes a generic observation with
-  `type_concept` `ehr`, coded `loinc:<code>` (or `<system>|<code>` without LOINC), its value,
-  UCUM unit, and in metadata the category, interpretation (`H`, `L`...) and reference range.
-- An Observation `entered-in-error` deletes the samples stored from it.
-
-A search the grant does not cover (403) or the server does not offer (400, 404) is skipped with
-a warning; the rest of the pull goes on.
+- **Corrections follow.** An amended resource or value replaces the stored one, and one marked
+  `entered-in-error` is removed. An older copy never comes back when a raw object is processed again.
+- **Late results arrive.** The daily pull reads the last 14 days again. A report is also taken when
+  it was issued or changed in the window, so a culture back three weeks after its sample is there
+  with its results.
+- **Categories.** Observations are searched for every category at once. A server that requires one
+  (Epic) is asked for `vital-signs`, `laboratory`, `social-history` and `survey`.
+- **An unchanged chart costs one search.** The chart is read whole at each pull whose window ends
+  within 48 hours, and an unchanged one is recognised and not stored again.
+- **What is refused is skipped.** A search the grant does not cover (403) or the server does not
+  offer (400, 404) is a warning, and the rest of the pull goes on.
 
 ## 1. Register an app
 
@@ -43,7 +48,8 @@ For Epic: create an account on [fhir.epic.com](https://fhir.epic.com), then **Bu
 
 1. Audience **Patients**. SMART on FHIR version R4, SMART scope version 1.
 2. Incoming APIs: `Patient.Read (R4)`, `Observation.Search (Vital Signs) (R4)`,
-   `Observation.Search (Labs) (R4)`, `Condition.Search (Problems) (R4)`,
+   `Observation.Read (Labs) (R4)`, `Observation.Search (Labs) (R4)`,
+   `Observation.Search (Social History) (R4)`, `Condition.Search (Problems) (R4)`,
    `AllergyIntolerance.Search (R4)`, `MedicationRequest.Search (R4)`,
    `Immunization.Search (R4)`, `Procedure.Search (R4)`, `DiagnosticReport.Search (R4)`.
 3. Redirect URI: `<OHS_PUBLIC_URL>/oauth/smart_fhir/callback` (`ohs doctor` prints it). Epic
@@ -87,7 +93,14 @@ Epic sandbox test patients and their MyChart logins are listed on
 - One health system per instance (or per tenant). Picking a health system per user, from the
   endpoint lists Epic and the other vendors publish, is not built yet.
 - Backfill reaches one year, the scheduler's bound; a manual sync 30 days.
-- Only Observations are mapped. The other resources are kept raw for a later mapping.
-- Records dated before 1990 are refused by the validator.
+- A resource that disappears from the portal without a mark is kept. A search that fails or a scope
+  that is withdrawn looks the same, so the server does not guess that an allergy is gone.
+- One pull reads at most 200 results one by one: those a report names that are outside its window.
+- A medication the source names only by reference (`medicationReference` without a display) is served
+  as that reference, not resolved.
+- A lab report's conclusion is in its FHIR DiagnosticReport, not in `GET /v1/users/{id}/labs`.
+- The MCP server, the CSV and Parquet exports and the share links do not hold the chart. The user's
+  [archive](../exports.md#complete-user-archive-data-portability) does.
+- Observations dated before 1990 are refused by the validator. The chart has no such bound.
 - A record is health data under HIPAA (for a covered entity), the FTC Health Breach
   Notification Rule and GDPR article 9; in France its host needs HDS certification.

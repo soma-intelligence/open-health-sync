@@ -5,9 +5,12 @@ package smartfhir
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/soma-intelligence/open-health-sync/internal/labs"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -51,10 +54,16 @@ var ucumSpellings = map[string]string{
 	"beats/minute":  "/min",
 }
 
+// meta is the part of a resource's meta the mapper reads.
+type meta struct {
+	LastUpdated string `json:"lastUpdated"`
+}
+
 // observation is the part of a FHIR R4 Observation the mapper reads.
 type observation struct {
 	ResourceType      string            `json:"resourceType"`
 	ID                string            `json:"id"`
+	Meta              meta              `json:"meta"`
 	Status            string            `json:"status"`
 	Category          []codeableConcept `json:"category"`
 	Code              codeableConcept   `json:"code"`
@@ -138,15 +147,15 @@ func (cc codeableConcept) label() string {
 	return ""
 }
 
-// canonicalCode is the code an observation is stored under: "loinc:<code>"
-// when LOINC coded, else "<system>|<code>" of the first coding, else empty.
+// canonicalCode is the code an observation is stored under
+// (model.EHRCodePrefix), empty when the concept has no code.
 func (cc codeableConcept) canonicalCode() string {
 	if l := cc.loinc(); l != "" {
-		return "loinc:" + l
+		return model.EHRCodePrefix + "loinc:" + l
 	}
 	for _, c := range cc.Coding {
 		if c.Code != "" {
-			return c.System + "|" + c.Code
+			return model.EHRCodePrefix + c.System + "|" + c.Code
 		}
 	}
 	return ""
@@ -184,17 +193,17 @@ func parseFHIRTime(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// mapObservation turns one Observation line into records. A vital sign
-// with a known LOINC code and a convertible unit gives a quantity sample (a
-// blood pressure gives one per component); anything else with a value gives
-// a generic observation. An Observation entered in error gives a deletion of
-// what it may have stored before; a cancelled one, or one without a time or
-// a value, gives nothing.
-func mapObservation(fields map[string]any, userID string) (model.MapResult, error) {
-	line, err := json.Marshal(fields)
-	if err != nil {
-		return model.MapResult{}, fmt.Errorf("smart_fhir: Observation: re-encode line: %w", err)
-	}
+// mapObservation turns one Observation into records. A laboratory one gives
+// lab results (labs.ChartResult). Of the others, a vital sign with a known
+// LOINC code and a convertible unit gives a quantity sample (a blood pressure
+// gives one per component), and anything else with a value a generic
+// observation. An Observation entered in error or cancelled gives a deletion
+// of what it may have stored before; one without a time or a value gives
+// nothing.
+//
+// Every record can be replaced: a health system amends a value under the id
+// it already gave it, and the amended copy must take the place of the first.
+func mapObservation(line []byte, userID string) (model.MapResult, error) {
 	var o observation
 	if err := json.Unmarshal(line, &o); err != nil {
 		return model.MapResult{}, fmt.Errorf("smart_fhir: Observation: %w", err)
@@ -202,11 +211,17 @@ func mapObservation(fields map[string]any, userID string) (model.MapResult, erro
 	if o.ResourceType != "Observation" || o.ID == "" {
 		return model.MapResult{}, fmt.Errorf("smart_fhir: Observation: line is not an Observation with an id")
 	}
-	switch o.Status {
-	case "entered-in-error":
+	lab, _ := labs.IsLabObservation(line)
+	switch {
+	case o.Status == "entered-in-error", o.Status == "cancelled" && !lab:
 		return model.MapResult{Deletions: []model.Deletion{{ExternalID: o.ID}}}, nil
-	case "cancelled":
-		return model.MapResult{}, nil
+	case lab:
+		res, left, err := labs.ChartResult(userID, Slug, line)
+		if err != nil {
+			return model.MapResult{}, fmt.Errorf("smart_fhir: Observation: %w", err)
+		}
+		logLeft(left)
+		return model.MapResult{Observations: res}, nil
 	}
 	at, ok := o.when()
 	if !ok {
@@ -217,24 +232,37 @@ func mapObservation(fields map[string]any, userID string) (model.MapResult, erro
 
 	var res model.MapResult
 	if len(o.Component) > 0 && o.ValueQuantity == nil {
-		for _, c := range o.Component {
-			addValue(&res, userID, o.ID, at, c.Code, c.value, md)
+		for i, c := range o.Component {
+			addValue(&res, userID, o.ID, componentID(o.ID, i), at, c.Code, c.value, md)
 		}
 		return res, nil
 	}
-	addValue(&res, userID, o.ID, at, o.Code, o.value, md)
+	addValue(&res, userID, o.ID, o.ID, at, o.Code, o.value, md)
 	return res, nil
 }
 
-// addValue appends the record of one coded value to res.
-func addValue(res *model.MapResult, userID, id string, at time.Time, code codeableConcept, v value, md map[string]any) {
+// componentID is the source id of the i-th component of an Observation. No
+// FHIR id holds "_", so the deletion of the Observation finds it.
+func componentID(id string, i int) string { return id + "_" + strconv.Itoa(i+1) }
+
+// logLeft says that results were left out, with no detail about them.
+func logLeft(n int) {
+	if n > 0 {
+		slog.Warn("smart_fhir: lab results without a time or a code left out", "provider", Slug, "results", n)
+	}
+}
+
+// addValue appends the record of one coded value of the Observation id to res;
+// part is the source id of the value (componentID). The samples of a blood
+// pressure share the id of their Observation: their types tell them apart.
+func addValue(res *model.MapResult, userID, id, part string, at time.Time, code codeableConcept, v value, md map[string]any) {
 	if v.ValueQuantity != nil && v.ValueQuantity.Value != nil && v.ValueQuantity.Comparator == "" {
 		if s, ok := quantitySample(userID, id, at, code, *v.ValueQuantity, md); ok {
 			res.QuantitySamples = append(res.QuantitySamples, s)
 			return
 		}
 	}
-	if o, ok := genericObservation(userID, id, at, code, v, md); ok {
+	if o, ok := genericObservation(userID, id, part, at, code, v, md); ok {
 		res.Observations = append(res.Observations, o)
 	}
 }
@@ -267,22 +295,23 @@ func quantitySample(userID, id string, at time.Time, code codeableConcept, q qua
 		StartDate:       at,
 		EndDate:         at,
 		Metadata:        m,
+		Replaceable:     true,
+		SupersedeMoved:  true,
 	}
+	// The value stays out of the identity: an amended one replaces it.
 	s.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id":       userID,
 		"provider":      Slug,
 		"external_id":   id,
 		"quantity_type": qt,
 		"start_date":    at.Format(time.RFC3339),
-		"value":         model.CanonicalFloat(val),
-		"unit":          storage,
 	})
 	return s, true
 }
 
 // genericObservation builds the observation of any coded value, false when
 // the code or the value is missing.
-func genericObservation(userID, id string, at time.Time, code codeableConcept, v value, md map[string]any) (model.Observation, bool) {
+func genericObservation(userID, id, part string, at time.Time, code codeableConcept, v value, md map[string]any) (model.Observation, bool) {
 	cc := code.canonicalCode()
 	if cc == "" {
 		return model.Observation{}, false
@@ -297,6 +326,8 @@ func genericObservation(userID, id string, at time.Time, code codeableConcept, v
 		TypeConcept:     typeConceptEHR,
 		SourceValue:     code.label(),
 		Metadata:        copyMetadata(md),
+		ExternalID:      part,
+		Replaceable:     true,
 	}
 	o.Metadata["fhir_id"] = id
 	switch {
@@ -311,6 +342,9 @@ func genericObservation(userID, id string, at time.Time, code codeableConcept, v
 		for _, c := range v.ValueCodeableConcept.Coding {
 			if c.Code != "" {
 				o.ValueCode = c.Code
+				if c.System != "" {
+					o.Metadata["value_system"] = c.System
+				}
 				break
 			}
 		}
@@ -318,14 +352,21 @@ func genericObservation(userID, id string, at time.Time, code codeableConcept, v
 	case v.ValueString != nil:
 		o.ValueText = *v.ValueString
 	case v.ValueBoolean != nil:
-		o.ValueCode = fmt.Sprint(*v.ValueBoolean)
+		o.ValueText = strconv.FormatBool(*v.ValueBoolean)
 	case v.ValueInteger != nil:
 		n := float64(*v.ValueInteger)
 		o.ValueNum = &n
 	default:
 		return model.Observation{}, false
 	}
-	o.ContentHash = model.ObservationContentHash(o)
+	// The value and the time stay out of the identity: an amended copy is the
+	// same record.
+	o.ContentHash = model.ComputeContentHash(map[string]string{
+		"user_id":     userID,
+		"provider":    Slug,
+		"kind":        "ehr_observation",
+		"external_id": part,
+	})
 	return o, true
 }
 
@@ -346,6 +387,9 @@ func ucumUnit(q quantity) string {
 // the interpretation (H, L, N...), the reference range and the status.
 func baseMetadata(o observation) map[string]any {
 	md := map[string]any{"fhir_status": o.Status}
+	if t, ok := parseFHIRTime(o.Meta.LastUpdated); ok {
+		md[model.MetadataSourceModified] = t.UTC().Format(time.RFC3339Nano)
+	}
 	var cats []string
 	for _, c := range o.Category {
 		for _, cd := range c.Coding {

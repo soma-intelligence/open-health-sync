@@ -119,7 +119,10 @@ func newFakeFHIR(t *testing.T) *fakeFHIR {
 				fmt.Fprint(w, searchset("",
 					obsQty("glu-1", "laboratory", "2345-7", "Glucose [Mass/volume] in Serum or Plasma", "2026-10-22T07:00:00Z", 104, "mg/dL"),
 					obsQty("a1c-1", "laboratory", "4548-4", "Hemoglobin A1c", "2026-10-22T07:00:00Z", 5.9, "%")))
-			default:
+			case q.Get("category") == "social-history":
+				fmt.Fprint(w, searchset("", `{"resourceType":"Observation","id":"smo-1","status":"final","category":[{"coding":[{"code":"social-history"}]}],
+"code":{"coding":[{"system":"http://loinc.org","code":"72166-2"}]},"effectiveDateTime":"2026-10-22T07:00:00Z","valueCodeableConcept":{"text":"Never smoker"}}`))
+			default: // no category, or one this server does not take (survey)
 				w.WriteHeader(http.StatusBadRequest)
 			}
 		case "Condition":
@@ -261,8 +264,8 @@ func TestFetch(t *testing.T) {
 	for _, o := range obs {
 		byDay[o.day.Format(time.DateOnly)] += len(o.lines)
 	}
-	assert.Equal(t, map[string]int{"2026-10-20": 2, "2026-10-21": 1, "2026-10-22": 2}, byDay,
-		"observations of both categories and both pages, by UTC day; OperationOutcome dropped")
+	assert.Equal(t, map[string]int{"2026-10-20": 2, "2026-10-21": 1, "2026-10-22": 3}, byDay,
+		"observations of every category the server takes and of both pages, by UTC day; OperationOutcome dropped")
 
 	require.Len(t, s.of(DataTypePatient), 1)
 	cond := s.of(DataTypeCondition)
@@ -343,7 +346,7 @@ func mapLine(t *testing.T, line string) (res struct {
 	}
 	for i, o := range r.Observations {
 		assert.Equal(t, o.ContentHash, r2.Observations[i].ContentHash, "stable hash")
-		assert.Equal(t, "ehr", o.TypeConcept)
+		assert.True(t, o.Replaceable, "an amended copy takes its place")
 		v := -1.0
 		if o.ValueNum != nil {
 			v = *o.ValueNum
@@ -369,14 +372,14 @@ func TestMap(t *testing.T) {
 
 	lab := mapLine(t, obsQty("glu-1", "laboratory", "2345-7", "Glucose", "2026-10-22T07:00:00Z", 104, "mg/dL"))
 	assert.Empty(t, lab.q, "a serum glucose is a lab, not a blood_glucose reading")
-	assert.Equal(t, map[string]float64{"loinc:2345-7|mg/dL": 104}, lab.o)
+	assert.Equal(t, map[string]float64{"lab:loinc:2345-7|mg/dL": 104}, lab.o, "a lab result")
 
 	odd := mapLine(t, obsQty("hr-2", "vital-signs", "8867-4", "Heart rate", "2026-10-22T07:00:00Z", 1.1, "Hz"))
 	assert.Empty(t, odd.q, "a unit that does not convert")
-	assert.Equal(t, map[string]float64{"loinc:8867-4|Hz": 1.1}, odd.o, "is kept as a generic observation")
+	assert.Equal(t, map[string]float64{"ehr:loinc:8867-4|Hz": 1.1}, odd.o, "is kept as a generic observation")
 
 	coded := mapLine(t, `{"resourceType":"Observation","id":"s-1","status":"final","code":{"coding":[{"system":"urn:oid:1.2.840","code":"SMOKE"}],"text":"Smoking status"},"effectiveDateTime":"2026-10-01T00:00:00Z","valueCodeableConcept":{"coding":[{"system":"http://snomed.info/sct","code":"8517006"}],"text":"Former smoker"}}`)
-	assert.Equal(t, map[string]float64{"urn:oid:1.2.840|SMOKE|": -1}, coded.o)
+	assert.Equal(t, map[string]float64{"ehr:urn:oid:1.2.840|SMOKE|": -1}, coded.o)
 
 	gone := mapLine(t, `{"resourceType":"Observation","id":"hr-1","status":"entered-in-error","code":{"text":"x"}}`)
 	assert.Equal(t, 1, gone.n, "entered in error deletes what was stored")
@@ -385,9 +388,9 @@ func TestMap(t *testing.T) {
 	assert.Empty(t, none.q)
 	assert.Empty(t, none.o, "no value, nothing stored")
 
-	r, err := New(Options{}).Map(connector.RawRecord{DataType: DataTypeCondition, Fields: map[string]any{"resourceType": "Condition"}})
+	r, err := New(Options{}).Map(connector.RawRecord{DataType: DataTypePatient, Fields: map[string]any{"resourceType": "Patient"}})
 	assert.NoError(t, err)
-	assert.True(t, r.IsEmpty(), "other resources are raw only")
+	assert.True(t, r.IsEmpty(), "the Patient is raw only")
 
 	_, err = New(Options{}).Map(connector.RawRecord{DataType: DataTypeObservation, Fields: map[string]any{"resourceType": "Patient"}})
 	assert.Error(t, err)

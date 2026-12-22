@@ -22,18 +22,19 @@
 // default scopes.
 //
 // Raw first: every resource is stored verbatim, one FHIR resource per line.
-// Map turns Observations into records: the vital signs Open Health Sync knows
-// by their LOINC code become quantity samples, everything else (labs, scores,
-// coded results) a generic observation of type_concept "ehr". The other
-// resources (Patient, Condition, AllergyIntolerance, MedicationRequest,
-// Immunization, Procedure, DiagnosticReport) are kept raw only for now.
-// See docs/connectors/smart_fhir.md.
+// Map turns the vital signs Open Health Sync knows by their LOINC code into
+// quantity samples, laboratory Observations into lab results, any other with a
+// value into a generic observation of type_concept "ehr", and the chart
+// (Condition, AllergyIntolerance, MedicationRequest, Immunization, Procedure,
+// DiagnosticReport) into clinical records served as FHIR. The Patient is kept
+// raw only. See docs/connectors/smart-fhir.md and docs/specs/health-records.md.
 package smartfhir
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -151,9 +152,10 @@ func (c *Connector) Slug() string { return Slug }
 
 // SyncPolicy implements connector.SyncPolicied.
 // Health systems send no notifications and a chart changes after visits, not
-// by the minute: one pull a day. Results are often filed days after they
-// were taken, so each pull re-reads a week. Backfill reaches the longest
-// history the scheduler allows, one year, in monthly jobs.
+// by the minute: one pull a day, over the last two weeks because results are
+// often filed days after they were taken. One filed later still comes with
+// its report (reports.go). Backfill reaches the longest history the scheduler
+// allows, one year, in monthly jobs.
 func (c *Connector) SyncPolicy() connector.SyncPolicy {
 	return connector.SyncPolicy{
 		PullEvery:            24 * time.Hour,
@@ -162,6 +164,7 @@ func (c *Connector) SyncPolicy() connector.SyncPolicy {
 		MaxCatchUp:           30 * 24 * time.Hour,
 		Backfill:             365 * 24 * time.Hour,
 		BackfillChunk:        30 * 24 * time.Hour,
+		Reconcile:            14 * 24 * time.Hour,
 	}
 }
 
@@ -270,14 +273,29 @@ func (c *Connector) verifierKey() string {
 	return c.pkceKey
 }
 
-// Map turns one stored raw line into canonical records. Pure. Only
-// Observation lines give records; every other resource type gives an empty
-// result and no error.
+// Map turns one stored raw line into canonical records. Pure. A Patient
+// line, and a type this connector does not pull, give an empty result and no
+// error.
 func (c *Connector) Map(raw connector.RawRecord) (model.MapResult, error) {
-	if raw.DataType != DataTypeObservation {
+	switch raw.DataType {
+	case DataTypeObservation, DataTypeDiagnosticReport, DataTypeCondition, DataTypeAllergy,
+		DataTypeMedicationRequest, DataTypeImmunization, DataTypeProcedure:
+	default:
 		return model.MapResult{}, nil
 	}
-	return mapObservation(raw.Fields, raw.UserID)
+	// The text a resource holds is stored as jsonb and served again: it goes
+	// through the scrubbing every other text gets field by field.
+	line, err := json.Marshal(model.ScrubJSON(raw.Fields))
+	if err != nil {
+		return model.MapResult{}, fmt.Errorf("smart_fhir: %s: re-encode line: %w", raw.DataType, err)
+	}
+	switch raw.DataType {
+	case DataTypeObservation:
+		return mapObservation(line, raw.UserID)
+	case DataTypeDiagnosticReport:
+		return mapReport(line, raw.UserID)
+	}
+	return mapChart(line, raw.UserID, raw.DataType, model.CategoryClinical)
 }
 
 // discoverTimeout bounds the read of .well-known/smart-configuration.
