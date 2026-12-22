@@ -173,8 +173,21 @@ func (c *Columns) List(alias string) string {
 // cannot be NULL (a float64, an int, a string) refuses a NULL value, as a
 // scan of the clear column does.
 func (c *Columns) Scan(ctx context.Context, rd *Reader, row Scanner, dest []any, extra ...any) error {
+	open, err := c.ScanLater(rd, row, dest, extra...)
+	if err != nil {
+		return err
+	}
+	return open(ctx)
+}
+
+// ScanLater is Scan in two steps: it reads the row now, the clear columns
+// into dest, and returns the step that opens a sealed row and fills its
+// sealed columns. A caller that decides on the clear columns which rows it
+// lists opens only those: one it leaves out cannot fail the read. The
+// destinations of the sealed columns hold nothing until open returns.
+func (c *Columns) ScanLater(rd *Reader, row Scanner, dest []any, extra ...any) (open func(context.Context) error, err error) {
 	if len(dest) != len(c.items) {
-		return fmt.Errorf("vault: %s: %d destinations for %d columns", c.t.Name, len(dest), len(c.items))
+		return nil, fmt.Errorf("vault: %s: %d destinations for %d columns", c.t.Name, len(dest), len(c.items))
 	}
 	targets := make([]any, 0, len(dest)+len(c.t.Identity)+1+len(extra))
 	holders := make([]any, len(c.items))
@@ -193,8 +206,14 @@ func (c *Columns) Scan(ctx context.Context, rd *Reader, row Scanner, dest []any,
 	var sealed []byte
 	targets = append(append(targets, &sealed), extra...)
 	if err := row.Scan(targets...); err != nil {
-		return err
+		return nil, err
 	}
+	return func(ctx context.Context) error { return c.fill(ctx, rd, dest, holders, ids, sealed) }, nil
+}
+
+// fill stores the sealed columns of a row read by ScanLater into dest: the
+// clear values it held, or the opened ones of a sealed row.
+func (c *Columns) fill(ctx context.Context, rd *Reader, dest, holders, ids []any, sealed []byte) error {
 	var opened []any
 	if sealed != nil {
 		id, err := RowIdentity(c.t, func(col string) any {
