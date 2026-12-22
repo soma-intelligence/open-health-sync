@@ -184,12 +184,20 @@ final class SyncFlowUITests: XCTestCase {
         // A text with this label, perhaps inside a button without one.
         let proceed = NSPredicate(format: "label == %@", "Continue")
         let sheet = NSPredicate(format: "label IN %@", ["Health Access", "Don't Allow", "Don\u{2019}t Allow"])
+        // iOS 27 then asks how much history to share and keeps Allow disabled until one is chosen.
+        let history = NSPredicate(format: "label BEGINSWITH %@", "All Recorded Data")
+        var historyChosen = false
         let deadline = Date().addingTimeInterval(sheetTimeout)
         var retryAt = Date().addingTimeInterval(3)
         var retapped = false
         while Date() < deadline {
             if finished() {
                 return
+            }
+            if !historyChosen, let all = roots.map({ $0.descendants(matching: .any).matching(history).firstMatch })
+                .first(where: { $0.exists && $0.isHittable }) {
+                all.tap()
+                historyChosen = true
             }
             let answers = roots
                 .flatMap { [$0.buttons.matching(allow).firstMatch, $0.descendants(matching: .any).matching(proceed).firstMatch] }

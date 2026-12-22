@@ -152,7 +152,6 @@ func TestMenstrualCycles(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, e.do("GET", base, e.keyB, nil).code, "another tenant")
 }
 
-// A user of another tenant with flow on the same days never leaks in.
 // A flow sample HealthKit has not ended is stored without an end_date: the
 // cycle reader only uses its start, so it counts like any other flow day.
 func TestMenstrualCyclesFlowWithoutAnEnd(t *testing.T) {
@@ -173,6 +172,7 @@ func TestMenstrualCyclesFlowWithoutAnEnd(t *testing.T) {
 	assert.Equal(t, "medium", p.Data[0].FlowDays[0].Flow)
 }
 
+// A user of another tenant with flow on the same days never leaks in.
 func TestMenstrualCyclesTenantIsolation(t *testing.T) {
 	e := newEnv(t)
 	u := e.user(e.tenantA, "a-1")

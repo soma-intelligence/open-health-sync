@@ -587,8 +587,7 @@ func (s *shape) ordered() bool {
 // notStale is the capture guard of a sealed upsert, as an " AND ..." suffix
 // of its WHERE: the copy of src replaces the stored row (alias) only when it
 // was not captured before it (see notStale in writer.go), or closes it (fresh).
-// Empty on a table
-// without captured_at.
+// Empty on a table without captured_at.
 func (s *shape) notStale(alias, src string) string {
 	if !s.ordered() {
 		return ""
