@@ -9,9 +9,9 @@ checklist see [hardening.md](hardening.md); to report a problem see
 
 | Asset | Where it lives | Protection in the application |
 |---|---|---|
-| Health records (samples, sleep, workouts, nutrition, observations and lab results, daily summaries, time tags, app records, failed records) | Postgres, schema `ohs_data` | Every query filters on `tenant_id` and `user_id`. Sealed per user by the [vault](#health-data-vault): the values, metadata, source and device fields of a row in one XChaCha20-Poly1305 seal under the user's data key, the additional data binding tenant, user, table and row, so a sealed value moved to another row does not open. Clear: ids, provider, record type, times, unit, and the keyed hashes used for dedup. Rows stored before 0.3.0 stay in clear until `ohs vault seal` converts them |
-| ECG voltages, workout routes and heartbeat (RR) series | `ohs_data.series_blobs`: one row per recording, workout route or heartbeat series | Encoded in columns and compressed (zstd) in Go, then sealed with the vault's row seal under the user's data key: XChaCha20-Poly1305, the additional data binding tenant, user, table, kind, provider, blob format and parent id, so a blob cannot be moved to another series or user. Without keys the compressed blob is stored unsealed. Clear: the kind, provider, parent id, first and last point time and point count. Rows stored one per point before 0.3.0 (`ecg_samples`, `route_points`, `heartbeat_samples`) are moved into blobs by `ohs vault seal` |
-| Raw provider and device payloads, lab result uploads included | Raw store: a folder or an S3 bucket | Keyed by `raw/<tenant>/<user>/...`, written once. Gzip, then sealed to the user's public keys at ingestion (ML-KEM-1024 and X25519 hybrid KEM, chunks under XChaCha20-Poly1305), so a process running `collect` alone writes what it cannot read. Objects stored before 0.3.0 stay gzip only until `ohs vault seal` rewrites them |
+| Health records (samples, sleep, workouts, nutrition, observations and lab results, daily summaries, time tags, app records, failed records) | Postgres, schema `ohs_data` | Every query filters on `tenant_id` and `user_id`. Sealed per user by the [vault](#health-data-vault): the values, metadata, source and device fields of a row in one XChaCha20-Poly1305 seal under the user's data key, the additional data binding tenant, user, table and row, so a sealed value moved to another row does not open. Clear: ids, provider, record type, times, unit, and the keyed hashes used for dedup. Rows stored before 0.3.0 stay in clear until they are [converted](#data-stored-before-the-vault) |
+| ECG voltages, workout routes and heartbeat (RR) series | `ohs_data.series_blobs`: one row per recording, workout route or heartbeat series | Encoded in columns and compressed (zstd) in Go, then sealed with the vault's row seal under the user's data key: XChaCha20-Poly1305, the additional data binding tenant, user, table, kind, provider, blob format and parent id, so a blob cannot be moved to another series or user. Without keys the compressed blob is stored unsealed. Clear: the kind, provider, parent id, first and last point time and point count. Rows stored one per point before 0.3.0 (`ecg_samples`, `route_points`, `heartbeat_samples`) are moved into blobs by the same [conversion](#data-stored-before-the-vault) |
+| Raw provider and device payloads, lab result uploads included | Raw store: a folder or an S3 bucket | Keyed by `raw/<tenant>/<user>/...`, written once. Gzip, then sealed to the user's public keys at ingestion (ML-KEM-1024 and X25519 hybrid KEM, chunks under XChaCha20-Poly1305), so a process running `collect` alone writes what it cannot read. Objects stored before 0.3.0 stay gzip only until they are [converted](#data-stored-before-the-vault) |
 | Vault keys | `ohs_core.vault_keys` | One key per tenant, wrapped by the root key; per user a data key, an index key and a KEM secret, wrapped by the tenant key. Only the users' KEM public keys are in clear. Shredded first when a user is erased |
 | Vault root key | `OHS_VAULT_ROOT_KEY` or its file, derived from `OHS_ENCRYPTION_KEY` when neither is set, or a key in HashiCorp Vault transit, Azure Key Vault or AWS KMS (`OHS_VAULT_KEY_PROVIDER`) | Not stored by the application; the operator's job. A process unwraps keys only when it runs `api` or `etl` |
 | Provider OAuth access and refresh tokens | `ohs_sync` connections | AES-256-GCM under `OHS_ENCRYPTION_KEY`, bound to the row |
@@ -20,6 +20,8 @@ checklist see [hardening.md](hardening.md); to report a problem see
 | User tokens (`ohs_ut_`) | `ohs_core.user_tokens` | SHA-256 hash only, scoped, expiring |
 | Webhook signing secrets (`whsec_`) | `ohs_core.webhook_endpoints` | AES-256-GCM under `OHS_ENCRYPTION_KEY`, bound to the endpoint |
 | OAuth `state` values | `ohs_sync.oauth_states` | SHA-256 hash only, single use, 10 minute lifetime |
+| Responses kept for an `Idempotency-Key` replay (24 hours) | `ohs_core.idempotency_keys` | XChaCha20-Poly1305 under a key derived from the tenant key, bound to the key and the request: a response can carry the note or label of a time tag |
+| Share link labels | `ohs_sync.shares` | Sealed under the user's data key, bound to the share |
 | Share link files | `ohs_sync.shares` | A JWE (AES-256-GCM) under a key held only in the link; the manifest id as a SHA-256 hash, the passcode as a PBKDF2-SHA256 hash |
 | Provider keys saved in the [console](console.md) | `ohs_core.provider_settings` | AES-256-GCM under `OHS_ENCRYPTION_KEY`, bound to the provider; the API never returns a secret's value |
 | A tenant's own provider keys ([admin API](admin-api.md#a-tenants-own-provider-keys)) | `ohs_core.tenant_provider_keys` | AES-256-GCM under `OHS_ENCRYPTION_KEY`, bound to the tenant and the provider; the API never returns a value, only part of the client id |
@@ -65,8 +67,8 @@ Every health value at rest is sealed under keys that belong to one user
 ([spec](specs/vault.md), `internal/vault/`). The vault is on in every instance: with no
 `OHS_VAULT_` setting, the `local` provider uses a root key derived from `OHS_ENCRYPTION_KEY`
 (HKDF-SHA-256), and the first start of 0.3.0 gives every tenant and user keys. New writes are
-sealed; rows and raw objects stored by an earlier version stay in clear until `ohs vault seal`
-converts them, and `ohs vault status --check` exits non-zero while anything is left.
+sealed; what an earlier version stored is [converted](#data-stored-before-the-vault) in the
+background.
 
 | Attacker holds | What it reads |
 |---|---|
@@ -101,6 +103,20 @@ converts them, and `ohs vault status --check` exits non-zero while anything is l
   `rotate root`, restart every process: a running one keeps the old root key and fails once its
   key cache expires. When the root key is derived, `ohs admin rekey` after a rotation of
   `OHS_ENCRYPTION_KEY` rewraps the tenant keys under the new derived root.
+
+### Data stored before the vault
+
+Rows, raw objects, share labels and idempotent responses that an earlier version stored in clear
+are sealed in the background by the `etl` role (`OHS_VAULT_AUTO_SEAL`, on by default): one process
+at a time, resting as long as it works, resumed by the next start after a stop. Reads and writes go
+on meanwhile. `ohs vault seal` does the same work at full speed, `ohs vault status --check` exits
+non-zero while anything is left, and `ohs_vault_clear_rows` counts it. Sealing cannot be undone:
+back up the root key, or `OHS_ENCRYPTION_KEY` while the root key is derived from it, before the
+upgrade.
+
+Postgres leaves the old bytes of a replaced row in the table files until they are rewritten:
+`ohs vault compact` rewrites them ([self-hosting](self-hosting.md#remove-the-clear-values-from-disk)).
+WAL archives, replicas and backups taken before keep the clear values until they expire.
 
 ## Threats and mitigations by boundary
 
@@ -350,8 +366,9 @@ A share link is a way out of the instance for one user's data, readable by whoev
 
 - **The vault hides values, not the shape of the data.** Who has data, of which type, from which
   provider and at which times stays readable in the database, and so do the keyed hashes,
-  units and record ids. Rows and raw objects stored before 0.3.0 are in clear until
-  `ohs vault seal` has run. Disk or volume encryption, and server-side encryption on the bucket
+  units and record ids. So does the `external_ref` of a user (the id the tenant gave them).
+  Rows and raw objects stored before 0.3.0 are in clear until they are
+  [converted](#data-stored-before-the-vault). Disk or volume encryption, and server-side encryption on the bucket
   (`sse=` in `OHS_RAW_STORE`), still cover what the vault leaves readable. Raw files are created
   with mode 0600 and folders 0750 by the filesystem driver.
 - **One secret guards both by default.** With no `OHS_VAULT_ROOT_KEY` and the `local` provider,
@@ -417,7 +434,8 @@ A share link is a way out of the instance for one user's data, readable by whoev
   first start. Treat that log line as a secret, or create tenants with `ohs admin tenant create`.
 - **Transport security is external.** `ohs` serves plain HTTP; TLS terminates at a reverse
   proxy. The bundled compose file connects to Postgres with `sslmode=disable` on the compose
-  network.
+  network. `ohs doctor` and the start of the server warn about a database, key provider, raw store
+  or public address off the host that is reached in clear, and never refuse to run for it.
 
 ## Out of scope
 

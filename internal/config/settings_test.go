@@ -21,7 +21,7 @@ var bootstrapNames = []string{
 	"OHS_VAULT_KEY_PROVIDER", "OHS_VAULT_ROOT_KEY", "OHS_VAULT_ROOT_KEY_FILE", "OHS_VAULT_ROOT_KEY_PREVIOUS",
 	"OHS_VAULT_HASHICORP_ADDR", "OHS_VAULT_HASHICORP_MOUNT", "OHS_VAULT_HASHICORP_KEY",
 	"OHS_VAULT_HASHICORP_TOKEN_FILE", "OHS_VAULT_AZURE_KEY_ID", "OHS_VAULT_AWS_KEY_ARN",
-	"OHS_VAULT_CACHE_USERS", "OHS_VAULT_CACHE_TTL",
+	"OHS_VAULT_CACHE_USERS", "OHS_VAULT_CACHE_TTL", "OHS_VAULT_AUTO_SEAL",
 	"OHS_RAW_STORE", "OHS_LISTEN", "OHS_OPS_LISTEN", "OHS_METRICS_LISTEN", "OHS_ROLES", "OHS_CONSOLE",
 	"OHS_SETUP_TOKEN", "OHS_SETUP_TOKEN_FILE", "OHS_BOOTSTRAP_TENANT",
 }
@@ -140,7 +140,7 @@ func TestRegistryShape(t *testing.T) {
 			t.Errorf("%s is not in the registry", n)
 		}
 	}
-	if len(bootstrapNames) != 25 || len(liveNames) != 13 {
+	if len(bootstrapNames) != 26 || len(liveNames) != 13 {
 		t.Fatalf("lists: %d bootstrap, %d live", len(bootstrapNames), len(liveNames))
 	}
 	// Entries follow the order of Sections, each section in one run.

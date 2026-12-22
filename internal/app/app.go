@@ -134,6 +134,9 @@ type options struct {
 	// reloadEvery is how often the live settings are read; zero means
 	// settings.ReloadEvery.
 	reloadEvery time.Duration
+	// sealDelay is the wait before older data is sealed in the background;
+	// zero means the default of vault.AutoSealer.
+	sealDelay time.Duration
 }
 
 func run(ctx context.Context, cfg config.Config, logOut io.Writer) error {
@@ -159,6 +162,10 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		case memlimit.Env:
 			logger.Info("memory limit set by GOMEMLIMIT", "gomemlimit_bytes", n)
 		}
+	}
+
+	for _, w := range transportWarnings(cfg) {
+		logger.Warn("transport: " + w)
 	}
 
 	// Seals with OHS_ENCRYPTION_KEY, still opens what the previous keys sealed.
@@ -394,6 +401,12 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		wcfg.Loop, wcfg.Observe = loops.Loop(loopWebhooks, webhookPollEvery), workerMetrics.WebhookDone
 		ww := webhook.NewWorker(pool, box, wcfg)
 		goRole("webhooks", func() error { return ww.Run(ctx) })
+		if cfg.Vault.AutoSeal {
+			// What a version without the vault stored clear; it ends by
+			// itself once nothing is left.
+			sealer := &vault.AutoSealer{Vault: keyVault, Pool: pool, Raw: raw, Rows: etl.Sealer{}, Delay: opts.sealDelay}
+			goRole("vault seal", func() error { return sealer.Run(ctx) })
+		}
 		goRole("automation", func() error {
 			return automation.Start(ctx, automation.Deps{
 				Pool: pool, Store: raw, Metrics: etlMetrics,
