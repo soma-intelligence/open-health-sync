@@ -1,8 +1,8 @@
 # Open Health Sync server SDK for Python
 
 A client of the Open Health Sync API for your backend, on the Python standard library alone
-(`urllib.request`, `json`, `hmac`), Python 3.9 or later. Licensed AGPL-3.0-only, like the rest
-of the repository. Not published to PyPI.
+(`urllib.request`, `json`, `hmac`), Python 3.9 or later. Licensed Apache-2.0
+([LICENSE](LICENSE)); the server is AGPL-3.0-only. Not published to PyPI.
 
 - `open_health_sync/client.py` and `open_health_sync/models.py` are **generated** from
   `api/openapi.yaml` by `internal/sdkgen`. Do not edit them: change the OpenAPI document and run

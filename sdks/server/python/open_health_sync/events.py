@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 """The event stream of Open Health Sync, as Server-Sent Events.
 
 ``GET /v1/events/stream`` (or ``GET /v1/users/{id}/events/stream``) carries the events webhooks

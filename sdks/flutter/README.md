@@ -1,7 +1,7 @@
 # open_health_sync (Dart and Flutter)
 
 Two packages for Flutter and Dart. Version 0.1.0, not published (`publish_to: none`): add them
-to an app by path or git. AGPL-3.0-only, like the server ([LICENSE](../../LICENSE)).
+to an app by path or git. Apache-2.0 ([LICENSE](LICENSE)); the server is AGPL-3.0-only.
 
 | Package | Directory | What it is |
 |---|---|---|

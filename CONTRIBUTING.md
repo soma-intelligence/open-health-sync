@@ -64,7 +64,8 @@ Read [docs/architecture.md](docs/architecture.md) first. To add a provider, read
 - **Generated docs.** `docs/data-model.md` is generated. After touching `internal/model`, run
   `go run ./internal/model/cmd/gendocs` and commit the result; a test fails otherwise.
 - **Package comments.** Every Go package has one; a test lists any that lack it.
-- **Licence header.** Every Go file starts with `// SPDX-License-Identifier: AGPL-3.0-only`.
+- **Licence header.** Every Go file starts with `// SPDX-License-Identifier: AGPL-3.0-only`. Files
+  under `sdks/` and `examples/ios/` start with `SPDX-License-Identifier: Apache-2.0` instead.
 - **Tenant isolation.** Every query on `ohs_sync` and `ohs_data` filters on `tenant_id` and
   `user_id`. A new table has both columns.
 - **No secrets, no health values in logs.** Tokens, keys and measurements never reach a log
@@ -102,8 +103,9 @@ including the redirect address your developer app needs:
 - One logical change per pull request, with the tests and docs that go with it.
 - Say what changed and why in the description, and how you tested it.
 
-By contributing you agree that your work is released under the repository's licence,
-AGPL-3.0-only.
+By contributing you agree that your work is released under the licence of the directory it lands
+in: Apache-2.0 under `sdks/` and `examples/ios/` (their `LICENSE` files), AGPL-3.0-only everywhere
+else.
 
 ## Reporting a vulnerability
 

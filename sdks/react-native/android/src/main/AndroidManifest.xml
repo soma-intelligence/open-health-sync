@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!--
   No permission is declared here: your app declares the android.permission.health.READ_*
   permissions of the types it syncs (docs/sdks/react-native.md), so it never asks for more

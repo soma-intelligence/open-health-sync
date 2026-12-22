@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //
 // The server-side TypeScript SDK of Open Health Sync. client.ts and types.ts are generated
 // from api/openapi.yaml (make sdk); webhooks.ts and events.ts are written by hand.

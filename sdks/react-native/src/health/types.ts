@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 /** The platform a health store lives on. */
 export type HealthPlatform = "ios" | "android";

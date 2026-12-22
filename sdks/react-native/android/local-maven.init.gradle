@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // Publishes the Kotlin SDK (sdks/kotlin: the client and its health-connect module) to a
 // Maven repository on disk, for apps that build this package before the SDK is on Maven

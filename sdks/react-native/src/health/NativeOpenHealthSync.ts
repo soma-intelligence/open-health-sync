@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // The codegen spec of the native module (New Architecture). React Native generates the
 // Kotlin and Objective-C interfaces from this file, so it only uses the types codegen knows.

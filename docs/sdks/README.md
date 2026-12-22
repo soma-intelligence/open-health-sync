@@ -22,7 +22,10 @@ says how). Package names and coordinates are set when the first version is publi
 | [Server SDKs](../server-sdks.md) (TypeScript, Python), generated from the OpenAPI file | 1.0.0 | No: not on npm or PyPI |
 | The server | 0.3.0 | Yes: binaries on the [releases page](https://github.com/soma-intelligence/open-health-sync/releases) and a container image |
 
-**Licence: AGPL-3.0-only**, like the server ([LICENSE](../../LICENSE)).
+**Licence: Apache-2.0** for every SDK, the server SDKs included: each SDK directory has its
+`LICENSE`, and every source file says `SPDX-License-Identifier: Apache-2.0`. Use them in an app or
+a backend of any licence, closed source included. The server stays AGPL-3.0-only
+([LICENSE](../../LICENSE)); an app that talks to it over the API is not a derivative of it.
 
 Example apps for iOS, Android and React Native, built on these SDKs, are in
 [examples/](../../examples/README.md).

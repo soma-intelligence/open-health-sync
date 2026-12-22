@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //
 // verifyWebhook against the vectors the server's Go code signs (sdks/server/testdata).
 

@@ -9,4 +9,4 @@ swift test                                   # unit tests, no server (HealthKit 
 OHS_URL=http://localhost:8080 OHS_KEY=ohs_sk_... swift run OHSExample
 ```
 
-Guide: [docs/sdks/swift.md](../../docs/sdks/swift.md). Licence: AGPL-3.0-only, like the server ([LICENSE](../../LICENSE)).
+Guide: [docs/sdks/swift.md](../../docs/sdks/swift.md). Licence: Apache-2.0 ([LICENSE](LICENSE)); the server is AGPL-3.0-only.

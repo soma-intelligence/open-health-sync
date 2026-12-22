@@ -13,8 +13,8 @@
   theirs, not rewritten in JavaScript. It needs a native build (not Expo Go) and the New
   Architecture: see [Health store sync](#health-store-sync).
 
-The source is in [`sdks/react-native`](../../sdks/react-native). It is AGPL-3.0-only, like the
-server ([LICENSE](../../LICENSE)).
+The source is in [`sdks/react-native`](../../sdks/react-native). It is Apache-2.0
+([LICENSE](../../sdks/react-native/LICENSE)); the server is AGPL-3.0-only.
 
 What all the SDKs share (routes, paging, errors, the part builder, which credential goes where)
 is in the [SDK overview](README.md). This page covers what is specific to TypeScript.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 // What the Expo config plugin (../app.plugin.js) writes into the native projects, as plain
 // functions over the parsed files so they are tested without Expo.

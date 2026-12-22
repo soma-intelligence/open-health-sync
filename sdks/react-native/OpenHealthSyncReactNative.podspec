@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 
 # The iOS side of open-health-sync-react-native: a Turbo Native Module over the Swift SDK
 # (the OpenHealthSync and OpenHealthSyncHealthKit libraries of the Swift package at the root

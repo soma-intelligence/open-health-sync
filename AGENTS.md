@@ -57,7 +57,8 @@ cd docs-site && npm ci && npm run lint && npm run build && npm run check:links
   table in `docs/connectors/README.md` (`go run ./internal/connector/cmd/gendatatypes`), the server
   SDKs and collections (`make sdk`), `skills/open-health-sync/SKILL.md`
   (`go run ./internal/prompts/cmd/genprompts`). Regenerate, never edit by hand.
-- Every Go file starts with `// SPDX-License-Identifier: AGPL-3.0-only`; every package has a
+- Every Go file starts with `// SPDX-License-Identifier: AGPL-3.0-only` (files under `sdks/` and
+  `examples/ios/` use `Apache-2.0`); every package has a
   package comment.
 - Every query on `ohs_sync` and `ohs_data` filters on `tenant_id` and `user_id`.
 - No secrets and no health values in logs, error messages or fixtures.
