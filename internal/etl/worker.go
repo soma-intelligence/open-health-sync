@@ -38,6 +38,9 @@ type Worker struct {
 	done       chan struct{}
 	jobTimeout time.Duration
 	grace      time.Duration
+	// outageDelay is how long a job waits when the raw store or the key
+	// provider cannot be reached (WithOutageDelay).
+	outageDelay time.Duration
 	// rowsWritten, when set, is told the rows each job wrote, per table
 	// (WithRowsWritten).
 	rowsWritten func(table string, rows int)
@@ -60,6 +63,11 @@ func WithJobTimeout(d time.Duration) WorkerOption { return func(w *Worker) { w.j
 // after the visibility timeout. Zero (the default) waits for every job up to
 // its job timeout.
 func WithShutdownGrace(d time.Duration) WorkerOption { return func(w *Worker) { w.grace = d } }
+
+// WithOutageDelay sets how long a job is put off when it failed because the
+// raw store or the key provider cannot be reached (default one minute). Such
+// a failure burns no attempt, so an outage of any length parks nothing.
+func WithOutageDelay(d time.Duration) WorkerOption { return func(w *Worker) { w.outageDelay = d } }
 
 // WithWriterConfig sets the writer batch size and COPY threshold.
 func WithWriterConfig(c WriterConfig) WorkerOption { return func(w *Worker) { w.opts.Writer = c } }
@@ -97,7 +105,7 @@ func NewWorkerWith(pool *pgxpool.Pool, rs rawstore.Store, q *queue.ETL, tier str
 	w := &Worker{
 		pool: pool, rs: rs, q: q, tier: tier, concurrency: concurrency,
 		idleMin: time.Second, idleMax: 2 * time.Second, done: make(chan struct{}, 1),
-		jobTimeout: queue.VisibilityTimeout - time.Minute,
+		jobTimeout: queue.VisibilityTimeout - time.Minute, outageDelay: time.Minute,
 	}
 	for _, o := range opts {
 		o(w)
@@ -248,14 +256,37 @@ func (w *Worker) handle(ctx context.Context, job queue.ETLJob) {
 	outcome = w.settle(ctx, log, job, err)
 }
 
+// outagePing bounds the question to the raw store after a failed job.
+const outagePing = 15 * time.Second
+
+// outage reports whether cause is not the job's own: the key provider cannot
+// be reached, or the raw store does not answer. The store is asked rather
+// than the error read, so one object that cannot be read, from a store that
+// answers, still burns the attempts of its job and ends parked, where an
+// operator sees it.
+func (w *Worker) outage(ctx context.Context, cause error) bool {
+	if errors.Is(cause, vault.ErrProviderUnavailable) {
+		return true
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, outagePing)
+	defer cancel()
+	// Once the shutdown grace is over nothing answers, which says nothing.
+	return rawstore.Ping(pingCtx, w.rs) != nil && ctx.Err() == nil
+}
+
 // settle records the outcome on the job and returns it: completed, failed,
-// claim_lost or settle_error.
+// deferred, claim_lost or settle_error.
 func (w *Worker) settle(ctx context.Context, log *slog.Logger, job queue.ETLJob, cause error) string {
 	var err error
 	outcome := "completed"
-	if cause == nil {
+	switch {
+	case cause == nil:
 		err = w.q.Complete(ctx, job)
-	} else {
+	case w.outage(ctx, cause):
+		outcome = "deferred"
+		log.WarnContext(ctx, "etl job deferred, raw store or key provider unavailable", "retry_in", w.outageDelay, "err", cause)
+		err = w.q.Defer(ctx, job, w.outageDelay, cause)
+	default:
 		outcome = "failed"
 		log.WarnContext(ctx, "etl job failed", "err", cause)
 		err = w.q.Fail(ctx, job, cause)

@@ -8,7 +8,10 @@ One method per operation of the document. Python 3.9 or later.
 
 from __future__ import annotations
 
+import email.utils
 import json
+import math
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -162,6 +165,7 @@ class OhsError(Exception):
         detail: Optional[str] = None,
         type: Optional[str] = None,
         request_id: Optional[str] = None,
+        retry_after_seconds: Optional[int] = None,
         body: Any = None,
     ) -> None:
         super().__init__(f"{status} {title}: {detail}" if detail else f"{status} {title}")
@@ -175,6 +179,8 @@ class OhsError(Exception):
         self.type = type
         #: The X-Request-Id of the response, to quote when reporting the error.
         self.request_id = request_id
+        #: The Retry-After header in seconds (429 and 503 answers carry it): try again after it.
+        self.retry_after_seconds = retry_after_seconds
         #: The parsed body (a Problem), or its text when it is not JSON.
         self.body = body
 
@@ -194,8 +200,22 @@ class OhsError(Exception):
             detail=problem.get("detail"),
             type=problem.get("type"),
             request_id=err.headers.get("X-Request-Id") or problem.get("request_id"),
+            retry_after_seconds=_retry_after(err.headers.get("Retry-After")),
             body=body,
         )
+
+
+def _retry_after(value: Optional[str]) -> Optional[int]:
+    """Reads a Retry-After header, a number of seconds or an HTTP date, as seconds from now."""
+    if value is None:
+        return None
+    if value.strip().isdecimal():
+        return int(value)
+    try:
+        at = email.utils.parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError):
+        return None
+    return max(0, math.ceil(at - time.time()))
 
 
 def paginate(fetch_page: Callable[[Optional[str]], Mapping[str, Any]]) -> Iterator[Any]:

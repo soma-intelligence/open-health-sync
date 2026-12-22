@@ -637,6 +637,8 @@ archive, a cron example, the S3 raw store, restore steps and how to verify a bac
   database restarted, the jobs in flight are recorded as failed as soon as it is back and
   retried after their backoff (30 s for a first failure), not after 10 minutes. A failed job
   is retried with backoff and parked after 5 attempts (`parked_jobs` in the coverage report).
+  An outage of the raw store or of the key provider does not count: its jobs stay pending, are
+  tried again every minute, and finish on their own once it answers.
   A raw file whose row was never written (the process died between the two) is not requeued:
   the daily file scanner reports it, and the data comes back when the client retries the
   upload, or when the reclaimed pull job fetches that window again.

@@ -8,6 +8,7 @@ import {
   AppleHealthPartBuilder,
   OhsApiError,
   OhsClient,
+  OhsTimeoutError,
   collectAll,
   paginate,
   type OhsClientOptions,
@@ -512,6 +513,32 @@ describe("upload", () => {
     assert.deepEqual(sleeps, [1000, 2000, 4000]);
   });
 
+  it("gives up on an answer that never comes, and tries the upload again", async () => {
+    let calls = 0;
+    const aborted: boolean[] = [];
+    const { c, sleeps } = client([], {
+      timeoutMs: 20,
+      fetch: (_url, init) => {
+        const n = calls++;
+        init.signal?.addEventListener("abort", () => (aborted[n] = true));
+        if (n === 0) return new Promise(() => {}); // no answer, and deaf to the signal
+        if (n === 1) {
+          // Headers, then a body that never ends.
+          return Promise.resolve({ status: 200, headers: { get: () => null }, text: () => new Promise<string>(() => {}) });
+        }
+        return Promise.resolve({
+          status: 200,
+          headers: { get: () => null },
+          text: async () => '{"key":"k","duplicate":false}',
+        });
+      },
+    });
+    assert.deepEqual(await c.uploadAppleHealthPart(part()), { key: "k", duplicate: false });
+    assert.equal(calls, 3);
+    assert.deepEqual(aborted, [true, true]);
+    assert.deepEqual(sleeps, [1000, 2000]);
+  });
+
   it("does not retry a 400", async () => {
     const { c, requests, sleeps } = client([
       { status: 400, body: { title: "Bad Request", status: 400, detail: "X-OHS-Day is invalid", request_id: "r1" } },
@@ -551,6 +578,34 @@ describe("upload", () => {
     const res = await c.uploadParts(parts);
     assert.deepEqual(res.map((r) => r.key), ["k0", "k1"]);
     assert.deepEqual(requests.map((r) => r.headers["X-OHS-Part"]), ["0", "1"]);
+  });
+});
+
+describe("timeout", () => {
+  it("fails a request with no answer in time", async () => {
+    const { c } = client([], { timeoutMs: 20, fetch: () => new Promise(() => {}) });
+    const err = await c.listProviders().catch((e: unknown) => e);
+    assert.ok(err instanceof OhsTimeoutError);
+    assert.match(err.message, /20 ms/);
+  });
+
+  it("waits for ever when asked to", async () => {
+    for (const timeoutMs of [0, Infinity]) {
+      const { c } = client([], {
+        timeoutMs,
+        fetch: async (_url, init) => {
+          assert.equal(init.signal, undefined);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return { status: 200, headers: { get: () => null }, text: async () => '{"data":[]}' };
+        },
+      });
+      assert.deepEqual(await c.listProviders(), []);
+    }
+  });
+
+  it("refuses a timeout that is not one", () => {
+    assert.throws(() => client([], { timeoutMs: -1 }), RangeError);
+    assert.throws(() => client([], { timeoutMs: NaN }), RangeError);
   });
 });
 

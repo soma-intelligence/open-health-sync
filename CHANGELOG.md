@@ -299,6 +299,13 @@ release may change the API, the configuration or the database schema.
 
 ### Changed
 
+- A large import is written two to three times faster: the hourly statistics and the daily sums look up each
+  hour and day of a job in the index instead of comparing it with every sample of the user. A year of demo
+  data from six sources (176,000 rows, sealed) went from 17 s to 5.4 s on a new database, and from 12.5 s to
+  5 s on one with planner statistics.
+- The statistics of samples (`GET /v1/users/{user_id}/samples/stats`) read only the sealed hours of a
+  history that is sealed, and no longer slow down 50 times while the database has no planner
+  statistics (after a restore or a first import).
 - The console signs in with a server session instead of keeping the key in the browser tab and sending it as a
   bearer header. The key is sent once and never stored; the cookie is `HttpOnly` and requests need the CSRF
   token. Plain http works only on `localhost`, `127.0.0.1` and `[::1]`; elsewhere sign in is refused until
@@ -405,6 +412,23 @@ release may change the API, the configuration or the database schema.
   a loaded laptop). The records and the cursors are the same, with one exception: a record longer than
   its metric allows for (a night long average of a reading) is now compared with every record it
   spans, as in the exports, not only with those near its page.
+- The FHIR Observation search, `$everything`, the Open mHealth data points, the archives and the health
+  links decide the merged view of the samples the same way. On 120 days of demo data from six sources, a
+  FHIR page of 1,000 step counts went from 1.1 s to 42 ms, one of heart rate from 349 to 23 ms and one of
+  every record from 294 to 36 ms (medians, on a loaded laptop), with the same bytes in the answers.
+- An outage of the raw store or of the key provider no longer parks processing jobs. Five failures in about
+  seven minutes parked every job due meanwhile, until someone retried them. A job that fails while either
+  does not answer is now put off for a minute, as often as it takes, without using up an attempt; it ends
+  as `deferred` in `ohs_job_duration_seconds`. An object that cannot be read from a store that answers
+  still parks its job after five attempts.
+- The ids of new samples follow the order of the upload. Next to a large stored history the database could hand
+  them out in another order, so the same upload gave another order of the samples that share a start time in
+  lists, exports and FHIR pages.
+- The TypeScript and Python server SDKs give the `Retry-After` of an error answer, which they dropped:
+  `retryAfterSeconds` and `retry_after_seconds` on `OhsError`.
+- React Native SDK: a request with no whole answer after 60 s fails with `OhsTimeoutError`, and an upload
+  tries again. React Native sets no timeout on Android, so a dead connection held a sync for ever.
+  `timeoutMs` changes the limit; 0 removes it.
 
 - Garmin: the day's average and maximum stress level are no longer copied into the metadata of the daily
   summary and of the day's steps, distance, energy, floors and resting heart rate samples. A person who

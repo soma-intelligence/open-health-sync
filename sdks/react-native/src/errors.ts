@@ -48,6 +48,15 @@ export class OhsApiError extends Error {
   }
 }
 
+/** A request that got no whole answer within the client's `timeoutMs`. */
+export class OhsTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`Open Health Sync: no answer within ${ms} ms`);
+    this.name = "OhsTimeoutError";
+    Object.setPrototypeOf(this, OhsTimeoutError.prototype);
+  }
+}
+
 /** Parses `Retry-After`: delay seconds, or an HTTP date. Returns undefined when absent or invalid. */
 export function parseRetryAfter(value: string | null, now: number = Date.now()): number | undefined {
   if (value === null) return undefined;

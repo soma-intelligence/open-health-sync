@@ -83,6 +83,7 @@ func TestInsertMissingReadsStoredRowsPerType(t *testing.T) {
 	sql, args := tx.find(t, "WITH stored AS MATERIALIZED")
 	assert.Contains(t, sql, `t."quantity_type" = k.kind`)
 	assert.Contains(t, sql, `t."start_date" BETWEEN k.lo AND k.hi`)
+	assert.Contains(t, sql, "OFFSET 0", "one index range per type")
 	require.Len(t, args, 7)
 	assert.Equal(t, []string{"body_mass", "step_count"}, args[2])
 	assert.Equal(t, []time.Time{y2021, steps}, args[3])

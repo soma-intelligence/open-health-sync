@@ -203,6 +203,63 @@ func TestMergedPageMatchesTheSQLRule(t *testing.T) {
 	require.Greater(t, dropped, pages/3, "pages the merge changes")
 }
 
+// What a page learnt around its first block holds for the later ones only as
+// far as it goes: the records below a block are read when they last until its
+// rows, and those of one metric say nothing of another.
+func TestMergedPageLearnsAgainForLaterBlocks(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, db.TestDB(t))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	store := tenant.New(pool)
+	tn, _, err := store.CreateTenant(ctx, "blocks")
+	require.NoError(t, err)
+	hour := func(h float64) time.Time { return randomT0.Add(time.Duration(h * float64(time.Hour))) }
+	user := func() uuid.UUID {
+		u, err := store.CreateUser(ctx, tn.ID, uuid.NewString())
+		require.NoError(t, err)
+		return u.ID
+	}
+	// series stores records of length from from until to, one every step.
+	series := func(u uuid.UUID, name, typ string, from, to time.Time, step, length time.Duration) {
+		_, err := pool.Exec(ctx, `INSERT INTO ohs_data.quantity_samples
+			(tenant_id, user_id, provider, source_slug, source_name, quantity_type, value, start_date, end_date, content_hash)
+			SELECT $1, $2, 'apple_health', 'apple_health', $3, $4, 1, t, t + $5::interval, gen_random_uuid()::text
+			FROM generate_series($6::timestamptz, $7::timestamptz - $8::interval, $8::interval) t`,
+			tn.ID, u, name, typ, length, from, to, step)
+		require.NoError(t, err)
+	}
+
+	t.Run("newest first", func(t *testing.T) {
+		// Two records of the watch cover everything the phone counted. The
+		// second starts below the blocks that reach its hours, and ends too
+		// early to cover a row of the first block.
+		u := user()
+		series(u, "iPhone", "step_count", hour(8), hour(12), 5*time.Second, 5*time.Second)
+		series(u, "Apple Watch", "step_count", hour(8), hour(12), 2*time.Hour, 2*time.Hour)
+		pg, err := Samples(ctx, pool, tn.ID, u, Query{Type: "step_count", Order: OrderDesc, Limit: 2})
+		require.NoError(t, err)
+		require.Len(t, pg.Records, 2)
+		for i, start := range []time.Time{hour(10), hour(8)} {
+			require.Equal(t, "Apple Watch", *pg.Records[i].SourceName)
+			require.Equal(t, start, pg.Records[i].StartDate)
+		}
+	})
+
+	t.Run("another metric", func(t *testing.T) {
+		// Both metrics are covered by a record that starts before the range;
+		// the energy comes after the first block.
+		u := user()
+		series(u, "Apple Watch", "step_count", hour(9), hour(12), 3*time.Hour, 3*time.Hour)
+		series(u, "iPhone", "step_count", hour(10), hour(12), time.Minute, time.Minute)
+		series(u, "Apple Watch", "active_energy_burned", hour(9.5), hour(12.5), 3*time.Hour, 3*time.Hour)
+		series(u, "iPhone", "active_energy_burned", hour(11), hour(12), time.Minute, time.Minute)
+		pg, err := AllSamples(ctx, pool, tn.ID, u, Query{Start: hour(10), Limit: 2})
+		require.NoError(t, err)
+		require.Empty(t, pg.Records)
+	})
+}
+
 // A record the view leaves out is never opened: one that no longer opens
 // must not fail the pages of a better source's records, as it did not when
 // SQL left it out. One the view lists fails the read.

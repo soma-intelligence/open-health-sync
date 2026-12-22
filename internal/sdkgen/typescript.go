@@ -381,13 +381,15 @@ export class OhsError extends Error {
   readonly type?: string;
   /** The X-Request-Id of the response, to quote when reporting the error. */
   readonly requestId?: string;
+  /** The Retry-After header in seconds (429 and 503 answers carry it): try again after it. */
+  readonly retryAfterSeconds?: number;
   /** The parsed body (a Problem), or its text when it is not JSON. */
   readonly body: unknown;
 
   constructor(
     status: number,
     title: string,
-    init: { detail?: string; type?: string; requestId?: string; body?: unknown } = {},
+    init: { detail?: string; type?: string; requestId?: string; retryAfterSeconds?: number; body?: unknown } = {},
   ) {
     super(init.detail ? ` + "`${status} ${title}: ${init.detail}`" + ` : ` + "`${status} ${title}`" + `);
     this.name = "OhsError";
@@ -396,6 +398,7 @@ export class OhsError extends Error {
     this.detail = init.detail;
     this.type = init.type;
     this.requestId = init.requestId;
+    this.retryAfterSeconds = init.retryAfterSeconds;
     this.body = init.body;
   }
 
@@ -413,9 +416,18 @@ export class OhsError extends Error {
       detail: problem.detail,
       type: problem.type,
       requestId: res.headers.get("X-Request-Id") ?? problem.request_id,
+      retryAfterSeconds: retryAfter(res.headers.get("Retry-After")),
       body,
     });
   }
+}
+
+/** Reads a Retry-After header, a number of seconds or an HTTP date, as seconds from now. */
+function retryAfter(value: string | null): number | undefined {
+  if (value === null) return undefined;
+  if (/^\d+$/.test(value.trim())) return Number(value);
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - Date.now()) / 1000));
 }
 
 /** One page of a list. */
