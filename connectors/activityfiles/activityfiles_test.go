@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/stretchr/testify/require"
 
@@ -599,6 +600,37 @@ func TestFITCadenceZeroIsNoSample(t *testing.T) {
 		a.points = append(a.points, p)
 	}
 	require.Equal(t, []float64{70}, values(samples(a.mapResult(testUser), "cycling_cadence")))
+}
+
+// A cadence of 0 with a fractional part is no cadence: the fraction does not
+// make it one (0.5 would be 1 step per minute once doubled).
+func TestFITCadenceZeroWithFractionIsNoSample(t *testing.T) {
+	run := mapBytes(t, "fit", cadenceFIT(t, typedef.SportRunning, typedef.SubSportGeneric,
+		fitRecord{zeroCad: true, fracCad: 0.5}, fitRecord{zeroCad: true}, fitRecord{cadence: 84, fracCad: 0.5}))
+	require.Equal(t, []float64{169}, values(samples(run, "step_cadence")))
+}
+
+// A FIT file with records and no session message: the one workout made over
+// the records carries their cadence and power like a session would.
+func TestFITWithoutSessionStoresCadenceAndPower(t *testing.T) {
+	build := func(sport typedef.Sport) []byte {
+		recs := []fitRecord{{at: 0, hr: 120, cadence: 85, power: 200}, {at: 1, hr: 121, cadence: 86, power: 210}}
+		return buildFIT(t, fitSpec{
+			fileType: typedef.FileActivity, manufacturer: typedef.ManufacturerDevelopment,
+			sport:      mesgdef.NewSport(nil).SetSport(sport).SetSubSport(typedef.SubSportGeneric),
+			noSessions: true,
+			sessions:   []fitSessionSpec{{records: recs}},
+		})
+	}
+	ride := mapBytes(t, "fit", build(typedef.SportCycling))
+	require.Len(t, ride.Workouts, 1)
+	require.Equal(t, []float64{85, 86}, values(samples(ride, "cycling_cadence")))
+	require.Equal(t, []float64{200, 210}, values(samples(ride, "cycling_power")))
+	require.Empty(t, samples(ride, "step_cadence"))
+
+	run := mapBytes(t, "fit", build(typedef.SportRunning))
+	require.Equal(t, []float64{170, 172}, values(samples(run, "step_cadence")))
+	require.Empty(t, samples(run, "cycling_cadence"))
 }
 
 func TestFITCadenceSameSecondIsOneSample(t *testing.T) {

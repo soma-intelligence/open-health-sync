@@ -270,7 +270,8 @@ func fitPoint(r *mesgdef.Record) (point, bool) {
 	if r.Power != basetype.Uint16Invalid {
 		p.power = float64(r.Power)
 	}
-	if r.Cadence != basetype.Uint8Invalid {
+	// A cadence of 0 is a sensor at rest: no cadence, whatever the fraction says.
+	if r.Cadence != basetype.Uint8Invalid && r.Cadence != 0 {
 		p.cadence = float64(r.Cadence)
 		if fr := r.FractionalCadenceScaled(); !math.IsNaN(fr) {
 			p.cadence += fr
