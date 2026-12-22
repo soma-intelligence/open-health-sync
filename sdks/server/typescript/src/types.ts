@@ -1600,6 +1600,55 @@ export interface TimeTag {
   updated_at: string;
 }
 
+export interface AppRecordChange {
+  /** Chosen by the app, unique within the user's collection. */
+  id: string;
+  /** The revision the device last saw; absent, null or 0 for a record it has never seen. */
+  base_revision?: number | null;
+  deleted?: boolean;
+  /**
+   * The document, whole: at most 128 KiB, 64 levels deep. Required unless `deleted`,
+   * which ignores it.
+   */
+  payload?: Record<string, unknown> | null;
+}
+
+export interface PushAppRecordsRequest {
+  changes: AppRecordChange[];
+}
+
+export interface AppRecord {
+  id: string;
+  /** Grows with every write of the collection. */
+  revision: number;
+  deleted: boolean;
+  /** The document; null on a deleted record. */
+  payload: Record<string, unknown> | null;
+  /** Null in a conflict on a record the server does not hold, or wrote in the same push. */
+  updated_at: string | null;
+}
+
+export interface AppRecordOutcome {
+  id: string;
+  outcome: "applied" | "conflict" | "rejected";
+  /** On `applied`. */
+  revision?: number;
+  record?: AppRecord;
+  /** On `rejected`: the rule the document breaks, never its content. */
+  reason?: string;
+}
+
+export interface PushAppRecordsResponse {
+  outcomes: AppRecordOutcome[];
+}
+
+export interface AppRecordPage {
+  data: AppRecord[];
+  /** Pass it as `after` on the next read, whether or not `has_more`. */
+  next_after: number;
+  has_more: boolean;
+}
+
 /**
  * The scale of each kind: feeling, mood, stress, energy, sleep_quality and
  * muscle_soreness from 1 to 5; exertion and pain from 0 to 10 (docs/self-reports.md).

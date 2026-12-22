@@ -1,3 +1,4 @@
+app_records payload 1 5
 category_samples value_int 1 2
 category_samples value_label 2 4
 category_samples source_name 3 4

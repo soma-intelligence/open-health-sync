@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/internal/apprecord"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
@@ -28,7 +30,7 @@ import (
 )
 
 // sealTables are the tables `ohs vault seal` converts that these tests fill.
-var sealTables = append(append([]string{}, etlWritten...), tTimeTags)
+var sealTables = append(append([]string{}, etlWritten...), tTimeTags, tAppRecords)
 
 // opened is every row of the env's user, by table, as the tests read it
 // (opened): everything but the columns the seal command is meant to change.
@@ -48,6 +50,7 @@ func (e *env) opened() map[string]string {
 		out[table] = rows
 	}
 	out[tTimeTags] = e.openedTags()
+	out[tAppRecords] = e.openedAppRecords()
 	return out
 }
 
@@ -147,6 +150,41 @@ func (e *env) openedTags() string {
 	return strings.Join(out, "\n")
 }
 
+// openedAppRecords is the app records of the env's user, opened. The ETL does
+// not read this table, so the test opens it through the store that does.
+func (e *env) openedAppRecords() string {
+	e.t.Helper()
+	ctx := vault.NewContext(context.Background(), e.v)
+	var out []string
+	for _, collection := range []string{"check_ins", "journal"} {
+		page, err := apprecord.List(ctx, e.pool, e.tenant, e.user, collection, apprecord.Query{})
+		require.NoError(e.t, err)
+		for _, r := range page.Records {
+			out = append(out, fmt.Sprint(collection, r.ID, r.Revision, r.Deleted, string(r.Payload), r.UpdatedAt))
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// writeAppRecords stores three app records clear, as an instance with no
+// vault does: one id in two collections, and a deleted record.
+func (e *env) writeAppRecords() {
+	e.t.Helper()
+	ctx := context.Background()
+	same, gone := uuid.New(), uuid.New()
+	push := func(collection string, changes ...apprecord.Change) {
+		out, err := apprecord.Push(ctx, e.pool, e.tenant, e.user, collection, changes)
+		require.NoError(e.t, err)
+		for _, o := range out {
+			require.Equal(e.t, apprecord.Applied, o.Outcome)
+		}
+	}
+	push("journal", apprecord.Change{ID: same, Payload: json.RawMessage(`{"note":"slept badly"}`)},
+		apprecord.Change{ID: gone, Payload: json.RawMessage(`{"note":"a page taken back"}`)})
+	push("journal", apprecord.Change{ID: gone, Base: 2, Deleted: true})
+	push("check_ins", apprecord.Change{ID: same, Payload: json.RawMessage(`{"mood":4}`)})
+}
+
 // stored is a count read from the tables as they are stored, not opened.
 func (e *env) stored(sql string, args ...any) int {
 	e.t.Helper()
@@ -216,6 +254,7 @@ func (e *env) legacyData(at time.Time) queue.ETLJob {
 		VALUES ($1, $2, 'dev', 'raw/k', 3, '{"hr": 61}', 'mapping', 'no such field')`, e.tenant, e.user)
 	e.exec(`INSERT INTO ohs_data.time_tags (tenant_id, user_id, kind, label, start_at, note)
 		VALUES ($1, $2, 'illness', 'flu', $3, 'three days in bed')`, e.tenant, e.user, at)
+	e.writeAppRecords()
 	// Per-point rows of a release before the series blobs: two more voltages
 	// of the recording (whose first two are in its blob already) and a
 	// heartbeat series of three beats.
@@ -251,6 +290,7 @@ func TestSealConvertsWhatWasStoredClear(t *testing.T) {
 	require.False(t, st.Sealed())
 	require.EqualValues(t, 62, st.Tables[tQuantity])
 	require.EqualValues(t, 1, st.Tables[tTimeTags])
+	require.EqualValues(t, 3, st.Tables[tAppRecords])
 	require.EqualValues(t, 2, st.Tables[tECGSamples])
 	require.EqualValues(t, 3, st.Tables[tHeartbeat])
 	require.EqualValues(t, 1, st.RawObjects)
@@ -270,6 +310,7 @@ func TestSealConvertsWhatWasStoredClear(t *testing.T) {
 	assert.Positive(t, report.Rows[tSeries], "the blobs written clear are sealed")
 	assert.Equal(t, 1, report.Rows[tFailed])
 	assert.Equal(t, 1, report.Rows[tTimeTags])
+	assert.Equal(t, 3, report.Rows[tAppRecords])
 	assert.Equal(t, 1, report.RawObjects)
 	assert.Zero(t, report.Duplicates)
 	assert.Positive(t, report.Hours)
@@ -417,6 +458,7 @@ func TestRotateUserThenReseal(t *testing.T) {
 	e.register("prov", quantityMap)
 	e.write(WriterConfig{}, everyFamily(at))
 	e.exec(`INSERT INTO ohs_data.time_tags (tenant_id, user_id, kind, start_at) VALUES ($1, $2, 'travel', $3)`, e.tenant, e.user, at)
+	e.writeAppRecords()
 	_, err := e.seal(ctx, vault.SealOptions{})
 	require.NoError(t, err)
 	job := e.uploadSealed(e.v, e.user, "prov", "q", rq("step_count", 12, at.Add(-24*time.Hour)))

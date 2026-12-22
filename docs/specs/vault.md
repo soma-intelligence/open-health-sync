@@ -151,7 +151,7 @@ Every table of `ohs_data` that holds a value about a person:
 
 `quantity_samples`, `category_samples`, `heartbeat_samples`, `ecg_recordings`, `ecg_samples`,
 `sleep_sessions`, `sleep_phases`, `workouts`, `workout_tracks`, `route_points`,
-`nutrition_logs`, `observations`, `daily_summaries`, `time_tags`, `failed_records`, the derived
+`nutrition_logs`, `observations`, `daily_summaries`, `time_tags`, `app_records`, `failed_records`, the derived
 rollup and profile tables when they land, self-reports, and the new
 `quantity_hourly_sealed`, and `series_blobs` (migration 0053: one compressed, sealed blob per
 ECG recording, workout route or heartbeat series, replacing the per-point rows of
@@ -160,7 +160,8 @@ export file at rest.
 
 Not sealed, because they hold no health value: `quantity_codes` (a static code list),
 `deleted_records` (provider ids of deleted records; the plan confirms each column),
-`record_aliases` and `device_aliases` (ids only; the plan confirms each column).
+`record_aliases` and `device_aliases` (ids only; the plan confirms each column),
+`app_record_collections` (the names of a user's collections and their revision counters).
 
 ### What stays in clear
 

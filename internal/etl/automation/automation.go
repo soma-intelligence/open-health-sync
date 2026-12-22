@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/soma-intelligence/open-health-sync/internal/apprecord"
 	"github.com/soma-intelligence/open-health-sync/internal/audit"
 	"github.com/soma-intelligence/open-health-sync/internal/consolesession"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
@@ -44,6 +45,7 @@ const (
 	DefaultHeartbeatsEvery  = 24 * time.Hour
 
 	DefaultConsoleSessionsEvery = 24 * time.Hour
+	DefaultAppRecordsEvery      = 24 * time.Hour
 
 	defaultRunTimeout  = 5 * time.Minute
 	defaultLongTimeout = time.Hour
@@ -52,7 +54,7 @@ const (
 
 // Intervals sets how often each job runs. A zero value means the default.
 type Intervals struct {
-	Reconcile, Orphans, Drain, Files, Retention, Idempotency, AuditPrune, Shares, Tracking, Heartbeats, ConsoleSessions time.Duration
+	Reconcile, Orphans, Drain, Files, Retention, Idempotency, AuditPrune, Shares, Tracking, Heartbeats, ConsoleSessions, AppRecords time.Duration
 }
 
 // Deps is everything Start needs.
@@ -197,6 +199,13 @@ func newScheduler(deps Deps) (*Scheduler, error) {
 		n, err := cs.PurgeEnded(ctx)
 		if n > 0 {
 			slog.InfoContext(ctx, "console sessions purged", "rows", n)
+		}
+		return err
+	}))
+	s.Add("app_records", or(deps.Intervals.AppRecords, DefaultAppRecordsEvery), timeout, counted(func(ctx context.Context) error {
+		n, err := apprecord.PurgeTombstones(ctx, deps.Pool, deps.now())
+		if n > 0 {
+			slog.InfoContext(ctx, "app record tombstones purged", "rows", n)
 		}
 		return err
 	}))
