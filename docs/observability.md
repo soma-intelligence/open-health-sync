@@ -185,7 +185,7 @@ services:
 ```
 
 ```sh
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.tracing.yml up -d
+docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.tracing.yml up -d
 ```
 
 Open `http://localhost:16686`, pick the `ohs` service and make an API call. Jaeger keeps traces
