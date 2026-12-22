@@ -160,26 +160,36 @@ func (s *hourStats) fold(v float64, ok bool) {
 // element per hour) of a user, bounded by $5 and $6 so a hypertable reads
 // only those chunks. It selects the identity, the sealed value and the clear
 // columns a row not converted yet holds.
-const hourSamples = `SELECT q.content_hash, q.start_date, q.sealed, q.quantity_type, q.provider, q.source_slug, q.unit,
-		q.value, q.source_name, q.source_bundle_id, q.device_id, q.device_model, q.product_type
+//
+// OFFSET 0 keeps the planner from turning the lookups, one index range per
+// hour, into a join of every hour with every sample of the user. It does so
+// while it has no statistics about a table that a first import is filling.
+const hourSamples = `SELECT q.*
 	FROM unnest($3::text[], $4::timestamptz[]) AS h(quantity_type, bucket)
-	JOIN ohs_data.quantity_samples q
-	  ON q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = h.quantity_type
-	 AND q.start_date >= h.bucket AND q.start_date < h.bucket + INTERVAL '1 hour'
-	WHERE q.start_date >= $5 AND q.start_date < $6`
+	CROSS JOIN LATERAL (
+		SELECT q.content_hash, q.start_date, q.sealed, q.quantity_type, q.provider, q.source_slug, q.unit,
+			q.value, q.source_name, q.source_bundle_id, q.device_id, q.device_model, q.product_type
+		FROM ohs_data.quantity_samples q
+		WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = h.quantity_type
+		  AND q.start_date >= h.bucket AND q.start_date < h.bucket + INTERVAL '1 hour'
+		  AND q.start_date >= $5 AND q.start_date < $6
+		OFFSET 0) q`
 
 // hourStale deletes the buckets of the hours ($3, $4) that are not among the
-// groups ($7 to $13) the samples gave, and hourUpsert writes those groups,
-// leaving a bucket whose content_mac did not change as it is.
+// groups ($7 to $13) the samples gave ($14 are the types, once each), and
+// hourUpsert writes those groups, leaving a bucket whose content_mac did not
+// change as it is.
+//
+// Both tests of hourStale look the bucket up in a hash. Written as a join, or
+// as NOT EXISTS, the planner may compare every bucket of the range with every
+// hour and every group: IS TRUE keeps the IN out of the joins, and NOT IN (no
+// column is ever NULL) never is one.
 const (
 	hourStale = `DELETE FROM ohs_data.quantity_hourly_sealed b
-	USING unnest($3::text[], $4::timestamptz[]) AS h(quantity_type, bucket)
-	WHERE b.tenant_id = $1 AND b.user_id = $2 AND b.bucket >= $5 AND b.bucket < $6
-	  AND b.quantity_type = h.quantity_type AND b.bucket = h.bucket
-	  AND NOT EXISTS (SELECT 1 FROM unnest($7::text[], $8::text[], $9::bytea[], $10::text[], $11::bool[], $12::text[], $13::timestamptz[])
-	      AS g(quantity_type, provider, source_key, slug, worn, unit, bucket)
-	      WHERE g.quantity_type = b.quantity_type AND g.provider = b.provider AND g.source_key = b.source_key
-	        AND g.slug = b.slug AND g.worn = b.worn AND g.unit = b.unit AND g.bucket = b.bucket)`
+	WHERE b.tenant_id = $1 AND b.user_id = $2 AND b.quantity_type = ANY($14) AND b.bucket >= $5 AND b.bucket < $6
+	  AND ((b.quantity_type, b.bucket) IN (SELECT * FROM unnest($3::text[], $4::timestamptz[]))) IS TRUE
+	  AND (b.quantity_type, b.provider, b.source_key, b.slug, b.worn, b.unit, b.bucket) NOT IN (
+	      SELECT * FROM unnest($7::text[], $8::text[], $9::bytea[], $10::text[], $11::bool[], $12::text[], $13::timestamptz[]))`
 	hourUpsert = `INSERT INTO ohs_data.quantity_hourly_sealed AS b
 		(tenant_id, user_id, quantity_type, provider, source_key, slug, worn, unit, bucket, sealed, content_mac)
 	SELECT $1, $2, g.* FROM unnest($3::text[], $4::text[], $5::bytea[], $6::text[], $7::bool[], $8::text[], $9::timestamptz[], $10::bytea[], $11::bytea[])
@@ -310,7 +320,7 @@ func recomputeBatch(ctx context.Context, tx TxLike, sc scope, hours []HourKey) e
 	}
 
 	if _, err := tx.Exec(ctx, hourStale, sc.tenant, sc.user, types, buckets, lo, hi,
-		gTypes, gProviders, gSources, gSlugs, gWorn, gUnits, gBuckets); err != nil {
+		gTypes, gProviders, gSources, gSlugs, gWorn, gUnits, gBuckets, slices.Compact(slices.Sorted(slices.Values(types)))); err != nil {
 		return fmt.Errorf("delete stale hourly buckets: %w", err)
 	}
 	if n == 0 {

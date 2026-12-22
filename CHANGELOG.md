@@ -299,6 +299,10 @@ release may change the API, the configuration or the database schema.
 
 ### Changed
 
+- A large import is written two to three times faster: the hourly statistics and the daily sums look up each
+  hour and day of a job in the index instead of comparing it with every sample of the user. A year of demo
+  data from six sources (176,000 rows, sealed) went from 17 s to 5.4 s on a new database, and from 12.5 s to
+  5 s on one with planner statistics.
 - The statistics of samples (`GET /v1/users/{user_id}/samples/stats`) read only the sealed hours of a
   history that is sealed, and no longer slow down 50 times while the database has no planner
   statistics (after a restore or a first import).

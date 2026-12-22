@@ -213,14 +213,18 @@ const derivedDrop = `DELETE FROM ohs_data.daily_summaries s
 // sealed value and the clear columns a row not converted yet holds. The
 // values may be sealed, so SQL only selects and Go sums (sumAdditive). $8 and
 // $9 bound every day of the statement, so chunks outside them are excluded
-// when it is planned.
-const derivedSamples = `SELECT d.i, q.quantity_type, q.content_hash, q.start_date, q.sealed, q.value,
-		q.source_bundle_id, q.source_name, q.device_id
+// when it is planned. OFFSET 0 keeps one index range per day, as in
+// hourSamples.
+const derivedSamples = `SELECT d.i, q.*
 	FROM unnest($3::int[], $4::text[], $5::timestamptz[], $6::timestamptz[]) AS d(i, provider, lo, hi)
-	JOIN ohs_data.quantity_samples q
-	  ON q.provider = d.provider AND q.start_date >= d.lo AND q.start_date < d.hi
-	WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = ANY($7)
-	  AND q.start_date >= $8 AND q.start_date < $9`
+	CROSS JOIN LATERAL (
+		SELECT q.quantity_type, q.content_hash, q.start_date, q.sealed, q.value,
+			q.source_bundle_id, q.source_name, q.device_id
+		FROM ohs_data.quantity_samples q
+		WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = ANY($7) AND q.provider = d.provider
+		  AND q.start_date >= d.lo AND q.start_date < d.hi
+		  AND q.start_date >= $8 AND q.start_date < $9
+		OFFSET 0) q`
 
 // derivedLegacy picks the derived rows of the days in $3 (plain content hash)
 // and $4 (day) that are still stored clear, for convertLegacy; $5 and $6
