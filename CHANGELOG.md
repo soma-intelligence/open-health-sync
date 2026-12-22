@@ -303,6 +303,11 @@ release may change the API, the configuration or the database schema.
 - A provider token refreshed while `ohs` stops (a deploy) is stored. The stop could land between the
   provider's answer and the commit: the old refresh token was spent, the new one lost, and the user
   had to connect again.
+- `ohs doctor --quick`, the container healthcheck, fails until the migrations are done. The container
+  was reported healthy while `ohs up` still migrated and answered nothing. `ohs doctor` also reports
+  the schema version. The healthcheck of `deploy/docker-compose.yml` allows five minutes for it.
+- `ohs migrate up` and `ohs up` name each migration when it starts and when it is done, instead of
+  staying silent for the whole run.
 
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard

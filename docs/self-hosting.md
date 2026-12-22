@@ -54,7 +54,8 @@ recreated with the new environment.
 
 The `ohs` container runs `ohs up`, which is `ohs migrate up` followed by
 `ohs serve` (the runtime image has no shell, so the binary chains them). Its
-healthcheck is `ohs doctor --quick` (database and raw store).
+healthcheck is `ohs doctor --quick` (database, schema version and raw store): the container is
+healthy once the migrations are done, and `docker compose logs ohs` names the one that runs.
 
 ### Port, and a second install
 

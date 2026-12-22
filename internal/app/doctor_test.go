@@ -15,6 +15,7 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/config"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
+	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -71,6 +72,29 @@ func TestDoctorQuickSkipsConnectors(t *testing.T) {
 	}, true, nil)
 	require.NotContains(t, out, "public url")
 	require.NotContains(t, out, "connectors")
+}
+
+func TestSchemaUsable(t *testing.T) {
+	for _, c := range []struct {
+		st   db.SchemaState
+		want error
+	}{
+		{db.SchemaState{Database: 60, Binary: 60}, nil},
+		{db.SchemaState{Database: 0, Binary: 60}, db.ErrSchemaBehind},
+		{db.SchemaState{Database: 43, Binary: 60}, db.ErrSchemaBehind},
+		{db.SchemaState{Database: 50, Dirty: true, Binary: 60}, db.ErrSchemaDirty},
+		{db.SchemaState{Database: 60, Dirty: true, Binary: 60}, db.ErrSchemaDirty},
+		// A newer release migrated it, or is at it: old processes go on.
+		{db.SchemaState{Database: 61, Binary: 60}, nil},
+		{db.SchemaState{Database: 61, Dirty: true, Binary: 60}, nil},
+	} {
+		err := schemaUsable(c.st)
+		if c.want == nil {
+			require.NoError(t, err, "%+v", c.st)
+		} else {
+			require.ErrorIs(t, err, c.want, "%+v", c.st)
+		}
+	}
 }
 
 func TestDoctorPrintsCallbackURL(t *testing.T) {
