@@ -385,8 +385,9 @@ func laterCapture(a, b LabResult) bool {
 
 // LabReports lists the user's reports with their results, ordered by the
 // collection time of their first result, then report id. Results sent
-// without a report are not in any.
-func LabReports(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query) (Page[LabReport], error) {
+// without a report are not in any. With providers, only the reports that came
+// through one of them.
+func LabReports(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query, providers ...string) (Page[LabReport], error) {
 	cursor := q.Cursor
 	q.Cursor = ""
 	n, err := q.normalize(false)
@@ -409,6 +410,9 @@ func LabReports(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Q
 		return fmt.Sprintf("$%d", len(args))
 	}
 	where := []string{"tenant_id = $1", "user_id = $2", labCond, "report_id IS NOT NULL"}
+	if len(providers) > 0 {
+		where = append(where, "provider = ANY("+arg(providers)+"::text[])")
+	}
 	if !n.Start.IsZero() {
 		where = append(where, "ts >= "+arg(n.Start))
 	}

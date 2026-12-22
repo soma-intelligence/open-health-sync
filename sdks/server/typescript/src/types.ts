@@ -39,7 +39,7 @@ export interface PageBase {
   next_cursor: string | null;
 }
 
-export type ConsentCategoryName = "activity" | "location" | "heart" | "ecg" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "nutrition" | "reproductive" | "mental" | "labs" | "other";
+export type ConsentCategoryName = "activity" | "location" | "heart" | "ecg" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "nutrition" | "reproductive" | "mental" | "labs" | "clinical" | "other";
 
 export interface ConsentCategory {
   category: ConsentCategoryName;
@@ -1775,6 +1775,7 @@ export interface LabResultInput {
  */
 export interface FHIRLabUpload {
   resourceType: "Bundle" | "DiagnosticReport" | "Observation";
+  [member: string]: unknown;
 }
 
 export interface LabUploadResponse {
@@ -1899,7 +1900,7 @@ export interface TimeTagPage {
 
 /**
  * The consent categories a share link can hold: those with records in the FHIR view.
- * location, ecg, nutrition, reproductive, mental and labs are refused (400).
+ * location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
  */
 export type ShareCategory = "activity" | "heart" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "other";
 
@@ -2255,7 +2256,8 @@ export interface FHIRProvenanceBundleEntrySearch {
 
 /**
  * One page of a Patient's $everything: a FHIR R4 searchset Bundle of the Patient (first
- * page), Observations, Devices and Provenance.
+ * page), Observations, Devices, Provenance, lab reports and the resources of the user's
+ * health records.
  */
 export interface FHIREverythingBundle {
   resourceType: "Bundle";
@@ -2267,7 +2269,7 @@ export interface FHIREverythingBundle {
 
 export interface FHIREverythingBundleEntry {
   fullUrl: string;
-  resource: FHIRPatient | FHIRObservation | FHIRDiagnosticReport | FHIRDevice | FHIRProvenance;
+  resource: FHIRPatient | FHIRObservation | FHIRDiagnosticReport | FHIRClinicalResource | FHIRDevice | FHIRProvenance;
   search?: FHIREverythingBundleEntrySearch;
 }
 
@@ -2348,8 +2350,7 @@ export interface FHIRDiagnosticReportBundle {
 
 export interface FHIRDiagnosticReportBundleEntry {
   fullUrl: string;
-  /** A FHIR R4 DiagnosticReport made from one lab report (docs/labs.md). */
-  resource: FHIRDiagnosticReport;
+  resource: FHIRDiagnosticReport | FHIRClinicalResource;
   search?: FHIRDiagnosticReportBundleEntrySearch;
 }
 
@@ -2358,9 +2359,56 @@ export interface FHIRDiagnosticReportBundleEntrySearch {
 }
 
 /**
+ * A FHIR R4 resource of the user's health records as the health system wrote it, under
+ * this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+ * the elements of its type in the FHIR specification; only those below are listed here.
+ */
+export interface FHIRClinicalResource {
+  resourceType: "Condition" | "AllergyIntolerance" | "MedicationRequest" | "Immunization" | "Procedure" | "DiagnosticReport";
+  id: string;
+  meta: FHIRClinicalResourceMeta;
+  /** The health system's own identifiers, then its resource id. */
+  identifier: (Record<string, unknown>)[];
+  [member: string]: unknown;
+}
+
+export interface FHIRClinicalResourceMeta {
+  source: string;
+  /** When the resource last changed here. */
+  lastUpdated: string;
+  /** The profiles the health system claims. */
+  profile?: string[];
+  [member: string]: unknown;
+}
+
+/** A FHIR R4 searchset Bundle of resources of one type of the user's health records. */
+export interface FHIRClinicalBundle {
+  resourceType: "Bundle";
+  type: "searchset";
+  link: FHIRBundleLink[];
+  /** Absent on an empty page. */
+  entry?: FHIRClinicalBundleEntry[];
+}
+
+export interface FHIRClinicalBundleEntry {
+  fullUrl: string;
+  /**
+   * A FHIR R4 resource of the user's health records as the health system wrote it, under
+   * this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+   * the elements of its type in the FHIR specification; only those below are listed here.
+   */
+  resource: FHIRClinicalResource;
+  search?: FHIRClinicalBundleEntrySearch;
+}
+
+export interface FHIRClinicalBundleEntrySearch {
+  mode?: "match";
+}
+
+/**
  * A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
- * session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
- * docs/labs.md).
+ * session, a workout, a daily summary, an ECG recording, a lab result or another
+ * observation of a health record (docs/fhir.md, docs/labs.md).
  */
 export interface FHIRObservation {
   resourceType: "Observation";
@@ -2490,8 +2538,8 @@ export interface FHIRBundleEntry {
   fullUrl: string;
   /**
    * A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
-   * session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
-   * docs/labs.md).
+   * session, a workout, a daily summary, an ECG recording, a lab result or another
+   * observation of a health record (docs/fhir.md, docs/labs.md).
    */
   resource: FHIRObservation;
   search?: FHIRBundleEntrySearch;

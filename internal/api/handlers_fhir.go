@@ -14,8 +14,10 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
+	"github.com/soma-intelligence/open-health-sync/internal/consent"
 	"github.com/soma-intelligence/open-health-sync/internal/fhir"
 	"github.com/soma-intelligence/open-health-sync/internal/labs"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 )
 
@@ -29,6 +31,13 @@ func (s *server) mountFHIR(mux *http.ServeMux) {
 	s.tenantRoute(mux, "GET /v1/users/{id}/fhir/Patient/{patient_id}/$everything", s.fhirEverything)
 	s.tenantRoute(mux, "GET /v1/users/{id}/fhir/DiagnosticReport", s.fhirDiagnosticReports)
 	s.tenantRoute(mux, "GET /v1/users/{id}/fhir/DiagnosticReport/{report_id}", s.fhirDiagnosticReport)
+	for _, t := range read.ClinicalTypes {
+		if t == "DiagnosticReport" {
+			continue // served with the uploaded lab reports, above
+		}
+		s.tenantRoute(mux, "GET /v1/users/{id}/fhir/"+t, s.fhirClinical(t))
+		s.tenantRoute(mux, "GET /v1/users/{id}/fhir/"+t+"/{resource_id}", s.fhirClinicalByID(t))
+	}
 	s.tenantRoute(mux, "GET /v1/users/{id}/fhir/Device", s.fhirDevices)
 	s.tenantRoute(mux, "GET /v1/users/{id}/fhir/Device/{device_id}", s.fhirDevice)
 	s.tenantRoute(mux, "GET /v1/users/{id}/fhir/Provenance", s.fhirProvenances)
@@ -38,8 +47,9 @@ func (s *server) mountFHIR(mux *http.ServeMux) {
 
 // fhirObservations serves the user's records as a searchset Bundle of
 // Observations: quantity samples, blood pressure panels, sleep sessions,
-// workouts, daily summaries, ECG recordings, nutrition logs and lab results
-// in one list, paged like every list.
+// workouts, daily summaries, ECG recordings, nutrition logs, lab results and
+// the other observations of a health record in one list, paged like every
+// list.
 func (s *server) fhirObservations(w http.ResponseWriter, r *http.Request) {
 	p, user, ok := pathUser(w, r)
 	if !ok {
@@ -129,8 +139,8 @@ func (s *server) fhirPatient(w http.ResponseWriter, r *http.Request) {
 }
 
 // fhirEverything serves one page of the Patient's $everything: the Patient
-// on the first page, then the page of Observations of the Observation search
-// with their Devices and Provenance.
+// on the first page, then the pages of Observations of the Observation search
+// with their Devices and Provenance, then the resources of the user's chart.
 func (s *server) fhirEverything(w http.ResponseWriter, r *http.Request) {
 	q, err := parseReadQuery(r)
 	if err != nil {
@@ -141,7 +151,11 @@ func (s *server) fhirEverything(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "$everything takes start, end, limit and cursor only")
 		return
 	}
-	if err := read.CheckObservationQuery(q); err != nil {
+	cq, inChart, err := chartCursor(q)
+	if err == nil && !inChart {
+		err = read.CheckObservationQuery(q)
+	}
+	if err != nil {
 		readError(w, r, err, "patient")
 		return
 	}
@@ -150,20 +164,32 @@ func (s *server) fhirEverything(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := auth.From(r.Context())
-	s.mergePolicy(r, p.TenantID, user, &q)
-	pg, err := read.Observations(r.Context(), s.d.Pool, p.TenantID, user, q, read.AllObservations())
-	if err != nil {
-		readError(w, r, err, "patient")
-		return
+	pg := read.Page[read.ObservationRecord]{}
+	if !inChart {
+		s.mergePolicy(r, p.TenantID, user, &q)
+		if pg, err = read.Observations(r.Context(), s.d.Pool, p.TenantID, user, q, read.AllObservations()); err != nil {
+			readError(w, r, err, "patient")
+			return
+		}
+	}
+	next := pg.NextCursor
+	var chart []fhir.ClinicalResource
+	if next == "" {
+		cq.limit -= len(pg.Records)
+		if chart, next, err = s.chartPage(r, p.TenantID, user, cq, read.ClinicalFilter{Keep: inWindow(q)}); err != nil {
+			readError(w, r, err, "patient")
+			return
+		}
 	}
 	var patient *fhir.Patient
 	if q.Cursor == "" {
 		patient = &pt
 	}
-	// The reports of the page's lab results come along with them.
+	// The reports of the page's uploaded lab results come along with them;
+	// those of a health record are resources of the chart.
 	var reportIDs []string
 	for _, rec := range pg.Records {
-		if rec.Lab != nil && rec.Lab.ReportID != nil && !slices.Contains(reportIDs, *rec.Lab.ReportID) {
+		if rec.Lab != nil && rec.Lab.Provider == labs.Slug && rec.Lab.ReportID != nil && !slices.Contains(reportIDs, *rec.Lab.ReportID) {
 			reportIDs = append(reportIDs, *rec.Lab.ReportID)
 		}
 	}
@@ -172,8 +198,8 @@ func (s *server) fhirEverything(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, err, "patient")
 		return
 	}
-	self, next := s.pageLinks(r, pg.NextCursor)
-	writeFHIR(w, fhir.Everything(user, s.fhirBase(r, user), self, next, patient, pg.Records, reports...))
+	self, nextURL := s.pageLinks(r, next)
+	writeFHIR(w, fhir.Everything(user, s.fhirBase(r, user), self, nextURL, patient, pg.Records, reports, chart))
 }
 
 // fhirDevices serves the devices of the user's records in a time window as
@@ -283,10 +309,9 @@ func (s *server) fhirProvenance(w http.ResponseWriter, r *http.Request) {
 	writeFHIR(w, fhir.FromRecordProvenance(user, rec))
 }
 
-// fhirDiagnosticReports serves the user's lab reports as a searchset Bundle
-// of DiagnosticReports, paged by the collection time of each report's first
-// result. Every report is a laboratory one, so a category search for any
-// other finds nothing.
+// fhirDiagnosticReports serves the user's reports as a searchset Bundle: the
+// lab reports an app uploaded, by the collection time of each report's first
+// result, then those of the user's chart.
 func (s *server) fhirDiagnosticReports(w http.ResponseWriter, r *http.Request) {
 	p, user, ok := pathUser(w, r)
 	if !ok {
@@ -305,7 +330,8 @@ func (s *server) fhirDiagnosticReports(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	lab := true
+	uploaded, cf := true, read.ClinicalFilter{Types: []string{"DiagnosticReport"}}
+	var category func(read.ClinicalRecord) bool
 	if v := qs["category"]; len(v) > 0 {
 		if len(v) > 1 || strings.Contains(v[0], ",") {
 			badRequest(w, "category takes a single value")
@@ -316,13 +342,15 @@ func (s *server) fhirDiagnosticReports(w http.ResponseWriter, r *http.Request) {
 			system, code = "", v[0]
 		}
 		switch {
-		case (system == "" || system == fhir.DiagnosticServiceSystem) && code == "LAB":
-		case (system == "" || system == fhir.ObservationCategory) && code == fhir.CategoryLaboratory:
-		case system == "" || system == fhir.DiagnosticServiceSystem || system == fhir.ObservationCategory:
-			lab = false
-		default:
-			badRequest(w, "category system not supported: use "+fhir.DiagnosticServiceSystem+" or "+fhir.ObservationCategory)
+		case (system == "" || system == fhir.DiagnosticServiceSystem) && code == "LAB",
+			(system == "" || system == fhir.ObservationCategory) && code == fhir.CategoryLaboratory:
+			cf.Category = consent.Labs
+		case code == "":
+			badRequest(w, "category must name a code")
 			return
+		default:
+			uploaded = false
+			category = func(rec read.ClinicalRecord) bool { return fhir.HasCategory(rec, system, code) }
 		}
 	}
 	q, err := parseReadQuery(r)
@@ -334,7 +362,11 @@ func (s *server) fhirDiagnosticReports(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "the DiagnosticReport search takes category, start, end, limit and cursor")
 		return
 	}
-	if err := read.CheckLabReportQuery(q); err != nil {
+	cq, inChart, err := chartCursor(q)
+	if err == nil && !inChart {
+		err = read.CheckLabReportQuery(q)
+	}
+	if err != nil {
 		readError(w, r, err, "user")
 		return
 	}
@@ -343,14 +375,29 @@ func (s *server) fhirDiagnosticReports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pg := read.Page[read.LabReport]{Records: []read.LabReport{}}
-	if lab {
-		if pg, err = read.LabReports(r.Context(), s.d.Pool, p.TenantID, user, q); err != nil {
+	if uploaded && !inChart {
+		if pg, err = read.LabReports(r.Context(), s.d.Pool, p.TenantID, user, q, labs.Slug); err != nil {
 			readError(w, r, err, "user")
 			return
 		}
 	}
-	self, next := s.pageLinks(r, pg.NextCursor)
-	writeFHIR(w, fhir.DiagnosticReportSet(user, s.fhirBase(r, user), self, next, pg.Records))
+	next := pg.NextCursor
+	var chart []fhir.ClinicalResource
+	if next == "" {
+		cq.limit -= len(pg.Records)
+		window := inWindow(q)
+		if category != nil || window != nil {
+			cf.Keep = func(rec read.ClinicalRecord) bool {
+				return (category == nil || category(rec)) && (window == nil || window(rec))
+			}
+		}
+		if chart, next, err = s.chartPage(r, p.TenantID, user, cq, cf); err != nil {
+			readError(w, r, err, "user")
+			return
+		}
+	}
+	self, nextURL := s.pageLinks(r, next)
+	writeFHIR(w, fhir.DiagnosticReportSet(user, s.fhirBase(r, user), self, nextURL, pg.Records, chart))
 }
 
 // diagnosticReportParams are the search parameters the DiagnosticReport
@@ -362,6 +409,10 @@ var diagnosticReportParams = []string{"category", "start", "end", "limit", "curs
 func (s *server) fhirDiagnosticReport(w http.ResponseWriter, r *http.Request) {
 	p, user, ok := pathUser(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := fhir.ParseClinicalID(r.PathValue("report_id")); ok {
+		s.serveClinical(w, r, p.TenantID, user, "DiagnosticReport", r.PathValue("report_id"))
 		return
 	}
 	hash, ok := fhir.ParseLabReportID(r.PathValue("report_id"))
@@ -537,6 +588,9 @@ func (s *server) observationFilter(r *http.Request, tenantID, user uuid.UUID, ty
 		case fhir.CategoryLaboratory:
 			g.Labs = true
 		}
+		if fs.category != fhir.CategoryLaboratory {
+			g.EHR, g.EHRCategory = true, fs.category
+		}
 		f = f.And(g)
 	}
 	return f, nil
@@ -566,7 +620,8 @@ func (s *server) codeFilter(r *http.Request, system, code string, quantityType f
 		}
 		return read.ObservationFilter{Quantities: true, Types: types,
 			Sleep: code == fhir.LOINCSleepDuration, Workouts: code == fhir.LOINCExerciseDuration,
-			ECG: code == fhir.LOINCECGStudy, Labs: true, LabCodes: []string{labs.LOINCPrefix + code}}, nil
+			ECG: code == fhir.LOINCECGStudy, Labs: true, LabCodes: []string{labs.LOINCPrefix + code},
+			EHR: true, EHRCodes: []string{model.EHRCodePrefix + "loinc:" + code}}, nil
 	case fhir.QuantityTypeSystem:
 		return quantityType(code)
 	}

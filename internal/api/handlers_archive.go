@@ -24,6 +24,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/apprecord"
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 	"github.com/soma-intelligence/open-health-sync/internal/fhir"
+	"github.com/soma-intelligence/open-health-sync/internal/labs"
 	"github.com/soma-intelligence/open-health-sync/internal/omh"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
@@ -43,10 +44,13 @@ var archiveFolders = map[string]string{
 		"the same JSON as the list items: samples, category-samples, sleep, sleep-phases, workouts, " +
 		"workout-routes, nutrition, daily, labs, and ecg (each ECG recording with its voltage samples, as " +
 		"GET /v1/users/{id}/ecg/{ecg_id} returns it). Times are RFC 3339 in UTC, values in canonical units. " +
+		"ehr-observations holds the observations of a health record that are neither vital signs nor lab " +
+		"results, clinical-records the FHIR resources of its chart as the health system returned them. " +
 		"app-records holds the documents the app keeps for the user, each with the name of its collection.",
 	"fhir/": "bundle.json: a FHIR R4 Bundle of type collection holding every Observation the FHIR " +
 		"endpoints serve for the user (quantity samples, blood pressure panels, sleep sessions, " +
-		"workouts, daily summaries, ECG recordings, nutrition logs, lab results).",
+		"workouts, daily summaries, ECG recordings, nutrition logs, lab results), the DiagnosticReports " +
+		"of lab results, and the resources of the user's health records.",
 	"omh/": "data-points.ndjson: the records that have an Open mHealth schema, as Open mHealth data " +
 		"points, one per line.",
 	"raw/": "Every raw payload providers and devices sent for the user, byte for byte as received, " +
@@ -70,8 +74,30 @@ var archiveLists = []struct {
 	{"nutrition", archiveList(read.Nutrition)},
 	{"daily", archiveList(read.Daily)},
 	{"labs", archiveList(read.AllLabs)},
+	{"ehr-observations", archiveList(read.EHRObservations)},
+	{"clinical-records", archiveClinicalRecords},
 	{"ecg", archiveChildren(read.ECGRecordings, func(e read.ECGRecording) int64 { return e.ID }, ecgDetail)},
 	{"app-records", archiveAppRecords},
+}
+
+// archiveClinicalRecords emits the resources of the user's chart as stored.
+func archiveClinicalRecords(ctx context.Context, db read.Querier, tenantID, user uuid.UUID, emit func(any) error) error {
+	var after int64
+	for {
+		recs, more, err := read.ClinicalRecords(ctx, db, tenantID, user, read.ClinicalFilter{}, after, read.MaxLimit)
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs {
+			if err := emit(rec); err != nil {
+				return err
+			}
+			after = rec.ID
+		}
+		if !more {
+			return nil
+		}
+	}
 }
 
 // archivedAppRecord is an app record in the archive: the item its list
@@ -265,9 +291,9 @@ func (s *server) writeArchive(r *http.Request, a *archive, tenantID uuid.UUID, u
 }
 
 // archiveFHIR writes fhir/bundle.json, one collection Bundle of every
-// Observation, entry by entry as the merged list is read page by page. FHIR
-// JSON has no empty arrays: a user without records gets a Bundle without
-// entry.
+// Observation, lab report and resource of the chart, entry by entry as each
+// list is read page by page. FHIR JSON has no empty arrays: a user without
+// records gets a Bundle without entry.
 func (s *server) archiveFHIR(r *http.Request, a *archive, tenantID, user uuid.UUID) error {
 	const name = "fhir/bundle.json"
 	w, err := a.create(name, true)
@@ -282,9 +308,7 @@ func (s *server) archiveFHIR(r *http.Request, a *archive, tenantID, user uuid.UU
 	enc.SetEscapeHTML(false) // as the FHIR routes write them
 	base := s.fhirBase(r, user)
 	n := 0
-	err = eachRecord(func(q read.Query) (read.Page[read.ObservationRecord], error) {
-		return read.Observations(r.Context(), s.d.Pool, tenantID, user, q, read.AllObservations())
-	}, func(rec read.ObservationRecord) error {
+	add := func(path string, resource any) error {
 		sep := ","
 		if n == 0 {
 			sep = `,"entry":[` + "\n"
@@ -293,11 +317,42 @@ func (s *server) archiveFHIR(r *http.Request, a *archive, tenantID, user uuid.UU
 			return err
 		}
 		n++
+		return enc.Encode(fhir.Entry[any]{FullURL: base + "/" + path, Resource: resource})
+	}
+	err = eachRecord(func(q read.Query) (read.Page[read.ObservationRecord], error) {
+		return read.Observations(r.Context(), s.d.Pool, tenantID, user, q, read.AllObservations())
+	}, func(rec read.ObservationRecord) error {
 		o := fhir.FromRecord(user, rec)
-		return enc.Encode(fhir.BundleEntry{FullURL: base + "/Observation/" + o.ID, Resource: o})
+		return add("Observation/"+o.ID, o)
 	})
 	if err != nil {
 		return err
+	}
+	err = eachRecord(func(q read.Query) (read.Page[read.LabReport], error) {
+		return read.LabReports(r.Context(), s.d.Pool, tenantID, user, q, labs.Slug)
+	}, func(rep read.LabReport) error {
+		d := fhir.FromLabReport(user, rep)
+		return add("DiagnosticReport/"+d.ID, d)
+	})
+	if err != nil {
+		return err
+	}
+	for cq := (chartQuery{limit: read.MaxLimit}); ; {
+		chart, last, err := s.chartPage(r, tenantID, user, cq, read.ClinicalFilter{})
+		if err != nil {
+			return err
+		}
+		for _, c := range chart {
+			if err := add(c.Path(), c); err != nil {
+				return err
+			}
+		}
+		if last == "" {
+			break
+		}
+		if cq, _, err = chartCursor(read.Query{Cursor: last, Limit: read.MaxLimit}); err != nil {
+			return err
+		}
 	}
 	end := "}\n"
 	if n > 0 {

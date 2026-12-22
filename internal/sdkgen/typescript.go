@@ -102,6 +102,9 @@ func TypeScriptTypes(api *API) []byte {
 			}
 			fmt.Fprintf(&b, "  %s%s: %s;\n", tsKey(f.Name), opt, tsTypeExpr(f.Type))
 		}
+		if n.Open {
+			b.WriteString("  [member: string]: unknown;\n")
+		}
 		b.WriteString("}\n")
 	}
 	return []byte(b.String())

@@ -38,6 +38,8 @@ import type {
   ETLJob,
   FHIRBundle,
   FHIRCapabilityStatement,
+  FHIRClinicalBundle,
+  FHIRClinicalResource,
   FHIRDevice,
   FHIRDeviceBundle,
   FHIRDiagnosticReport,
@@ -632,7 +634,8 @@ export interface SearchFHIRObservationsParams {
    * A FHIR token `system|code` matched against `Observation.code`: a LOINC code
    * (`http://loinc.org|8867-4`; 85354-9, 8480-6 and 8462-4 find the blood pressure
    * panels, 93832-4 the sleep sessions, 55411-3 the workouts, 11524-6 the ECG
-   * recordings; any LOINC code also finds the lab results of that test), a quantity type
+   * recordings; any LOINC code also finds the lab results and the health record
+   * observations of that code), a quantity type
    * (`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/quantity-type|heart_rate`,
    * like `type`), or a record type
    * (`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/record-type|`
@@ -644,9 +647,10 @@ export interface SearchFHIRObservationsParams {
    * An HL7 observation category code, bare or as
    * `http://terminology.hl7.org/CodeSystem/observation-category|code`: `vital-signs`,
    * `laboratory` (lab results, and the samples of laboratory types), `activity`
-   * (activity samples, workouts and daily summaries) or `survey` (self reports). One
-   * value. Another code of that system is an empty Bundle; anything
-   * else is a 400.
+   * (activity samples, workouts and daily summaries) or `survey` (self reports). Any
+   * other code of that system finds the health record observations their source filed
+   * under it (`social-history`, `exam`), and those come with the codes above too. One
+   * value; anything else is a 400.
    */
   category?: string;
   /** Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
@@ -682,10 +686,54 @@ export interface ReadFHIRObservationParams {
 export interface SearchFHIRDiagnosticReportsParams {
   /**
    * `LAB` (bare or with the system `http://terminology.hl7.org/CodeSystem/v2-0074`) or
-   * `laboratory` (bare or with the observation category system). Another code of
-   * those systems is an empty Bundle; another system is a 400. One value.
+   * `laboratory` (bare or with the observation category system) finds the laboratory
+   * reports. Any other token, `code` or `system|code`, finds the health record reports
+   * that carry it (`RAD` for radiology). One value.
    */
   category?: string;
+  /** Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
+  start?: string;
+  /** Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start. */
+  end?: string;
+  /** The next_cursor of the previous page. */
+  cursor?: string;
+  limit?: number;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.searchFHIRConditions}. */
+export interface SearchFHIRConditionsParams {
+  /** The next_cursor of the previous page. */
+  cursor?: string;
+  limit?: number;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.searchFHIRAllergyIntolerances}. */
+export interface SearchFHIRAllergyIntolerancesParams {
+  /** The next_cursor of the previous page. */
+  cursor?: string;
+  limit?: number;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.searchFHIRMedicationRequests}. */
+export interface SearchFHIRMedicationRequestsParams {
+  /** The next_cursor of the previous page. */
+  cursor?: string;
+  limit?: number;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.searchFHIRImmunizations}. */
+export interface SearchFHIRImmunizationsParams {
+  /** Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
+  start?: string;
+  /** Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start. */
+  end?: string;
+  /** The next_cursor of the previous page. */
+  cursor?: string;
+  limit?: number;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.searchFHIRProcedures}. */
+export interface SearchFHIRProceduresParams {
   /** Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
   start?: string;
   /** Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start. */
@@ -2745,7 +2793,8 @@ export class OpenHealthSync {
    * `Content-Type: application/fhir+json`: quantity samples (`qs-` ids), blood pressure
    * panels pairing a systolic and a diastolic sample (`bp-`), sleep sessions (`sleep-`),
    * workouts (`workout-`), daily summaries (`daily-`), ECG recordings with their
-   * voltage samples (`ecg-`), nutrition logs (`nutrition-`) and lab results (`lab-`),
+   * voltage samples (`ecg-`), nutrition logs (`nutrition-`), lab results (`lab-`) and the
+   * other observations of a health record, such as a smoking status (`ehrobs-`),
    * merged in time order (a sample's start, a bedtime, a workout's start, a day at
    * midnight UTC, a recording's or a meal's start, a specimen's collection), then by kind
    * and id.
@@ -2811,14 +2860,16 @@ export class OpenHealthSync {
   }
 
   /**
-   * The user's lab reports as FHIR R4 DiagnosticReports.
+   * The user's reports as FHIR R4 DiagnosticReports.
    *
    * `GET /v1/users/{id}/fhir/DiagnosticReport`
    *
-   * One `searchset` Bundle of DiagnosticReports, one per lab report, each referencing the
-   * Observations (`lab-` ids) of its results, by the report's earliest collection time
-   * then id. Results sent without a report have no DiagnosticReport. Paged like the
-   * Observation search. See docs/labs.md.
+   * One `searchset` Bundle of DiagnosticReports. First the lab reports your app uploaded
+   * (`labreport-` ids), by the report's earliest collection time then id: each references
+   * the Observations (`lab-` ids) of its results, and results sent without a report have no
+   * DiagnosticReport (docs/labs.md). Then the reports of the user's health records
+   * (`ehr-` ids), laboratory, imaging and any other, as the health system wrote them, in
+   * the order they were first stored (docs/fhir.md). Paged like the Observation search.
    */
   searchFHIRDiagnosticReports(
     userId: string,
@@ -2849,10 +2900,241 @@ export class OpenHealthSync {
     userId: string,
     reportId: string,
     options?: RequestOptions,
-  ): Promise<FHIRDiagnosticReport> {
-    return this.#request<FHIRDiagnosticReport>({
+  ): Promise<FHIRDiagnosticReport | FHIRClinicalResource> {
+    return this.#request<FHIRDiagnosticReport | FHIRClinicalResource>({
       method: "GET",
       path: `/v1/users/${encode(userId)}/fhir/DiagnosticReport/${encode(reportId)}`,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * The conditions, problems and diagnoses of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/Condition`
+   *
+   * One `searchset` Bundle of the FHIR R4 Condition resources pulled from the user's EHR
+   * (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+   * were first stored. Paged like the Observation search.
+   * It records a state, not an event: the search takes no `start` or `end`.
+   */
+  searchFHIRConditions(
+    userId: string,
+    params: SearchFHIRConditionsParams = {},
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalBundle> {
+    return this.#request<FHIRClinicalBundle>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/Condition`,
+      query: {
+        cursor: params.cursor,
+        limit: params.limit,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * One FHIR R4 Condition of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/Condition/{resource_id}`
+   */
+  readFHIRCondition(
+    userId: string,
+    resourceId: string,
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalResource> {
+    return this.#request<FHIRClinicalResource>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/Condition/${encode(resourceId)}`,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * The allergies and intolerances of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/AllergyIntolerance`
+   *
+   * One `searchset` Bundle of the FHIR R4 AllergyIntolerance resources pulled from the user's EHR
+   * (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+   * were first stored. Paged like the Observation search.
+   * It records a state, not an event: the search takes no `start` or `end`.
+   */
+  searchFHIRAllergyIntolerances(
+    userId: string,
+    params: SearchFHIRAllergyIntolerancesParams = {},
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalBundle> {
+    return this.#request<FHIRClinicalBundle>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/AllergyIntolerance`,
+      query: {
+        cursor: params.cursor,
+        limit: params.limit,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * One FHIR R4 AllergyIntolerance of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/AllergyIntolerance/{resource_id}`
+   */
+  readFHIRAllergyIntolerance(
+    userId: string,
+    resourceId: string,
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalResource> {
+    return this.#request<FHIRClinicalResource>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/AllergyIntolerance/${encode(resourceId)}`,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * The prescribed medications of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/MedicationRequest`
+   *
+   * One `searchset` Bundle of the FHIR R4 MedicationRequest resources pulled from the user's EHR
+   * (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+   * were first stored. Paged like the Observation search.
+   * It records a state, not an event: the search takes no `start` or `end`.
+   */
+  searchFHIRMedicationRequests(
+    userId: string,
+    params: SearchFHIRMedicationRequestsParams = {},
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalBundle> {
+    return this.#request<FHIRClinicalBundle>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/MedicationRequest`,
+      query: {
+        cursor: params.cursor,
+        limit: params.limit,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * One FHIR R4 MedicationRequest of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/MedicationRequest/{resource_id}`
+   */
+  readFHIRMedicationRequest(
+    userId: string,
+    resourceId: string,
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalResource> {
+    return this.#request<FHIRClinicalResource>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/MedicationRequest/${encode(resourceId)}`,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * The immunizations of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/Immunization`
+   *
+   * One `searchset` Bundle of the FHIR R4 Immunization resources pulled from the user's EHR
+   * (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+   * were first stored. Paged like the Observation search.
+   * `start` and `end` compare the time the event took place, a partial date being its first
+   * instant in UTC; one without a time is listed only without them.
+   */
+  searchFHIRImmunizations(
+    userId: string,
+    params: SearchFHIRImmunizationsParams = {},
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalBundle> {
+    return this.#request<FHIRClinicalBundle>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/Immunization`,
+      query: {
+        start: params.start,
+        end: params.end,
+        cursor: params.cursor,
+        limit: params.limit,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * One FHIR R4 Immunization of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/Immunization/{resource_id}`
+   */
+  readFHIRImmunization(
+    userId: string,
+    resourceId: string,
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalResource> {
+    return this.#request<FHIRClinicalResource>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/Immunization/${encode(resourceId)}`,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * The procedures of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/Procedure`
+   *
+   * One `searchset` Bundle of the FHIR R4 Procedure resources pulled from the user's EHR
+   * (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+   * were first stored. Paged like the Observation search.
+   * `start` and `end` compare the time the event took place, a partial date being its first
+   * instant in UTC; one without a time is listed only without them.
+   */
+  searchFHIRProcedures(
+    userId: string,
+    params: SearchFHIRProceduresParams = {},
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalBundle> {
+    return this.#request<FHIRClinicalBundle>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/Procedure`,
+      query: {
+        start: params.start,
+        end: params.end,
+        cursor: params.cursor,
+        limit: params.limit,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * One FHIR R4 Procedure of the user's health records.
+   *
+   * `GET /v1/users/{id}/fhir/Procedure/{resource_id}`
+   */
+  readFHIRProcedure(
+    userId: string,
+    resourceId: string,
+    options?: RequestOptions,
+  ): Promise<FHIRClinicalResource> {
+    return this.#request<FHIRClinicalResource>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/fhir/Procedure/${encode(resourceId)}`,
       expect: "json",
       options,
     });
@@ -2887,10 +3169,14 @@ export class OpenHealthSync {
    *
    * One page of a `searchset` Bundle: on the first page the Patient, then the page's
    * Observations (`search.mode` `match`, the list and the cursor of the Observation
-   * search), the DiagnosticReports of the page's lab results (`match`), then the Devices
-   * they reference (each once per page) and the Provenance of each Observation
-   * (`include`). Follow the `next` link until there is none: no
-   * Observation is skipped or repeated. `limit` counts the Observations. See docs/fhir.md.
+   * search), the DiagnosticReports of the page's uploaded lab results (`match`), then the
+   * Devices they reference (each once per page) and the Provenance of each Observation
+   * (`include`). After the last Observation come the resources of the user's health records
+   * (`match`, `ehr-` ids), in the order they were first stored; `start` and `end` select
+   * among them the reports, immunizations and procedures by their own time, and the
+   * conditions, allergies and medications are always there. Follow the `next` link until
+   * there is none: no Observation or health record resource is skipped or repeated. `limit`
+   * counts both. See docs/fhir.md.
    */
   everythingFHIRPatient(
     userId: string,
@@ -3110,9 +3396,11 @@ export class OpenHealthSync {
    * `user.json` (the user and its provider connections, never a token),
    * `canonical/<list>.ndjson` (every record of samples, category-samples, sleep,
    * sleep-phases, workouts, workout-routes, nutrition and daily, the same JSON as the list
-   * items, one per line, and ecg, each ECG recording with its voltage samples as
-   * `GET /v1/users/{id}/ecg/{ecg_id}` returns it), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every
-   * Observation), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`
+   * items, one per line, labs, app-records, ecg, each ECG recording with its voltage samples
+   * as `GET /v1/users/{id}/ecg/{ecg_id}` returns it, and the two lists of a health record:
+   * clinical-records, its FHIR resources as the health system returned them, and
+   * ehr-observations), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every
+   * Observation, lab report and health record resource), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`
    * (every raw payload of the user, byte for byte, under its path below the user). A
    * tenant key reads any user of the tenant; a user token with scope `read` reads only its
    * own user, and another user is a 404. A failure once the file has started cuts the

@@ -2,9 +2,11 @@
 
 package fhir
 
+import "github.com/soma-intelligence/open-health-sync/internal/api/read"
+
 // CapabilityDate is the date the CapabilityStatement last changed: change it
 // with the statement.
-const CapabilityDate = "2026-10-13"
+const CapabilityDate = "2026-12-22"
 
 // CapabilityStatement is a FHIR R4 CapabilityStatement, limited to the
 // elements the statement fills. Members are in the order of the
@@ -88,6 +90,33 @@ func Capability(base string) CapabilityStatement {
 			Documentation: "one observation category code"},
 		{Name: "type", Type: "string", Documentation: "one canonical quantity type, for example heart_rate"},
 	}, append(append([]CapabilityParam{}, windowParams...), pageParams...)...)
+	resources := []CapabilityResource{
+		{Type: "Patient", Interaction: readOnly, Operation: []CapabilityOperation{{
+			Name: "everything", Definition: "http://hl7.org/fhir/OperationDefinition/Patient-everything",
+		}}},
+		{Type: "Observation", Interaction: readSearch, SearchParam: obsParams},
+		{Type: "DiagnosticReport", Interaction: readSearch, SearchParam: append([]CapabilityParam{
+			{Name: "category", Definition: "http://hl7.org/fhir/SearchParameter/DiagnosticReport-category", Type: "token",
+				Documentation: "one category code: LAB or laboratory for the lab reports, or a code the health system files its reports under"},
+		}, append(append([]CapabilityParam{}, windowParams...), pageParams...)...)},
+	}
+	for _, t := range read.ClinicalTypes {
+		if t == "DiagnosticReport" {
+			continue
+		}
+		params := pageParams
+		if HasClinicalTime(t) {
+			params = append(append([]CapabilityParam{}, windowParams...), pageParams...)
+		}
+		resources = append(resources, CapabilityResource{Type: t, Interaction: readSearch, SearchParam: params})
+	}
+	resources = append(resources,
+		CapabilityResource{Type: "Device", Interaction: readSearch, SearchParam: windowParams},
+		CapabilityResource{Type: "Provenance", Interaction: readSearch, SearchParam: []CapabilityParam{{
+			Name: "target", Definition: "http://hl7.org/fhir/SearchParameter/Provenance-target", Type: "reference",
+			Documentation: "required: Observation/{id}",
+		}}},
+	)
 	return CapabilityStatement{
 		ResourceType:   "CapabilityStatement",
 		Status:         "active",
@@ -99,21 +128,7 @@ func Capability(base string) CapabilityStatement {
 		Rest: []CapabilityRest{{
 			Mode:     "server",
 			Security: &CapabilitySecurity{Description: "A tenant API key as a bearer token: Authorization: Bearer ohs_sk_..."},
-			Resource: []CapabilityResource{
-				{Type: "Patient", Interaction: readOnly, Operation: []CapabilityOperation{{
-					Name: "everything", Definition: "http://hl7.org/fhir/OperationDefinition/Patient-everything",
-				}}},
-				{Type: "Observation", Interaction: readSearch, SearchParam: obsParams},
-				{Type: "DiagnosticReport", Interaction: readSearch, SearchParam: append([]CapabilityParam{
-					{Name: "category", Definition: "http://hl7.org/fhir/SearchParameter/DiagnosticReport-category", Type: "token",
-						Documentation: "LAB or laboratory: every report is a lab report"},
-				}, append(append([]CapabilityParam{}, windowParams...), pageParams...)...)},
-				{Type: "Device", Interaction: readSearch, SearchParam: windowParams},
-				{Type: "Provenance", Interaction: readSearch, SearchParam: []CapabilityParam{{
-					Name: "target", Definition: "http://hl7.org/fhir/SearchParameter/Provenance-target", Type: "reference",
-					Documentation: "required: Observation/{id}",
-				}}},
-			},
+			Resource: resources,
 		}},
 	}
 }

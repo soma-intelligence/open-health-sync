@@ -67,13 +67,13 @@ func everythingRecords() []read.ObservationRecord {
 func TestGoldenEverything(t *testing.T) {
 	p := FromUser(testTenant, testUser, "crm-0042")
 	self := testBase + "/Patient/" + testUser.String() + "/$everything?limit=5"
-	golden(t, "bundle-everything-first-page", Everything(testUser, testBase, self, self+"&cursor=abc", &p, everythingRecords()))
-	golden(t, "bundle-everything-last-page", Everything(testUser, testBase, self+"&cursor=abc", "", nil, everythingRecords()[4:]))
+	golden(t, "bundle-everything-first-page", Everything(testUser, testBase, self, self+"&cursor=abc", &p, everythingRecords(), nil, nil))
+	golden(t, "bundle-everything-last-page", Everything(testUser, testBase, self+"&cursor=abc", "", nil, everythingRecords()[4:], nil, clinicalPage(t)))
 }
 
 func TestEverythingEntries(t *testing.T) {
 	p := FromUser(testTenant, testUser, "")
-	b := Everything(testUser, testBase, testBase+"/x", "", &p, everythingRecords())
+	b := Everything(testUser, testBase, testBase+"/x", "", &p, everythingRecords(), nil, nil)
 	raw, err := json.Marshal(b)
 	require.NoError(t, err)
 	var back SearchBundle[json.RawMessage]
@@ -122,7 +122,7 @@ func TestEverythingEntries(t *testing.T) {
 	}
 
 	// A later page has no Patient.
-	b = Everything(testUser, testBase, testBase+"/x", "", nil, everythingRecords()[:1])
+	b = Everything(testUser, testBase, testBase+"/x", "", nil, everythingRecords()[:1], nil, nil)
 	require.Len(t, b.Entry, 3)
 	assert.IsType(t, Observation{}, b.Entry[0].Resource)
 }

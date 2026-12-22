@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
 
-ConsentCategoryName = Literal["activity", "location", "heart", "ecg", "blood_pressure", "glucose", "respiratory", "body", "sleep", "nutrition", "reproductive", "mental", "labs", "other"]
+ConsentCategoryName = Literal["activity", "location", "heart", "ecg", "blood_pressure", "glucose", "respiratory", "body", "sleep", "nutrition", "reproductive", "mental", "labs", "clinical", "other"]
 
 # One thing an API key may do. `*` is everything. A `:write` scope also grants the
 # `:read` of the same resource. `admin:read` and `admin:write` count only on a key of an
@@ -61,7 +61,7 @@ LabStatus = Literal["preliminary", "final", "amended", "corrected", "cancelled"]
 LabInterpretation = Literal["H", "L", "N", "A", "HH", "LL", "AA"]
 
 # The consent categories a share link can hold: those with records in the FHIR view.
-# location, ecg, nutrition, reproductive, mental and labs are refused (400).
+# location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
 ShareCategory = Literal["activity", "heart", "blood_pressure", "glucose", "respiratory", "body", "sleep", "other"]
 
 
@@ -2282,7 +2282,8 @@ class _FHIREverythingBundleRequired(TypedDict):
 
 class FHIREverythingBundle(_FHIREverythingBundleRequired, total=False):
     """One page of a Patient's $everything: a FHIR R4 searchset Bundle of the Patient (first
-    page), Observations, Devices and Provenance.
+    page), Observations, Devices, Provenance, lab reports and the resources of the user's
+    health records.
     """
 
     # Absent on an empty page after the first.
@@ -2291,7 +2292,7 @@ class FHIREverythingBundle(_FHIREverythingBundleRequired, total=False):
 
 class _FHIREverythingBundleEntryRequired(TypedDict):
     fullUrl: str
-    resource: Union[FHIRPatient, FHIRObservation, FHIRDiagnosticReport, FHIRDevice, FHIRProvenance]
+    resource: Union[FHIRPatient, FHIRObservation, FHIRDiagnosticReport, FHIRClinicalResource, FHIRDevice, FHIRProvenance]
 
 
 class FHIREverythingBundleEntry(_FHIREverythingBundleEntryRequired, total=False):
@@ -2386,8 +2387,7 @@ class FHIRDiagnosticReportBundle(_FHIRDiagnosticReportBundleRequired, total=Fals
 
 class _FHIRDiagnosticReportBundleEntryRequired(TypedDict):
     fullUrl: str
-    # A FHIR R4 DiagnosticReport made from one lab report (docs/labs.md).
-    resource: FHIRDiagnosticReport
+    resource: Union[FHIRDiagnosticReport, FHIRClinicalResource]
 
 
 class FHIRDiagnosticReportBundleEntry(_FHIRDiagnosticReportBundleEntryRequired, total=False):
@@ -2395,6 +2395,59 @@ class FHIRDiagnosticReportBundleEntry(_FHIRDiagnosticReportBundleEntryRequired, 
 
 
 class FHIRDiagnosticReportBundleEntrySearch(TypedDict, total=False):
+    mode: Literal["match"]
+
+
+class FHIRClinicalResource(TypedDict):
+    """A FHIR R4 resource of the user's health records as the health system wrote it, under
+    this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+    the elements of its type in the FHIR specification; only those below are listed here.
+    """
+
+    resourceType: Literal["Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure", "DiagnosticReport"]
+    id: str
+    meta: FHIRClinicalResourceMeta
+    # The health system's own identifiers, then its resource id.
+    identifier: List[Dict[str, Any]]
+
+
+class _FHIRClinicalResourceMetaRequired(TypedDict):
+    source: str
+    # When the resource last changed here.
+    lastUpdated: str
+
+
+class FHIRClinicalResourceMeta(_FHIRClinicalResourceMetaRequired, total=False):
+    # The profiles the health system claims.
+    profile: List[str]
+
+
+class _FHIRClinicalBundleRequired(TypedDict):
+    resourceType: Literal["Bundle"]
+    type: Literal["searchset"]
+    link: List[FHIRBundleLink]
+
+
+class FHIRClinicalBundle(_FHIRClinicalBundleRequired, total=False):
+    """A FHIR R4 searchset Bundle of resources of one type of the user's health records."""
+
+    # Absent on an empty page.
+    entry: List[FHIRClinicalBundleEntry]
+
+
+class _FHIRClinicalBundleEntryRequired(TypedDict):
+    fullUrl: str
+    # A FHIR R4 resource of the user's health records as the health system wrote it, under
+    # this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+    # the elements of its type in the FHIR specification; only those below are listed here.
+    resource: FHIRClinicalResource
+
+
+class FHIRClinicalBundleEntry(_FHIRClinicalBundleEntryRequired, total=False):
+    search: FHIRClinicalBundleEntrySearch
+
+
+class FHIRClinicalBundleEntrySearch(TypedDict, total=False):
     mode: Literal["match"]
 
 
@@ -2409,8 +2462,8 @@ class _FHIRObservationRequired(TypedDict):
 
 class FHIRObservation(_FHIRObservationRequired, total=False):
     """A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
-    session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
-    docs/labs.md).
+    session, a workout, a daily summary, an ECG recording, a lab result or another
+    observation of a health record (docs/fhir.md, docs/labs.md).
     """
 
     meta: FHIRObservationMeta
@@ -2541,8 +2594,8 @@ class FHIRBundleLink(TypedDict):
 class _FHIRBundleEntryRequired(TypedDict):
     fullUrl: str
     # A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
-    # session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
-    # docs/labs.md).
+    # session, a workout, a daily summary, an ECG recording, a lab result or another
+    # observation of a health record (docs/fhir.md, docs/labs.md).
     resource: FHIRObservation
 
 
@@ -2837,6 +2890,11 @@ __all__ = [
     "FHIRCapabilityStatementRestResourceOperation",
     "FHIRCapabilityStatementRestResourceSearchParam",
     "FHIRCapabilityStatementRestSecurity",
+    "FHIRClinicalBundle",
+    "FHIRClinicalBundleEntry",
+    "FHIRClinicalBundleEntrySearch",
+    "FHIRClinicalResource",
+    "FHIRClinicalResourceMeta",
     "FHIRCodeableConcept",
     "FHIRCoding",
     "FHIRDevice",
