@@ -12,9 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Migration 0061 adds the four tables of the hosted read counts and nothing
-// else. Deleting a tenant takes its events and leaves the counters, and down
-// then up again works on tables that hold rows.
+// Migration 0061 adds the tables of the hosted counts, the ohs_hosted schema
+// over them and nothing else: no role, and no privilege for PUBLIC. Deleting a
+// tenant takes its events and leaves the counters, and down then up again
+// works on tables that hold rows.
 func TestHostedMetricsMigration(t *testing.T) {
 	ctx := context.Background()
 	url := TestDB(t)
@@ -29,10 +30,12 @@ func TestHostedMetricsMigration(t *testing.T) {
 	}
 	defer pool.Close()
 
-	tables := func() []string {
+	objects := func() []string {
 		t.Helper()
-		rows, err := pool.Query(ctx, `SELECT table_name::text FROM information_schema.tables
-			WHERE table_schema = 'ohs_core' AND table_name LIKE 'hosted%' ORDER BY 1`)
+		rows, err := pool.Query(ctx, `SELECT format('%s.%s', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+				WHERE c.relkind IN ('r', 'v') AND (n.nspname = 'ohs_hosted' OR n.nspname = 'ohs_core' AND c.relname LIKE 'hosted%')
+			UNION ALL SELECT p.oid::regprocedure::text FROM pg_proc p WHERE p.pronamespace = to_regnamespace('ohs_hosted')
+			UNION ALL SELECT nspname FROM pg_namespace WHERE nspname = 'ohs_hosted'`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,11 +43,19 @@ func TestHostedMetricsMigration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		slices.Sort(names)
 		return names
 	}
-	want := []string{"hosted_counters", "hosted_gaps", "hosted_read_events", "hosted_runs"}
-	if got := tables(); !slices.Equal(got, want) {
-		t.Fatalf("tables %v, want %v", got, want)
+	want := []string{"ohs_core.hosted_counters", "ohs_core.hosted_events", "ohs_core.hosted_gaps", "ohs_core.hosted_runs",
+		"ohs_hosted", "ohs_hosted.acknowledge(uuid[])", "ohs_hosted.counters", "ohs_hosted.events", "ohs_hosted.gaps", "ohs_hosted.state"}
+	if got := objects(); !slices.Equal(got, want) {
+		t.Fatalf("objects %v, want %v", got, want)
+	}
+	var public bool
+	if err := pool.QueryRow(ctx, `SELECT has_schema_privilege('public', 'ohs_hosted', 'USAGE')
+		OR has_function_privilege('public', 'ohs_hosted.acknowledge(uuid[])', 'EXECUTE')
+		OR (SELECT bool_or(has_table_privilege('public', oid, 'SELECT')) FROM pg_class WHERE relnamespace = 'ohs_hosted'::regnamespace)`).Scan(&public); err != nil || public {
+		t.Fatalf("PUBLIC has a privilege on ohs_hosted = %v, %v", public, err)
 	}
 	var keyColumn bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
@@ -53,7 +64,8 @@ func TestHostedMetricsMigration(t *testing.T) {
 	}
 
 	if _, err := pool.Exec(ctx, `WITH t AS (INSERT INTO ohs_core.tenants (name) VALUES ('synthetic') RETURNING id),
-		e AS (INSERT INTO ohs_core.hosted_read_events (tenant_id, day, occurred_at) SELECT id, '2026-12-20', '2026-12-20 23:59Z' FROM t)
+		e AS (INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at)
+			SELECT id, 'api_read_succeeded', '2026-12-20', '2026-12-20 23:59Z' FROM t)
 		INSERT INTO ohs_core.hosted_counters (day, tenant_id, metric, operation, dimension, value)
 		SELECT '2026-12-20', id, 'api_requests', 'samples_read', '2xx', 3 FROM t`); err != nil {
 		t.Fatal(err)
@@ -67,8 +79,10 @@ func TestHostedMetricsMigration(t *testing.T) {
 	for what, sql := range map[string]string{
 		"a gap that ends before it starts": `INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason)
 			VALUES (gen_random_uuid(), '2026-12-20 10:01Z', '2026-12-20 10:00Z', 'abandoned')`,
-		"an event of another day": `INSERT INTO ohs_core.hosted_read_events (tenant_id, day, occurred_at)
-			SELECT id, '2026-12-21', '2026-12-20 23:59Z' FROM ohs_core.tenants`,
+		"an event of another day": `INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at)
+			SELECT id, 'api_read_succeeded', '2026-12-21', '2026-12-20 23:59Z' FROM ohs_core.tenants`,
+		"an event of an unknown kind": `INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at)
+			SELECT id, 'synthetic', '2026-12-20', '2026-12-20 23:59Z' FROM ohs_core.tenants`,
 		"an unknown dimension": `INSERT INTO ohs_core.hosted_counters (day, tenant_id, metric, operation, dimension, value)
 			VALUES ('2026-12-20', gen_random_uuid(), 'api_requests', 'samples_read', 'empty', 1)`,
 	} {
@@ -81,7 +95,7 @@ func TestHostedMetricsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var events, reads int
-	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM ohs_core.hosted_read_events),
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM ohs_core.hosted_events),
 		(SELECT sum(value) FROM ohs_core.hosted_counters)`).Scan(&events, &reads); err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +106,13 @@ func TestHostedMetricsMigration(t *testing.T) {
 	if err := m.Migrate(60); err != nil {
 		t.Fatalf("down to 60: %v", err)
 	}
-	if got := tables(); len(got) != 0 {
+	if got := objects(); len(got) != 0 {
 		t.Fatalf("after down: %v", got)
 	}
 	if err := m.Migrate(61); err != nil {
 		t.Fatalf("up to 61: %v", err)
 	}
-	if got := tables(); !slices.Equal(got, want) {
+	if got := objects(); !slices.Equal(got, want) {
 		t.Fatalf("after up again: %v, want %v", got, want)
 	}
 }

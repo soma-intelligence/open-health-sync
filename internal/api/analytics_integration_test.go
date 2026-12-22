@@ -52,7 +52,7 @@ func TestHostedReadsChangeNoAnswer(t *testing.T) {
 	var counted int
 	require.NoError(t, e.pool.QueryRow(t.Context(), `SELECT sum(value) FROM ohs_core.hosted_counters WHERE metric = 'api_requests'`).Scan(&counted))
 	require.Equal(t, 4, counted, "all but the HEAD and the instance admin's")
-	e.exec(`DROP TABLE ohs_core.hosted_runs, ohs_core.hosted_counters, ohs_core.hosted_read_events, ohs_core.hosted_gaps`)
+	e.exec(`DROP TABLE ohs_core.hosted_runs, ohs_core.hosted_counters, ohs_core.hosted_events, ohs_core.hosted_gaps CASCADE`)
 	require.Equal(t, off, answers(true))
 }
 
@@ -108,6 +108,6 @@ func TestHostedReadCallers(t *testing.T) {
 		{uuid.Nil, "api_requests", "4xx", 1},
 	}, got)
 	var events int
-	require.NoError(t, e.pool.QueryRow(t.Context(), `SELECT count(*) FROM ohs_core.hosted_read_events WHERE tenant_id = $1`, e.tenantB).Scan(&events))
+	require.NoError(t, e.pool.QueryRow(t.Context(), `SELECT count(*) FROM ohs_core.hosted_events WHERE tenant_id = $1`, e.tenantB).Scan(&events))
 	require.Equal(t, 1, events)
 }

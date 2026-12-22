@@ -123,6 +123,12 @@ func (f *fixture) exec(sql string, args ...any) {
 	require.NoError(f, err)
 }
 
+// empty removes what the cases before left.
+func (f *fixture) empty() {
+	f.Helper()
+	f.exec(`TRUNCATE ohs_core.hosted_events, ohs_core.hosted_counters, ohs_core.hosted_runs, ohs_core.hosted_gaps`)
+}
+
 func (f *fixture) tenant() uuid.UUID {
 	f.Helper()
 	var id uuid.UUID
@@ -149,7 +155,7 @@ type event struct {
 
 func (f *fixture) events() []event {
 	f.Helper()
-	got := all[event](f, `SELECT event_id, tenant_id, occurred_at FROM ohs_core.hosted_read_events ORDER BY occurred_at, tenant_id`)
+	got := all[event](f, `SELECT event_id, tenant_id, occurred_at FROM ohs_core.hosted_events ORDER BY occurred_at, tenant_id`)
 	for i := range got {
 		got[i].At = got[i].At.UTC()
 	}
@@ -230,7 +236,10 @@ func TestRecorder(t *testing.T) {
 		{"graceful close", testClose},
 		{"close is bounded", testCloseBounded},
 		{"start without the tables", testLateStart},
+		{"commits the database lost", testLostCommits},
+		{"processes paused together", testPaused},
 		{"expiry", testExpiry},
+		{"a failing expiry holds up nothing", testFailingExpiry},
 		{"deleted tenant", testDeletedTenant},
 		{"flushes on its interval", testInterval},
 		{"logs state changes and counts only", testLogs},
@@ -238,7 +247,7 @@ func TestRecorder(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fixture{T: t, url: url, pool: pool, clock: &clock{t: morning}}
-			f.exec(`TRUNCATE ohs_core.hosted_read_events, ohs_core.hosted_counters, ohs_core.hosted_runs, ohs_core.hosted_gaps`)
+			f.empty()
 			c.run(f)
 		})
 	}
@@ -567,6 +576,71 @@ func testCutOff(f *fixture) {
 	require.Len(f, f.gaps(), 2)
 }
 
+// A failover or a restore brings the database back to an earlier commit: what
+// was written since is gone, and the run must say so.
+func testLostCommits(f *fixture) {
+	id := f.tenant()
+	r := f.open(f.pool)
+	started := f.now()
+	f.step(time.Minute)
+	f.read(r, id)
+	r.tick(f.Context())
+	run := f.runs()[0]
+	for range 2 {
+		f.step(time.Minute)
+		f.read(r, id)
+		r.tick(f.Context())
+	}
+	f.exec(`UPDATE ohs_core.hosted_runs SET flush_seq = $2, flushed_through = $3 WHERE run_id = $1`, run.ID, run.Seq, run.Through)
+	f.exec(`UPDATE ohs_core.hosted_counters SET value = 1`)
+	f.step(time.Minute)
+	f.read(r, id)
+	r.tick(f.Context())
+	want := []gapRow{{Run: run.ID, From: run.Through, Through: f.now(), Reason: "cut_off"}}
+	require.Equal(f, want, f.gaps(), "nobody knows how many")
+	require.EqualValues(f, 1, f.counted(id, "2xx"))
+	f.read(r, id)
+	f.step(time.Second)
+	r.tick(f.Context())
+	require.EqualValues(f, 2, f.counted(id, "2xx"), "it goes on under a new run")
+	require.Equal(f, want, f.gaps())
+
+	// The same when the run itself is gone.
+	f.empty()
+	f.step(time.Minute)
+	r.tick(f.Context())
+	require.Len(f, f.gaps(), 1)
+	require.Equal(f, started.Add(4*time.Minute), f.gaps()[0].From, "from the start of the run")
+	require.Equal(f, f.now(), f.gaps()[0].Through)
+}
+
+// A sleeping laptop or a frozen host pauses every process, and no flush fails:
+// the first to wake must not take the others for dead.
+func testPaused(f *fixture) {
+	id := f.tenant()
+	f.exec(`INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through) VALUES (gen_random_uuid(), $1, $1)`, morning)
+	first := f.open(f.pool)
+	f.step(flushEvery)
+	second := f.open(f.pool)
+	f.read(first, id)
+	f.read(second, id)
+	// second flushed last, exactly as long ago as a run may stay silent.
+	f.step(abandonAfter)
+	second.tick(f.Context())
+	first.tick(f.Context())
+	require.Empty(f, f.gaps())
+	f.step(10 * abandonAfter)
+	first.tick(f.Context())
+	second.tick(f.Context())
+	require.Empty(f, f.gaps())
+	require.EqualValues(f, 2, f.counted(id, "2xx"))
+	// The run that is really gone is closed once they are settled again.
+	f.step(settleAfter)
+	first.tick(f.Context())
+	require.Len(f, f.gaps(), 1)
+	require.Equal(f, morning, f.gaps()[0].From)
+}
+
 func testDrops(f *fixture) {
 	a, b := f.tenant(), f.tenant()
 	r := f.open(f.pool, func(o *options) { o.keys = 4 })
@@ -673,8 +747,8 @@ func testExpiry(f *fixture) {
 	id := f.tenant()
 	// One row of each kind a day, over the last ten.
 	seed := func() {
-		f.exec(`INSERT INTO ohs_core.hosted_read_events (tenant_id, day, occurred_at)
-			SELECT $1, (t AT TIME ZONE 'UTC')::date, t FROM generate_series($2::timestamptz - interval '9 days', $2, '1 day') t ON CONFLICT DO NOTHING`, id, f.now())
+		f.exec(`INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at, acknowledged_at)
+			SELECT $1, 'api_read_succeeded', (t AT TIME ZONE 'UTC')::date, t, t FROM generate_series($2::timestamptz - interval '9 days', $2, '1 day') t ON CONFLICT DO NOTHING`, id, f.now())
 		f.exec(`INSERT INTO ohs_core.hosted_counters (day, tenant_id, metric, operation, dimension, value)
 			SELECT (t AT TIME ZONE 'UTC')::date, $1, 'api_requests', 'samples_read', '2xx', 1 FROM generate_series($2::timestamptz - interval '9 days', $2, '1 day') t
 			ON CONFLICT DO NOTHING`, id, f.now())
@@ -683,25 +757,59 @@ func testExpiry(f *fixture) {
 		f.exec(`INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through, closed_at)
 			SELECT gen_random_uuid(), t, t, t FROM generate_series($1::timestamptz - interval '9 days', $1, '1 day') t`, f.now())
 	}
-	oldest := func(want time.Time) {
+	oldest := func(rows, runs time.Time) {
 		f.Helper()
 		type days struct{ Events, Counters, Gaps, Runs time.Time }
-		got := all[days](f, `SELECT (SELECT min(day) FROM ohs_core.hosted_read_events), (SELECT min(day) FROM ohs_core.hosted_counters),
+		got := all[days](f, `SELECT (SELECT min(day) FROM ohs_core.hosted_events), (SELECT min(day) FROM ohs_core.hosted_counters),
 			(SELECT min(gap_through AT TIME ZONE 'UTC')::date FROM ohs_core.hosted_gaps),
 			(SELECT min(closed_at AT TIME ZONE 'UTC')::date FROM ohs_core.hosted_runs)`)
-		require.Equal(f, []days{{want, want, want, want}}, got)
+		require.Equal(f, []days{{rows, rows, rows, runs}}, got)
 	}
 	day := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	seed()
 	r := f.open(f.pool)
-	oldest(day.AddDate(0, 0, -7))
+	// Of the runs that ended before that, the last one stays: without it
+	// nobody could tell from when to when nothing ran.
+	oldest(day.AddDate(0, 0, -7), day.AddDate(0, 0, -8))
 	// Once a day: not on every flush, again after midnight.
 	seed()
 	r.tick(f.Context())
-	oldest(day.AddDate(0, 0, -9))
+	oldest(day.AddDate(0, 0, -9), day.AddDate(0, 0, -9))
 	f.step(day.AddDate(0, 0, 1).Sub(f.now()))
 	r.tick(f.Context())
-	oldest(day.AddDate(0, 0, -6))
+	oldest(day.AddDate(0, 0, -6), day.AddDate(0, 0, -7))
+}
+
+// An expiry the database refuses is told once, apart from the flushes, and
+// the run goes on closing the dead ones.
+func testFailingExpiry(f *fixture) {
+	id := f.tenant()
+	f.exec(`INSERT INTO ohs_core.hosted_counters (day, tenant_id, metric, operation, dimension, value)
+		VALUES ('2026-12-01', $1, 'api_requests', 'samples_read', '2xx', 1)`, id)
+	f.exec(`INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through) VALUES (gen_random_uuid(), $1, $1)`, morning.Add(-time.Second))
+	lines := f.logged()
+	// This function of PostgreSQL's own refuses to run for a DELETE.
+	f.exec(`CREATE TRIGGER refuse BEFORE DELETE ON ohs_core.hosted_counters FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()`)
+	r := f.open(f.pool)
+	for range 5 {
+		f.step(time.Minute)
+		f.read(r, id)
+		r.tick(f.Context())
+	}
+	told := lines()
+	require.Len(f, told, 1)
+	require.Contains(f, told[0], "level=WARN")
+	require.Contains(f, told[0], "old rows")
+	require.EqualValues(f, 6, f.counted(id, "2xx"), "the flushes go through")
+	require.Equal(f, []string{"abandoned"}, []string{f.gaps()[0].Reason})
+	require.Equal(f, f.now(), f.runs()[1].Through)
+	f.exec(`DROP TRIGGER refuse ON ohs_core.hosted_counters`)
+	r.tick(f.Context())
+	r.tick(f.Context())
+	told = lines()
+	require.Len(f, told, 1)
+	require.Contains(f, told[0], "level=INFO")
+	require.EqualValues(f, 5, f.counted(id, "2xx"))
 }
 
 func testDeletedTenant(f *fixture) {
@@ -769,16 +877,22 @@ func testInterval(f *fixture) {
 	require.Empty(f, f.gaps())
 }
 
-func testLogs(f *fixture) {
+// logged captures the log. Each call of what it returns gives the lines since
+// the last one.
+func (f *fixture) logged() func() []string {
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	f.Cleanup(func() { slog.SetDefault(prev) })
-	lines := func() []string {
+	return func() []string {
 		got := strings.Split(strings.TrimSpace(buf.String()), "\n")
 		buf.Reset()
 		return got
 	}
+}
+
+func testLogs(f *fixture) {
+	lines := f.logged()
 	id := f.tenant()
 	var l link
 	r := f.open(f.linked(&l), func(o *options) { o.keys = 1 })

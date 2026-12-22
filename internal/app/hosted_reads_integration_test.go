@@ -50,7 +50,7 @@ func TestRunHostedReadMetrics(t *testing.T) {
 	const (
 		runs   = `SELECT count(*) FROM ohs_core.hosted_runs`
 		open   = `SELECT count(*) FROM ohs_core.hosted_runs WHERE closed_at IS NULL`
-		events = `SELECT count(*) FROM ohs_core.hosted_read_events`
+		events = `SELECT count(*) FROM ohs_core.hosted_events`
 	)
 
 	stop := start(t, cfg, &syncBuffer{})

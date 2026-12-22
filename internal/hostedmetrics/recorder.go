@@ -81,33 +81,36 @@ type Recorder struct {
 	run run
 	// batch is what the last flush did not get an answer for.
 	batch *batch
-	// failed counts the ticks that failed in a row. unsettled is the last of
-	// them, or the start.
+	// failed counts the flushes that failed in a row. unsettled is the last
+	// of them, the last one after a pause, or the start.
 	failed    int
 	unsettled time.Time
-	// reported is how much of dropped was logged, expired the UTC day old
-	// rows were last deleted.
+	// reported is how much of dropped was logged.
 	reported int64
-	expired  time.Time
+	// expired is the UTC day old rows were last deleted, expiryFailed true
+	// since a try that did not go through.
+	expired      time.Time
+	expiryFailed bool
 }
 
 // run is the row of this process in hosted_runs.
 type run struct {
 	id         uuid.UUID
 	registered bool
+	started    time.Time
 	// seq and through are its last flush.
 	seq     int64
 	through time.Time
 	// cutOff is the gap to record with the row, when it follows a run that
-	// another process closed.
+	// was cut off.
 	cutOff *gap
 }
 
-// gap is what a run lost.
+// gap is what a run lost. dropped is nil when nobody knows how many reads.
 type gap struct {
 	run           uuid.UUID
 	from, through time.Time
-	dropped       int64
+	dropped       *int64
 }
 
 // batch is one flush.
@@ -227,12 +230,24 @@ func (r *Recorder) loop(ctx context.Context) {
 // tick flushes, and once a UTC day deletes what is too old.
 func (r *Recorder) tick(ctx context.Context) {
 	err := r.flush(ctx, false)
-	if today := utcDay(r.now()); err == nil && r.expired != today {
-		if err = r.expire(ctx, today.AddDate(0, 0, -retentionDays)); err == nil {
-			r.expired = today
-		}
-	}
 	r.report(err)
+	today := utcDay(r.now())
+	if err != nil || r.expired.Equal(today) {
+		return
+	}
+	// Not a failed flush: the counts are stored, and this run may go on
+	// closing the dead ones.
+	err = r.expire(ctx, today.AddDate(0, 0, -retentionDays))
+	switch {
+	case err == nil:
+		if r.expiryFailed {
+			slog.Info("hostedmetrics: old rows are deleted again")
+		}
+		r.expired, r.expiryFailed = today, false
+	case !r.expiryFailed:
+		slog.Warn("hostedmetrics: old rows are not deleted, tried again with each flush", "cause", cause(err))
+		r.expiryFailed = true
+	}
 }
 
 // finish is the last flush, tried until it is written or ctx ends.
@@ -270,9 +285,16 @@ func (r *Recorder) flush(ctx context.Context, last bool) error {
 		if fresh {
 			r.batch = r.swap(last)
 		}
+		// Nothing failed when every process was paused at once, as on a
+		// sleeping laptop, but the others are about to flush again too. They
+		// may have flushed a little before this one did.
+		if r.batch.through.Sub(r.run.through) > abandonAfter-settleAfter {
+			r.unsettled = r.batch.through
+		}
 		err := r.write(ctx, r.batch)
-		if errors.Is(err, errRunClosed) {
-			r.restart()
+		var cut cutOffError
+		if errors.As(err, &cut) {
+			r.restart(cut.stored)
 			continue
 		}
 		if err != nil {
@@ -304,16 +326,21 @@ func (r *Recorder) hold(keys int) {
 	r.held = keys
 }
 
-// restart follows a run that another process closed: this one was away from
-// the database for too long, and its days may be published without what it
-// holds. Everything since its last flush is lost, inside one gap, and it
-// goes on under a new run.
-func (r *Recorder) restart() {
+// restart follows a run that was cut off. Either this process was away from
+// the database for too long and another one closed its run: its days may be
+// published without what it holds. Or the database lost commits, in a failover
+// or a restore. What came after stored is lost, inside one gap, and the
+// process goes on under a new run.
+func (r *Recorder) restart(stored time.Time) {
 	lost := r.swap(false)
 	reads := r.batch.reads + lost.reads
 	// Those that did not fit were counted when they came.
 	r.dropped.Add(reads - r.batch.dropped - lost.dropped)
-	r.run = run{id: uuid.New(), cutOff: &gap{run: r.run.id, from: r.run.through, through: lost.through, dropped: reads}}
+	g := &gap{run: r.run.id, from: stored, through: lost.through}
+	if stored.Equal(r.run.through) {
+		g.dropped = &reads
+	}
+	r.run = run{id: uuid.New(), cutOff: g}
 	r.batch = nil
 	r.hold(0)
 }

@@ -11,12 +11,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// errRunClosed means that another process closed the run, or that its row is
-// gone.
-var errRunClosed = errors.New("hostedmetrics: the run is closed")
+// cutOffError means that the run cannot go on: another process closed it, or
+// the database is back at an earlier flush. What it stored ends at stored.
+type cutOffError struct{ stored time.Time }
 
-// register writes the row of the run, with the gap it follows if there is
-// one. Sent twice, it writes both once.
+func (cutOffError) Error() string { return "hostedmetrics: the run is cut off" }
+
+// register writes the row of the run and, when it follows one that was cut
+// off, closes that one with its gap. Sent twice, it writes both once.
 //
 // Only what is observed once the row is there keeps its time, the rest
 // counts from this instant: a reader that did not see the run may have taken
@@ -35,13 +37,15 @@ func (r *Recorder) register(ctx context.Context) error {
 	if _, err := r.pool.Exec(ctx, `
 		WITH started AS (
 			INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through) VALUES ($1, $2, $2)
-			ON CONFLICT DO NOTHING RETURNING 1)
+			ON CONFLICT DO NOTHING RETURNING 1
+		), over AS (
+			UPDATE ohs_core.hosted_runs SET closed_at = $2 WHERE run_id = $3 AND closed_at IS NULL)
 		INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason, dropped)
 		SELECT $3, $4, $5, 'cut_off', $6 FROM started WHERE $7`,
 		r.run.id, started, g.run, g.from, g.through, g.dropped, r.run.cutOff != nil); err != nil {
 		return err
 	}
-	r.run.registered, r.run.through = true, started
+	r.run.registered, r.run.started, r.run.through = true, started, started
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.floor = later(r.now(), r.floor)
@@ -50,7 +54,7 @@ func (r *Recorder) register(ctx context.Context) error {
 }
 
 // write stores b, once however often it is sent: the sequence of the run
-// moves in the same transaction. errRunClosed means it will never be.
+// moves by one in the same transaction. A cutOffError means it will never be.
 func (r *Recorder) write(ctx context.Context, b *batch) error {
 	ctx, cancel := context.WithTimeout(ctx, r.opts.writeIn)
 	defer cancel()
@@ -58,15 +62,21 @@ func (r *Recorder) write(ctx context.Context, b *batch) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE ohs_core.hosted_runs
 			SET flush_seq = $2, flushed_through = $3, closed_at = CASE WHEN $4 THEN $3::timestamptz END
-			WHERE run_id = $1 AND flush_seq < $2 AND closed_at IS NULL`, r.run.id, b.seq, b.through, b.last)
+			WHERE run_id = $1 AND flush_seq = $2 - 1 AND closed_at IS NULL`, r.run.id, b.seq, b.through, b.last)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
-			var stored bool
-			err := tx.QueryRow(ctx, `SELECT flush_seq >= $2 FROM ohs_core.hosted_runs WHERE run_id = $1`, r.run.id, b.seq).Scan(&stored)
-			if errors.Is(err, pgx.ErrNoRows) || err == nil && !stored {
-				return errRunClosed
+			var (
+				seq     int64
+				through time.Time
+			)
+			err := tx.QueryRow(ctx, `SELECT flush_seq, flushed_through FROM ohs_core.hosted_runs WHERE run_id = $1`, r.run.id).Scan(&seq, &through)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				return cutOffError{r.run.started}
+			case err == nil && seq != b.seq:
+				return cutOffError{instant(through)}
 			}
 			return err
 		}
@@ -129,13 +139,13 @@ func writeFirsts(ctx context.Context, tx pgx.Tx, firsts map[firstKey]time.Time) 
 		tenants, days, read = append(tenants, k.tenant), append(days, k.day), append(read, at)
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO ohs_core.hosted_read_events AS e (tenant_id, day, occurred_at)
-		SELECT f.tenant_id, f.day, f.occurred_at
+		INSERT INTO ohs_core.hosted_events AS e (tenant_id, kind, day, occurred_at)
+		SELECT f.tenant_id, 'api_read_succeeded', f.day, f.occurred_at
 		FROM unnest($1::uuid[], $2::date[], $3::timestamptz[]) AS f (tenant_id, day, occurred_at)
 		JOIN ohs_core.tenants t ON t.id = f.tenant_id
-		ORDER BY 1, 2
+		ORDER BY 1, 3
 		FOR KEY SHARE OF t
-		ON CONFLICT (tenant_id, day) DO UPDATE SET occurred_at = excluded.occurred_at
+		ON CONFLICT (tenant_id, kind, day) DO UPDATE SET occurred_at = excluded.occurred_at
 		WHERE excluded.occurred_at < e.occurred_at`, tenants, days, read)
 	return err
 }
@@ -157,14 +167,28 @@ func closeAbandoned(ctx context.Context, tx pgx.Tx, now time.Time) error {
 	return err
 }
 
-// expire deletes what is older than before, midnight of a UTC day.
+// expire deletes what is older than before, midnight of a UTC day. The events
+// among it that no forwarder acknowledged leave one gap, all together, which
+// is kept as long again: it is old from the start. So is the last run to end
+// before that day while no other run reaches into it, or a stop longer than
+// anything is kept would leave no trace.
 func (r *Recorder) expire(ctx context.Context, before time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, r.opts.writeIn)
 	defer cancel()
 	_, err := r.pool.Exec(ctx, `
-		WITH events AS (DELETE FROM ohs_core.hosted_read_events WHERE day < $1::date),
-			counters AS (DELETE FROM ohs_core.hosted_counters WHERE day < $1::date),
-			gaps AS (DELETE FROM ohs_core.hosted_gaps WHERE gap_through < $2)
-		DELETE FROM ohs_core.hosted_runs WHERE closed_at < $2`, before, before)
+		WITH events AS (
+			DELETE FROM ohs_core.hosted_events WHERE day < $1::date RETURNING occurred_at, acknowledged_at
+		), counters AS (
+			DELETE FROM ohs_core.hosted_counters WHERE day < $1::date
+		), gaps AS (
+			DELETE FROM ohs_core.hosted_gaps WHERE gap_through < $2 AND (reason <> 'expired' OR gap_through < $3)
+		), runs AS (
+			DELETE FROM ohs_core.hosted_runs r WHERE r.closed_at < $2 AND EXISTS (
+				SELECT 1 FROM ohs_core.hosted_runs o
+				WHERE o.started_at < $2 AND coalesce(o.closed_at, 'infinity') > r.closed_at))
+		INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason, dropped)
+		SELECT $4, min(occurred_at), max(occurred_at), 'expired', count(*) FROM events
+		WHERE acknowledged_at IS NULL HAVING count(*) > 0`,
+		before, before, before.AddDate(0, 0, -retentionDays), r.run.id)
 	return err
 }

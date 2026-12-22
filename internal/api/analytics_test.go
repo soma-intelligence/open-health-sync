@@ -54,8 +54,10 @@ func TestHostedRead(t *testing.T) {
 		rows     []any
 		queryErr error
 		abort    bool
+		leaves   bool // the client disconnects during the query
 	)
 	// The real middleware and samples handler, over a query the test decides.
+	var leave context.CancelFunc
 	serve := func(tweak ...func(*Deps)) func(method, key string, w http.ResponseWriter) {
 		g := newGuardServer(t, known, append(tweak, func(d *Deps) { d.HostedReads = &sink })...)
 		mux := http.NewServeMux()
@@ -63,11 +65,17 @@ func TestHostedRead(t *testing.T) {
 			if abort {
 				panic(http.ErrAbortHandler)
 			}
+			if leaves {
+				leave()
+			}
 			return read.Page[any]{Records: rows}, queryErr
 		}))
 		h := g.s.instrument(compress(mux))
 		return func(method, key string, w http.ResponseWriter) {
-			r := httptest.NewRequest(method, path, nil)
+			var ctx context.Context
+			ctx, leave = context.WithCancel(t.Context())
+			defer leave()
+			r := httptest.NewRequestWithContext(ctx, method, path, nil)
 			if key != "" {
 				r.Header.Set("Authorization", "Bearer "+key)
 			}
@@ -108,7 +116,17 @@ func TestHostedRead(t *testing.T) {
 	queryErr = io.ErrShortBuffer
 	send("GET", key, httptest.NewRecorder())
 	one(project(500))
+	// The query of a client that left fails, and nobody got that 500: it is
+	// not the project's. Its other answers are.
+	leaves = true
+	w := httptest.NewRecorder()
+	send("GET", key, w)
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.Empty(t, sink.take())
 	queryErr = nil
+	send("GET", key, httptest.NewRecorder())
+	one(project(200))
+	leaves = false
 
 	// Only the key of a project that is not the instance admin's is a
 	// project read; the others are not anonymous either.

@@ -142,19 +142,62 @@ turns it on. The counts stay in this database and are deleted after 7 days. Noth
 anywhere, and no row holds a user, a key, an address or a health value.
 
 Only `GET /v1/users/{id}/samples` counts, and only with a project's own API key: the instance
-admin's key, the console, the admin routes and user tokens are left out. A request with no valid
-credential counts under the nil tenant id (`00000000-0000-0000-0000-000000000000`).
+admin's key, the console, the admin routes and user tokens are left out. A request whose caller
+was not identified counts under the nil tenant id (`00000000-0000-0000-0000-000000000000`): one
+with no valid credential, and also one whose credential could not be looked up because the
+database did not answer. A 5xx there says that nobody was identified, not that a project failed.
+A 5xx to a client that had already disconnected is not counted at all.
 
 | Table in `ohs_core` | Holds |
 |---|---|
 | `hosted_counters` | Per UTC day and tenant: answers by class (`api_requests`: `2xx`, `3xx`, `4xx`, `5xx`) and complete reads (`api_sample_results`: `empty`, `nonempty`) |
-| `hosted_read_events` | The first complete read of each tenant and UTC day; deleted with the tenant |
+| `hosted_events` | The first complete read of each tenant and UTC day; deleted with the tenant |
 | `hosted_runs` | One row per `api` process and start. Everything it saw before `flushed_through` is stored |
-| `hosted_gaps` | What was lost and between which instants: a process that was killed, one cut off from the database for more than 2 minutes, or more distinct counts than the 10,000 it holds in memory |
+| `hosted_gaps` | What was lost and between which instants: a process that was killed, one cut off from the database for more than 2 minutes, or whose last commits the database lost in a failover or a restore, more distinct counts than the 10,000 a process holds in memory, and events that expired before a [forwarder](#read-them-from-another-process) acknowledged them |
 
 A request only adds to counts in memory; each process writes them every 5 seconds and when it
-stops. While the database is away it keeps them and tries again. Compare instants of several
-processes only when the clocks of their hosts are in sync.
+stops. While the database is away it keeps them and tries again. What to know before relying on
+them:
+
+- Keep the clocks of the `api` hosts in sync. One minute of difference is allowed for. More than
+  two minutes apart, the processes take each other for dead and lose counts, inside gaps.
+- A process killed before the database accepted its first write leaves only a log line, no gap.
+- Rows expire only while the setting is on: the `api` processes delete them. After turning it off,
+  clear the tables yourself:
+
+```sql
+TRUNCATE ohs_core.hosted_counters, ohs_core.hosted_events, ohs_core.hosted_runs, ohs_core.hosted_gaps;
+```
+
+#### Read them from another process
+
+The schema `ohs_hosted` shows the counts to a forwarder that delivers them somewhere else, and
+nothing else of the database. No role may use it until you say so. Create a login role for the
+forwarder (`CREATE ROLE hosted_forwarder LOGIN`, with a password of its own) and give it these
+three, no more:
+
+```sql
+GRANT USAGE ON SCHEMA ohs_hosted TO hosted_forwarder;
+GRANT SELECT ON ohs_hosted.state, ohs_hosted.events, ohs_hosted.counters, ohs_hosted.gaps TO hosted_forwarder;
+GRANT EXECUTE ON FUNCTION ohs_hosted.acknowledge(uuid[]) TO hosted_forwarder;
+```
+
+A role belongs to the database server, not to the database: create it before you
+[restore a backup](backup-and-restore.md) on another server, or the restore stops at its grants.
+
+| In `ohs_hosted` | Shows |
+|---|---|
+| `state` | One row, always. Everything earlier than `watermark` is stored and final; NULL before the first run. `collecting_since` is the start of the first run still known |
+| `events` | `event_id`, `tenant_id`, `name` and `occurred_at` of the events that are final and not acknowledged. `name` is `api_read_succeeded` |
+| `counters` | `day`, `tenant_id`, `metric`, `dimensions` and the `value` so far of that UTC day |
+| `gaps` | `gap_from`, `gap_through` (not included) and `reason` of each interval in which something may be missing: `abandoned`, `cut_off`, `dropped`, `expired`, and `no_run` when no process counted for more than 60 seconds. They may overlap |
+| `acknowledge(event_ids)` | Marks events as delivered, so they leave `events`, and returns how many it marked |
+
+Read `state` first, or everything in one `REPEATABLE READ` transaction. Keep the greatest
+`watermark` seen, and read all the gaps each time: one can appear late, behind an earlier
+watermark. An event nobody acknowledged expires after 7 days like the rest and leaves an `expired`
+gap, itself kept 7 more days. A forwarder that stays away longer than 7 days has missed counters
+that left no gap: it must take that time for incomplete.
 
 ## Traces
 

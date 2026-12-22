@@ -173,10 +173,10 @@ type Deps struct {
 	// Nil writes every event before the request ends, as before.
 	Audit *audit.Writer
 	// HostedReads, when set, is told how each GET /v1/users/{id}/samples of a
-	// project key, or of nobody (no valid credential), ended. It is called
-	// before the request ends, so it must not wait for anything. Dropped is
-	// the total it lost, for /metrics. Nil observes nothing
-	// (OHS_HOSTED_READ_METRICS off).
+	// project key, or of a caller nobody identified, ended, but not of a 5xx
+	// after the client left. It is called before the request ends, so it must
+	// not wait for anything. Dropped is the total it lost, for /metrics. Nil
+	// observes nothing (OHS_HOSTED_READ_METRICS off).
 	HostedReads interface {
 		ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, externalProjectKey, nonempty bool)
 		Dropped() int64
@@ -416,8 +416,12 @@ func (s *server) instrument(next http.Handler) http.Handler {
 			}
 			s.metrics.count(r.Pattern, code)
 			if result != nil && r.Pattern == samplesPattern {
-				complete := result.encoded && !sw.writeFailed && v == nil && r.Context().Err() == nil
-				s.observeSamples(result, code, complete)
+				gone := r.Context().Err() != nil
+				// A client that left ends the query of its own request: that
+				// 5xx reached nobody.
+				if !gone || code < http.StatusInternalServerError {
+					s.observeSamples(result, code, result.encoded && !sw.writeFailed && v == nil && !gone)
+				}
 			}
 			if p, ok := slot.Principal(); ok {
 				s.audit(r, p, code, slot.MissingScope())

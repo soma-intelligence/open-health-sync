@@ -22,7 +22,7 @@ type counterKey struct {
 	metric, operation, dimension string
 }
 
-// firstKey names one row of hosted_read_events.
+// firstKey names one row of hosted_events.
 type firstKey struct {
 	tenant uuid.UUID
 	day    time.Time // midnight UTC

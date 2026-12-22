@@ -80,6 +80,9 @@ Three schemas:
   workout tracks and the reference tables `quantity_codes` and `device_aliases`), plus
   `failed_records`.
 
+A fourth, `ohs_hosted`, holds no table: it is what an instance run as a hosted service may show
+[a forwarder of its read counts](observability.md#read-them-from-another-process).
+
 Every row in `ohs_sync` and `ohs_data` carries `tenant_id` and `user_id`, except the two
 reference tables. `quantity_samples`, the largest table, is compressed once a chunk is 30 days
 old (about 7 times smaller on disk). Compression is a Timescale License feature, included in
