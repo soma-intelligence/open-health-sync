@@ -2,9 +2,10 @@
 --
 -- Local counts of GET /v1/users/{id}/samples, and the first live sync of each project, for an
 -- instance run as a hosted service (OHS_HOSTED_READ_METRICS, off by default; written by
--- internal/hostedmetrics). Nothing leaves the database, and no row names a user, a key, an
--- address or a health value. Every api process adds what it saw every few seconds. Rows go after
--- 7 days, but for the note that a project has synced.
+-- internal/hostedmetrics). Nothing leaves the database, and no row names a key, an address or a
+-- health value, nor a user, but for the notes of the etl processes (hosted_live_sync_notes). Every
+-- api process adds what it saw every few seconds. Rows go after 7 days, but for the note that a
+-- project has synced.
 
 -- What happened to a project for the first time. api_read_succeeded: its first complete read on a
 -- UTC day. first_live_sync: the first time a real source stored records for it, at most one ever
@@ -34,10 +35,12 @@ CREATE INDEX hosted_live_syncs_waiting ON ohs_core.hosted_live_syncs (tenant_id)
 
 -- The raw objects of real sources that stored records for a project that has no row above yet: the
 -- etl process writes one with the records. The etl processes turn them into that row a few seconds
--- later, those of a pull once the pull has succeeded, and delete them. No key, unique index or
--- constraint: the write of health data that adds a row must not wait for another transaction.
+-- later, those of a pull once the pull has succeeded, and delete them. The deletion worker removes
+-- those of a deleted user. No key, unique index or constraint: the write of health data that adds a
+-- row must not wait for another transaction.
 CREATE TABLE ohs_core.hosted_live_sync_notes (
     tenant_id     uuid        NOT NULL,
+    user_id       uuid        NOT NULL,
     raw_object_id bigint      NOT NULL,
     pull_job_id   bigint,
     stored_at     timestamptz NOT NULL
@@ -87,17 +90,16 @@ CREATE TABLE ohs_core.hosted_runs (
 
 -- What was lost, and between which instants, both included. abandoned: a process went without
 -- closing its run. cut_off: it was still there, but the database had closed or forgotten its
--- run. dropped: more distinct counts than it holds in memory. late: the instant of a first live
--- sync that was stored after the watermark had passed it; run_id is the run that stored it.
--- expired: events deleted after 7 days that no forwarder had acknowledged, one row for each day
--- that had any; run_id is the run that deleted them. dropped is how many reads or events were
--- lost, NULL when nobody can know.
+-- run; with the nil UUID as run_id, the etl processes could not look for first live syncs in time.
+-- dropped: more distinct counts than it holds in memory. expired: events deleted after 7 days
+-- that no forwarder had acknowledged, one row for each day that had any; run_id is the run that
+-- deleted them. dropped is how many reads or events were lost, NULL when nobody can know.
 CREATE TABLE ohs_core.hosted_gaps (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id      uuid        NOT NULL,
     gap_from    timestamptz NOT NULL,
     gap_through timestamptz NOT NULL,
-    reason      text        NOT NULL CHECK (reason IN ('abandoned', 'cut_off', 'dropped', 'late', 'expired')),
+    reason      text        NOT NULL CHECK (reason IN ('abandoned', 'cut_off', 'dropped', 'expired')),
     dropped     bigint      CHECK (dropped >= 0),
     CHECK (gap_from <= gap_through)
 );
@@ -107,13 +109,14 @@ CREATE TABLE ohs_core.hosted_gaps (
 --   GRANT USAGE ON SCHEMA ohs_hosted
 --   GRANT SELECT ON ohs_hosted.state, ohs_hosted.events, ohs_hosted.counters, ohs_hosted.gaps
 --   GRANT EXECUTE ON FUNCTION ohs_hosted.acknowledge(uuid[])
--- needs nothing else, and can read nothing else. The operator creates that role
--- (docs/observability.md).
+-- needs nothing else, and can read no other table of Open Health Sync. The operator creates that
+-- role (docs/observability.md).
 CREATE SCHEMA ohs_hosted;
 
 -- One row, always. Everything earlier than watermark is stored and will not change: every open
--- run has flushed later than that, or, with none open, the last one stopped there. The minute is
--- for hosts whose clocks differ. In whole milliseconds, for a reader that has no finer clock.
+-- run has flushed later than that, or, with none open, the last one stopped there. Only a
+-- first_live_sync that was noted late can still follow. The minute is for hosts whose clocks
+-- differ. In whole milliseconds, for a reader that has no finer clock.
 CREATE VIEW ohs_hosted.state AS
 SELECT date_trunc('milliseconds', coalesce(min(flushed_through) FILTER (WHERE closed_at IS NULL), max(flushed_through))
            - interval '1 minute') AS watermark,

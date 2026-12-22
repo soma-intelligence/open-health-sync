@@ -35,13 +35,9 @@ func (r *Recorder) register(ctx context.Context) error {
 		g = &gap{}
 	}
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		// Before the row of the run, which moves the watermark past what
-		// synced while no run was open.
-		var flushed *time.Time
-		if err := tx.QueryRow(ctx, `SELECT max(flushed_through) FROM ohs_core.hosted_runs`).Scan(&flushed); err != nil {
-			return err
-		}
-		if err := queueLiveSyncs(ctx, tx, r.run.id, flushed); err != nil {
+		// With the row of the run, which moves the watermark past what synced
+		// while no run was open.
+		if err := queueLiveSyncs(ctx, tx); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
@@ -99,7 +95,7 @@ func (r *Recorder) write(ctx context.Context, b *batch) error {
 		if err := writeFirsts(ctx, tx, b.firsts); err != nil {
 			return err
 		}
-		if err := queueLiveSyncs(ctx, tx, r.run.id, &r.run.through); err != nil {
+		if err := queueLiveSyncs(ctx, tx); err != nil {
 			return err
 		}
 		if b.dropped > 0 {
@@ -167,11 +163,10 @@ func writeFirsts(ctx context.Context, tx pgx.Tx, firsts map[firstKey]time.Time) 
 }
 
 // queueLiveSyncs moves the first live syncs that wait into hosted_events, each
-// with its own instant. A reader may have taken everything a minute before
-// flushed, the last flush, for complete (ohs_hosted.state): one that is
-// earlier leaves a gap of that instant. nil is no flush. A tenant that is
-// being deleted is left for the next time.
-func queueLiveSyncs(ctx context.Context, tx pgx.Tx, run uuid.UUID, flushed *time.Time) error {
+// with its own instant, also when that is behind the watermark a reader has
+// seen: the event itself says what was missing. A tenant that is being deleted
+// is left for the next time.
+func queueLiveSyncs(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `
 		WITH waiting AS (
 			SELECT s.tenant_id, s.synced_at FROM ohs_core.hosted_live_syncs s JOIN ohs_core.tenants t ON t.id = s.tenant_id
@@ -181,11 +176,8 @@ func queueLiveSyncs(ctx context.Context, tx pgx.Tx, run uuid.UUID, flushed *time
 		), queued AS (
 			INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at)
 			SELECT tenant_id, 'first_live_sync', (synced_at AT TIME ZONE 'UTC')::date, synced_at FROM waiting
-			ON CONFLICT DO NOTHING
-		), late AS (
-			INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason, dropped)
-			SELECT $1, synced_at, synced_at, 'late', 0 FROM waiting WHERE synced_at < $2::timestamptz - interval '1 minute')
-		UPDATE ohs_core.hosted_live_syncs s SET synced_at = NULL FROM waiting w WHERE s.tenant_id = w.tenant_id`, run, flushed)
+			ON CONFLICT DO NOTHING)
+		UPDATE ohs_core.hosted_live_syncs s SET synced_at = NULL FROM waiting w WHERE s.tenant_id = w.tenant_id`)
 	return err
 }
 

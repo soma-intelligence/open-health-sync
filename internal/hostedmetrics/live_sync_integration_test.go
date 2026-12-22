@@ -141,9 +141,11 @@ func (p *pipeline) attempt(tenantID uuid.UUID) (status string) {
 	p.exec(`UPDATE ohs_sync.pull_jobs SET not_before = now() WHERE tenant_id = $1 AND status = 'pending'`, tenantID)
 	sch := collect.NewScheduler(collect.Deps{Pool: p.pool, Raw: p.raw, Box: p.box, Tenants: tenant.New(p.pool), Lookup: p.lookup},
 		collect.SchedulerConfig{})
-	n, err := sch.PullOnce(p.Context(), 10)
-	require.NoError(p, err)
-	require.Equal(p, 1, n)
+	p.stamp(func() {
+		n, err := sch.PullOnce(p.Context(), 10)
+		require.NoError(p, err)
+		require.Equal(p, 1, n)
+	})
 	// On the clock of the test.
 	require.NoError(p, p.pool.QueryRow(p.Context(), `UPDATE ohs_sync.pull_jobs SET finished_at = CASE WHEN finished_at IS NOT NULL THEN $2::timestamptz END
 		WHERE id = (SELECT max(id) FROM ohs_sync.pull_jobs WHERE tenant_id = $1) RETURNING status`, tenantID, p.now()).Scan(&status))
@@ -162,10 +164,40 @@ func (p *pipeline) push(tenantID, user uuid.UUID, src *source, batch string, lin
 	_, err := io.WriteString(zw, strings.Join(lines, "\n")+"\n")
 	require.NoError(p, err)
 	require.NoError(p, zw.Close())
-	res, err := collect.StorePart(p.Context(), collect.UploadDeps{Pool: p.pool, Raw: p.raw, Device: src},
-		collect.Part{Tenant: tenantID, User: user, Type: "synthetic", Day: morning, Batch: batch, Body: body.Bytes()})
-	require.NoError(p, err)
-	require.False(p, res.Duplicate)
+	p.stamp(func() {
+		res, err := collect.StorePart(p.Context(), collect.UploadDeps{Pool: p.pool, Raw: p.raw, Device: src},
+			collect.Part{Tenant: tenantID, User: user, Type: "synthetic", Day: morning, Batch: batch, Body: body.Bytes()})
+		require.NoError(p, err)
+		require.False(p, res.Duplicate)
+	})
+}
+
+// stamp puts the raw objects that store writes on the clock of the test.
+func (p *pipeline) stamp(store func()) {
+	p.Helper()
+	var last int64
+	require.NoError(p, p.pool.QueryRow(p.Context(), `SELECT coalesce(max(id), 0) FROM ohs_sync.raw_objects`).Scan(&last))
+	store()
+	p.exec(`UPDATE ohs_sync.raw_objects SET created_at = $2 WHERE id > $1`, last, p.now())
+}
+
+// prune deletes what is deleted of a tenant in time, long before its raw
+// objects: the log, and the jobs that are over.
+func (p *pipeline) prune(tenants ...uuid.UUID) {
+	p.Helper()
+	for _, table := range []string{"sync_log", "etl_jobs", "pull_jobs"} {
+		p.exec(`DELETE FROM ohs_sync.`+table+` WHERE tenant_id = ANY ($1)`, tenants)
+	}
+}
+
+type noteRow struct {
+	Tenant, User uuid.UUID
+	Job          *int64
+}
+
+func (p *pipeline) notes() []noteRow {
+	p.Helper()
+	return all[noteRow](p.fixture, `SELECT tenant_id, user_id, pull_job_id FROM ohs_core.hosted_live_sync_notes ORDER BY stored_at, raw_object_id`)
 }
 
 type stored = func(context.Context, pgx.Tx, queue.ETLJob) error
@@ -293,6 +325,9 @@ func TestLiveSync(t *testing.T) {
 		{"a pause of the setting", testLiveSyncPause},
 		{"the search is bounded and done once", testLiveSyncSearch},
 		{"a note that fails", testFailedNote},
+		{"history that is pruned", testPrunedHistory},
+		{"notes that are lost", testLostNotes},
+		{"a tenant deletion that is given up", testGivenUpDeletion},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fixture{T: t, url: url, pool: pool, clock: &clock{t: morning}}
@@ -406,14 +441,19 @@ func testNoLiveSync(p *pipeline) {
 func testOnce(p *pipeline) {
 	id, other := p.tenant(), p.tenant()
 	r, live := p.open(p.pool), p.worker()
+	wanted, _ := live.Hook()
+	require.False(p, wanted(queue.ETLJob{TenantID: id, Provider: sandbox.Slug}))
 	user := p.user(id, "")
 	p.push(id, user, p.pushed, "", `{"n": 1}`)
 	require.Zero(p, p.process(live.Stored))
 	first := p.published(r)
 	require.Len(p, first, 1)
+	require.True(p, wanted(queue.ETLJob{TenantID: id, Provider: "synthetic"}))
 	// The same user again, another one, another source, another process.
 	p.push(id, user, p.pushed, "", `{"n": 2}`)
 	require.Zero(p, p.process(live.Stored))
+	require.False(p, wanted(queue.ETLJob{TenantID: id, Provider: "synthetic"}), "no more, without a query")
+	require.True(p, wanted(queue.ETLJob{TenantID: other, Provider: "synthetic"}))
 	p.push(id, p.user(id, ""), p.pushed, "", `{"n": 1}`)
 	p.pulled.lines = []string{`{"n": 3}`}
 	p.pull(id, user, p.pulled)
@@ -501,9 +541,7 @@ func testPriorSync(p *pipeline) {
 	require.Zero(p, p.process(nil))
 	waiting := off(push("", `{"n": 1}`))
 	empty := p.tenant()
-	// The log and the finished jobs are pruned long before the raw objects.
-	p.exec(`DELETE FROM ohs_sync.sync_log WHERE tenant_id = $1`, pruned)
-	p.exec(`DELETE FROM ohs_sync.etl_jobs WHERE tenant_id = $1`, pruned)
+	p.prune(pruned)
 
 	p.step(time.Second)
 	var wg sync.WaitGroup
@@ -557,7 +595,7 @@ func testMixedWorkers(p *pipeline) {
 	require.Len(p, got, 2)
 	require.ElementsMatch(p, []uuid.UUID{alone, followed}, []uuid.UUID{got[0].Tenant, got[1].Tenant})
 	require.Equal(p, []time.Time{at, at}, []time.Time{got[0].At, got[1].At})
-	require.Equal(p, []lostRow{{at, at.Add(time.Millisecond), "late"}}, p.lost())
+	require.Empty(p, p.lost())
 }
 
 // Nothing was noted while the setting was off. After a day of that, what is
@@ -567,6 +605,7 @@ func testLiveSyncPause(p *pipeline) {
 	r := p.open(p.pool)
 	p.worker()
 	p.settle()
+	require.Empty(p, p.lost(), "nothing was missed before the first start")
 	p.workers = nil
 	off := func(id uuid.UUID, d time.Duration) time.Time {
 		p.step(d / 2)
@@ -581,11 +620,18 @@ func testLiveSyncPause(p *pipeline) {
 	got := p.published(r)
 	require.Len(p, got, 1)
 	require.Equal(p, []any{short, at}, []any{got[0].Tenant, got[0].At})
+	require.Empty(p, p.lost())
 	p.workers = nil
+	var searched time.Time
+	require.NoError(p, p.pool.QueryRow(p.Context(), `SELECT searched_through FROM ohs_core.hosted_live_sync_search`).Scan(&searched))
 	off(long, offAfter+2*time.Hour)
+	// The api process counted all along: only this says that syncs are missing.
+	back := p.now()
+	p.worker()
 	p.worker()
 	require.Len(p, p.published(r), 1)
 	require.Equal(p, []marker{{short, false}, {long, false}}, p.markers(short, long))
+	require.Equal(p, []lostRow{{searched.UTC(), back.Add(time.Millisecond), "cut_off"}}, p.lost(), "once")
 }
 
 // The projects of before are marked a few at a time, once, and a database that
@@ -674,8 +720,10 @@ func testLiveSyncOff(p *pipeline) {
 	id := p.tenant()
 	s := NewLiveSyncs(p.pool, false)
 	require.Nil(p, s)
+	_, notes := s.Hook()
+	require.Nil(p, notes, "the ETL has nothing to call")
 	p.push(id, p.user(id, ""), p.pushed, "", `{"n": 1}`)
-	require.Zero(p, p.process(s.Stored))
+	require.Zero(p, p.process(notes))
 	s.Run(p.Context()) // returns
 	require.Empty(p, all[marker](p.fixture, `SELECT tenant_id, true FROM ohs_core.hosted_live_syncs
 		UNION ALL SELECT tenant_id, true FROM ohs_core.hosted_live_sync_notes`))
@@ -737,8 +785,8 @@ func testLiveSyncOutlivesQueue(p *pipeline) {
 }
 
 // The write that stored the records may commit long after its instant. By then
-// a forwarder may have taken that instant for complete: the event keeps it, and
-// a gap says so.
+// a forwarder may have taken that instant for complete: the event keeps it.
+// Nothing is missing once it shows, so it leaves no gap.
 func testLiveSyncLate(p *pipeline) {
 	id := p.tenant()
 	r, live := p.open(p.pool), p.worker()
@@ -771,7 +819,7 @@ func testLiveSyncLate(p *pipeline) {
 	got := p.published(r)
 	require.Len(p, got, 1)
 	require.Equal(p, at, got[0].At)
-	require.Equal(p, []lostRow{{at, at.Add(time.Millisecond), "late"}}, p.lost())
+	require.Empty(p, p.lost())
 }
 
 // No api process runs for a while, the workers go on: nothing was published
@@ -847,10 +895,15 @@ func testRetriedPull(p *pipeline) {
 	id := p.tenant()
 	r, live := p.open(p.pool), p.worker()
 	p.pulled.lines, p.pulled.err = []string{`{"n": 1}`}, errors.New("synthetic")
-	p.pull(id, p.user(id, ""), p.pulled)
+	user := p.user(id, "")
+	p.pull(id, user, p.pulled)
 	require.Zero(p, p.process(live.Stored))
 	p.settle()
 	require.Empty(p, p.published(r))
+	notes := p.notes()
+	require.Len(p, notes, 1)
+	require.NotNil(p, notes[0].Job)
+	require.Equal(p, noteRow{id, user, notes[0].Job}, notes[0])
 	p.pulled.err = nil
 	p.step(time.Hour)
 	at := p.now()
@@ -997,4 +1050,135 @@ func testNoPriorSync(p *pipeline) {
 	require.Zero(p, p.process(live.Stored))
 	p.settle()
 	require.Len(p, p.published(r), 2)
+}
+
+// A project that has tried and not synced yet is owed its event, also once
+// nothing but the raw objects is left of what it tried.
+func testPrunedHistory(p *pipeline) {
+	r, live := p.open(p.pool), p.worker()
+	p.settle()
+	p.step(time.Second)
+	gaveUp, nothing := p.tenant(), p.tenant()
+	p.pulled.lines, p.pulled.err = []string{`{"n": 1}`}, errors.New("synthetic")
+	p.pull(gaveUp, p.user(gaveUp, ""), p.pulled)
+	require.Zero(p, p.process(live.Stored))
+	for p.attempt(gaveUp) != "parked" {
+	}
+	p.pulled.err = nil
+	p.push(nothing, p.user(nothing, ""), p.pushed, "", `{"unknown": true}`)
+	require.Zero(p, p.process(live.Stored))
+	p.settle()
+	require.Empty(p, p.notes())
+	p.step(100 * 24 * time.Hour)
+	p.settle()
+	p.prune(gaveUp, nothing)
+	require.Empty(p, p.published(r))
+
+	at := p.now()
+	for _, id := range []uuid.UUID{gaveUp, nothing} {
+		p.push(id, p.user(id, ""), p.pushed, "", `{"n": 2}`)
+	}
+	require.Zero(p, p.process(live.Stored))
+	got := p.published(r)
+	require.Len(p, got, 2)
+	require.ElementsMatch(p, []uuid.UUID{gaveUp, nothing}, []uuid.UUID{got[0].Tenant, got[1].Tenant})
+	require.Equal(p, []time.Time{at, at}, []time.Time{got[0].At, got[1].At})
+	require.Empty(p, p.lost())
+}
+
+// When nothing is left to tell whether an object was a live sync, that is a
+// gap: once, and not for a user who was erased.
+func testLostNotes(p *pipeline) {
+	r, live := p.open(p.pool), p.worker()
+	p.settle()
+	p.step(time.Second)
+
+	// The note failed, and the log went before anybody looked there.
+	id := p.tenant()
+	at := p.now()
+	p.push(id, p.user(id, ""), p.pushed, "", `{"n": 1}`)
+	require.Zero(p, p.process(nil))
+	p.step(20 * 24 * time.Hour)
+	p.prune(id)
+	lost := []lostRow{{at, p.now().Add(time.Millisecond), "cut_off"}}
+	require.Empty(p, p.published(r))
+	require.Equal(p, lost, p.lost())
+
+	// The note is there, but not the pull job that says how the pull ended.
+	other, erased := p.tenant(), p.tenant()
+	at = p.now()
+	p.pulled.lines = []string{`{"n": 1}`}
+	for _, id := range []uuid.UUID{other, erased} {
+		p.pull(id, p.user(id, ""), p.pulled)
+	}
+	require.Zero(p, p.process(live.Stored))
+	require.Len(p, p.notes(), 2)
+	p.exec(`DELETE FROM ohs_sync.pull_jobs`)
+	p.exec(`DELETE FROM ohs_sync.raw_objects WHERE tenant_id = $1`, erased)
+	p.step(time.Second)
+	lost = append(lost, lostRow{at, p.now().Add(time.Millisecond), "cut_off"})
+	require.Empty(p, p.published(r))
+	require.Empty(p, p.notes())
+	require.Equal(p, lost, p.lost())
+
+	// Each is known once, and each project still has its first sync.
+	for range 3 {
+		p.step(searchEvery)
+		require.Empty(p, p.published(r))
+	}
+	require.Equal(p, lost, p.lost())
+	for _, id := range []uuid.UUID{id, other, erased} {
+		p.push(id, p.user(id, ""), p.pushed, "", `{"n": 2}`)
+	}
+	require.Zero(p, p.process(live.Stored))
+	require.Len(p, p.published(r), 3)
+}
+
+// A tenant that is locked while its earlier data is looked for, and free again
+// when its sync is noted, gets no event for that.
+func testGivenUpDeletion(p *pipeline) {
+	id := p.tenant()
+	p.push(id, p.user(id, ""), p.pushed, "", `{"n": 1}`)
+	require.Zero(p, p.process(nil))
+	p.step(time.Second)
+	r, live := p.open(p.pool), p.worker()
+	deletion := func(also string) pgx.Tx {
+		tx, err := p.pool.Begin(p.Context())
+		require.NoError(p, err)
+		_, err = tx.Exec(p.Context(), `SELECT FROM ohs_core.tenants WHERE id = $1 FOR UPDATE`, id)
+		require.NoError(p, err)
+		_, err = tx.Exec(p.Context(), also)
+		require.NoError(p, err)
+		return tx
+	}
+	tx := deletion(`SELECT`)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(p.Context())) }()
+	p.settle()
+	require.Empty(p, p.markers(id), "left out")
+	require.NoError(p, tx.Rollback(p.Context()))
+
+	p.push(id, p.user(id, ""), p.pushed, "", `{"n": 2}`)
+	require.Zero(p, p.process(live.Stored))
+	// Whoever goes on without the tenant waits here, between the two.
+	tx = deletion(`LOCK TABLE ohs_core.hosted_live_sync_notes IN SHARE MODE`)
+	settled := make(chan struct{})
+	go func() {
+		defer close(settled)
+		live.tick(p.Context())
+	}()
+	require.Eventually(p, func() (over bool) {
+		select {
+		case <-settled:
+			return true
+		default:
+		}
+		err := p.pool.QueryRow(p.Context(), `SELECT EXISTS (SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%hosted_live_sync_notes%')`).Scan(&over)
+		return err == nil && over
+	}, settleTimeout, 10*time.Millisecond)
+	require.NoError(p, tx.Rollback(p.Context()))
+	<-settled
+	require.Empty(p, p.published(r))
+	require.Equal(p, []marker{{id, false}}, p.markers(id))
+	require.Empty(p, p.notes())
 }

@@ -379,7 +379,7 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		for _, tier := range []string{queue.TierStandard, queue.TierHighFreq} {
 			w := etl.NewWorkerWith(pool, raw, q, tier, etlConcurrency(cfg), etl.WithShutdownGrace(opts.grace),
 				etl.WithConsentRequiredFunc(live.ConsentRequired), etl.WithVault(keyVault),
-				etl.WithRowsWritten(workerMetrics.ETLRows), etl.WithStored(liveSyncs.Stored))
+				etl.WithRowsWritten(workerMetrics.ETLRows), etl.WithStored(liveSyncs.Hook()))
 			goRole("etl "+tier, func() error { return w.Run(ctx) })
 		}
 		// The user's keys are shredded first, then provider grants are

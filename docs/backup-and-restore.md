@@ -97,8 +97,8 @@ scripts. It takes the same settings as `scripts/backup.sh` and then:
 2. starts the database service, and refuses to go on when the archive's schema version is newer
    than the ohs image (`ohs migrate latest`), when the archive's TimescaleDB version is not
    available in the database image, when the Postgres major version is older than the one the
-   backup came from, or when this Postgres lacks a role that owns something in the backup or holds
-   a grant there. Nothing is changed when it refuses;
+   backup came from, or when this Postgres lacks a role that owns something in the backup, or gives
+   or holds a grant there. Nothing is changed when it refuses;
 3. stops `ohs`, drops and recreates the database, creates the `timescaledb` extension at the
    archive's version, runs `SELECT timescaledb_pre_restore()`, `pg_restore`, then
    `SELECT timescaledb_post_restore()`;

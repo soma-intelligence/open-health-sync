@@ -361,6 +361,10 @@ func (w *Worker) run(ctx context.Context, j job) (bool, error) {
 		`DELETE FROM ohs_core.webhook_deliveries WHERE tenant_id = $1 AND user_id = $2`, j.tenant, j.user); err != nil {
 		return false, fmt.Errorf("delete webhook deliveries: %w", err)
 	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM ohs_core.hosted_live_sync_notes WHERE tenant_id = $1 AND user_id = $2`, j.tenant, j.user); err != nil {
+		return false, fmt.Errorf("delete live sync notes: %w", err)
+	}
 	user := j.user
 	if _, err := webhook.Enqueue(ctx, tx, webhook.Event{Tenant: j.tenant, User: &user, Type: webhook.UserDeleted}); err != nil {
 		return false, err

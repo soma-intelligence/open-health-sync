@@ -77,8 +77,22 @@ const (
 				CASE WHEN bool_or(l.metric_type = 'deleted_records' AND l.records_written > 0)
 				THEN sum(l.records_written) FILTER (WHERE l.metric_type IN ('deleted_records', 'daily_summaries')) ELSE 0 END) w)`
 
+	// unlogged says that neither the log nor the jobs of the ETL know o any
+	// more: both are deleted some months after it was processed.
+	unlogged = `NOT EXISTS (SELECT FROM ohs_sync.sync_log l WHERE l.tenant_id = o.tenant_id AND l.user_id = o.user_id AND l.raw_key = o.key AND l.stage = 'etl')
+		AND NOT EXISTS (SELECT FROM ohs_sync.etl_jobs e WHERE e.tenant_id = o.tenant_id AND e.user_id = o.user_id AND e.key = o.key)`
+
+	// pullJob says that j is the pull job of the note n.
+	pullJob = `j.id = n.pull_job_id AND j.tenant_id = n.tenant_id AND j.user_id = n.user_id`
+
 	// since is when collection started.
 	since = `(SELECT since FROM ohs_core.hosted_live_sync_search)`
+
+	// insertGap goes before what gives the two ends of a gap that an etl
+	// process found: it has no run. What may be missing is a first live sync
+	// that nobody could look for in time.
+	insertGap = `INSERT INTO ohs_core.hosted_gaps (run_id, reason, gap_from, gap_through)
+		SELECT '00000000-0000-0000-0000-000000000000'::uuid, 'cut_off', `
 )
 
 // LiveSyncs notes the first live sync of each project: the first time that a
@@ -129,22 +143,31 @@ func newLiveSyncs(pool *pgxpool.Pool, now func() time.Time) *LiveSyncs {
 	return &LiveSyncs{pool: pool, now: now, started: instant(now()), batch: markBatch, searchIn: searchTimeout}
 }
 
+// Hook is what the etl workers call (etl.WithStored): wanted says, without the
+// database, whether a job may be worth a note, and stored writes it. Both are
+// nil when it is off.
+func (s *LiveSyncs) Hook() (wanted func(queue.ETLJob) bool, stored func(context.Context, pgx.Tx, queue.ETLJob) error) {
+	if s == nil {
+		return nil, nil
+	}
+	return s.wanted, s.Stored
+}
+
+func (s *LiveSyncs) wanted(job queue.ETLJob) bool {
+	_, synced := s.synced.Load(job.TenantID)
+	return !synced && job.Provider != sandboxSlug
+}
+
 // Stored notes a raw object that stored records, in the transaction that
 // stored them (etl.Options.Stored). It reads and appends, and waits for no
 // other transaction. When it fails, the note is written later from the log of
 // the ETL, with the instant it has there.
 func (s *LiveSyncs) Stored(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error {
-	if s == nil || job.Provider == sandboxSlug {
-		return nil
-	}
-	if _, ok := s.synced.Load(job.TenantID); ok {
-		return nil
-	}
 	var known bool
 	if err := tx.QueryRow(ctx, `
 		WITH noted AS (
-			INSERT INTO ohs_core.hosted_live_sync_notes (tenant_id, raw_object_id, pull_job_id, stored_at)
-			SELECT o.tenant_id, o.id, j.id, $6::timestamptz FROM `+objects+`
+			INSERT INTO ohs_core.hosted_live_sync_notes (tenant_id, user_id, raw_object_id, pull_job_id, stored_at)
+			SELECT o.tenant_id, o.user_id, o.id, j.id, $6::timestamptz FROM `+objects+`
 			WHERE u.tenant_id = $3 AND u.id = $4 AND o.key = $5 AND `+live+`
 				AND NOT EXISTS (SELECT FROM ohs_core.hosted_live_syncs s WHERE s.tenant_id = $3))
 		SELECT EXISTS (SELECT FROM ohs_core.hosted_live_syncs s WHERE s.tenant_id = $3)`,
@@ -207,15 +230,20 @@ func (s *LiveSyncs) tick(ctx context.Context) {
 
 // open says when collection started, unless another process has. It starts
 // over when nobody has searched for a day: a project may have synced since
-// then without a trace here.
+// then without a trace here. The first syncs of that time have no event, which
+// leaves a gap.
 func (s *LiveSyncs) open(ctx context.Context) error {
 	if s.opened {
 		return nil
 	}
 	err := s.exec(ctx, settleTimeout, `
-		INSERT INTO ohs_core.hosted_live_sync_search AS s (since, searched_through) VALUES ($1, $1)
-		ON CONFLICT (only_row) DO UPDATE SET since = excluded.since, searched_through = excluded.since, marked = false
-		WHERE s.searched_through < $2`, s.started, s.started.Add(-offAfter))
+		WITH before AS (
+			SELECT searched_through FROM ohs_core.hosted_live_sync_search
+		), started AS (
+			INSERT INTO ohs_core.hosted_live_sync_search AS s (since, searched_through) VALUES ($1, $1)
+			ON CONFLICT (only_row) DO UPDATE SET since = excluded.since, searched_through = excluded.since, marked = false
+			WHERE s.searched_through < $2 RETURNING since)
+		`+insertGap+`before.searched_through, started.since FROM before, started`, s.started, s.started.Add(-offAfter))
 	s.opened = err == nil
 	return err
 }
@@ -260,6 +288,9 @@ func (s *LiveSyncs) search(ctx context.Context) (err error) {
 			return err
 		}
 	}
+	if err := s.exec(ctx, s.searchIn, noteLost, demoRefs, sandboxSlug, searchEvery.Seconds(), began); err != nil {
+		return err
+	}
 	if err := s.exec(ctx, s.searchIn, `UPDATE ohs_core.hosted_live_sync_search SET searched_through = greatest(searched_through, $1)`, began); err != nil {
 		return err
 	}
@@ -294,11 +325,12 @@ func (s *LiveSyncs) mark(ctx context.Context) (more bool, err error) {
 
 // markPrior marks those of the projects $3 that had real data before
 // collection started. The log of the ETL tells. It is pruned after some
-// months, not before the job of the object: an object that has neither was
-// processed before that. One that has a job and no log was skipped, its user
-// was not active. Nor does a pull that has not succeeded count, as far as its
-// job, kept for 30 days, tells. A batch named ahx- or mif- is an import from
-// before `ohs import` marked what it sends.
+// months, not before the job of the object: an object from before that has
+// neither was processed long ago. One from after is no earlier data, whatever
+// became of it, and one that has a job and no log was skipped, its user was not
+// active. Nor does a pull that has not succeeded count, as far as its job, kept
+// for 30 days, tells. A batch named ahx- or mif- is an import from before `ohs
+// import` marked what it sends.
 //
 // A project locked by a deletion is left out: it goes, or settling it looks
 // again.
@@ -307,13 +339,12 @@ const markPrior = `
 	SELECT t.id FROM ohs_core.tenants t
 	CROSS JOIN LATERAL (
 		SELECT FROM (
-			SELECT o.tenant_id, o.user_id, o.key, j.finished_at FROM ` + objects + `
+			SELECT o.tenant_id, o.user_id, o.key, o.created_at, j.finished_at FROM ` + objects + `
 			WHERE u.tenant_id = t.id AND ` + live + ` AND ` + unnoted + `
 				AND o.batch !~ '^(ahx|mif)-' AND coalesce(j.status, 'done') = 'done' OFFSET 0) o
 		CROSS JOIN LATERAL (SELECT ` + storedAt + ` AS at) stored
 		WHERE CASE WHEN stored.at IS NOT NULL THEN greatest(stored.at, o.finished_at) < ` + since + `
-			ELSE NOT EXISTS (SELECT FROM ohs_sync.sync_log l WHERE l.tenant_id = o.tenant_id AND l.user_id = o.user_id AND l.raw_key = o.key AND l.stage = 'etl')
-				AND NOT EXISTS (SELECT FROM ohs_sync.etl_jobs e WHERE e.tenant_id = o.tenant_id AND e.user_id = o.user_id AND e.key = o.key) END
+			ELSE o.created_at < ` + since + ` AND ` + unlogged + ` END
 		LIMIT 1) earlier
 	WHERE t.id = ANY ($3) AND NOT EXISTS (SELECT FROM ohs_core.hosted_live_syncs s WHERE s.tenant_id = t.id)
 	ORDER BY t.id
@@ -325,8 +356,8 @@ const markPrior = `
 // Objects of a pull that was given up have none, as long as it is not tried
 // again and succeeds.
 const noteMissed = `
-	INSERT INTO ohs_core.hosted_live_sync_notes (tenant_id, raw_object_id, pull_job_id, stored_at)
-	SELECT o.tenant_id, o.id, o.pull_job_id, stored.at
+	INSERT INTO ohs_core.hosted_live_sync_notes (tenant_id, user_id, raw_object_id, pull_job_id, stored_at)
+	SELECT o.tenant_id, o.user_id, o.id, o.pull_job_id, stored.at
 	FROM (
 		SELECT o.tenant_id, o.user_id, o.id, o.key, o.batch, j.id AS pull_job_id, j.status, j.finished_at FROM ` + objects + `
 		WHERE u.tenant_id = $3 AND ` + live + ` AND ` + unnoted + `
@@ -337,12 +368,21 @@ const noteMissed = `
 		WHEN o.status = 'done' THEN greatest(stored.at, o.finished_at) >= ` + since + `
 		ELSE o.status <> 'parked' END`
 
+// noteLost leaves a gap, up to $4, for the objects stored since the last search
+// that can no longer be noted: their log went before anybody looked there. That
+// takes searches that failed for as long as the log is kept.
+const noteLost = insertGap + `least(min(o.created_at), $4), $4 FROM ` + objects + `
+	WHERE o.created_at >= (SELECT greatest(since, searched_through - make_interval(secs => $3)) FROM ohs_core.hosted_live_sync_search)
+		AND ` + live + ` AND ` + unnoted + ` AND ` + unlogged + ` AND j.status IS DISTINCT FROM 'parked'
+		AND NOT EXISTS (SELECT FROM ohs_core.hosted_live_syncs s WHERE s.tenant_id = o.tenant_id)
+	HAVING count(*) > 0`
+
 // settle decides for the projects that have a note to decide on: of an
 // upload, or of a pull that is over.
 func (s *LiveSyncs) settle(ctx context.Context) error {
 	tenants, err := s.ids(ctx, `
 		SELECT DISTINCT n.tenant_id FROM ohs_core.hosted_live_sync_notes n
-		LEFT JOIN ohs_sync.pull_jobs j ON j.id = n.pull_job_id AND j.tenant_id = n.tenant_id
+		LEFT JOIN ohs_sync.pull_jobs j ON `+pullJob+`
 		WHERE j.id IS NULL OR j.status IN ('done', 'parked')`)
 	if err != nil {
 		return err
@@ -364,6 +404,18 @@ func (s *LiveSyncs) settleOne(ctx context.Context, tenant uuid.UUID) error {
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Held through every step: with the project locked for one of them and
+		// free for the next, its earlier data would be missed.
+		held, err := tx.Exec(ctx, `SELECT FROM ohs_core.tenants WHERE id = $1 FOR KEY SHARE SKIP LOCKED`, tenant)
+		if err != nil {
+			return err
+		}
+		if held.RowsAffected() == 0 {
+			// Gone, or a deletion is under way: the next time tells.
+			_, err := tx.Exec(ctx, `DELETE FROM ohs_core.hosted_live_sync_notes
+				WHERE tenant_id = $1 AND NOT EXISTS (SELECT FROM ohs_core.tenants WHERE id = $1)`, tenant)
+			return err
+		}
 		for _, step := range []struct {
 			sql  string
 			args []any
@@ -373,20 +425,24 @@ func (s *LiveSyncs) settleOne(ctx context.Context, tenant uuid.UUID) error {
 			// An earlier object may have no note yet.
 			{noteMissed, []any{demoRefs, sandboxSlug, tenant}},
 			{`INSERT INTO ohs_core.hosted_live_syncs (tenant_id, synced_at)
-				SELECT t.id, first.at FROM ohs_core.tenants t
-				CROSS JOIN LATERAL (
-					SELECT min(greatest(n.stored_at, j.finished_at)) AS at FROM ohs_core.hosted_live_sync_notes n
-					LEFT JOIN ohs_sync.pull_jobs j ON j.id = n.pull_job_id AND j.tenant_id = n.tenant_id
-					WHERE n.tenant_id = t.id AND (n.pull_job_id IS NULL OR j.status = 'done')) first
-				WHERE t.id = $1 AND first.at IS NOT NULL
-				FOR KEY SHARE OF t SKIP LOCKED
+				SELECT $1::uuid, min(greatest(n.stored_at, j.finished_at)) FROM ohs_core.hosted_live_sync_notes n
+				LEFT JOIN ohs_sync.pull_jobs j ON ` + pullJob + `
+				WHERE n.tenant_id = $1 AND (n.pull_job_id IS NULL OR j.status = 'done')
+				HAVING count(*) > 0
 				ON CONFLICT DO NOTHING`, []any{tenant}},
-			// Known now, deleted, or of a pull that was given up.
-			{`DELETE FROM ohs_core.hosted_live_sync_notes n WHERE n.tenant_id = $1 AND (
-				EXISTS (SELECT FROM ohs_core.hosted_live_syncs s WHERE s.tenant_id = $1)
-				OR NOT EXISTS (SELECT FROM ohs_core.tenants t WHERE t.id = $1)
-				OR n.pull_job_id IS NOT NULL AND NOT EXISTS (
-					SELECT FROM ohs_sync.pull_jobs j WHERE j.id = n.pull_job_id AND j.tenant_id = $1 AND j.status <> 'parked'))`, []any{tenant}},
+			// Known now, or of a pull that was given up. With the pull job
+			// deleted, and the object not, nobody can say how the pull ended:
+			// that leaves a gap.
+			{`WITH gone AS (
+					DELETE FROM ohs_core.hosted_live_sync_notes n WHERE n.tenant_id = $1 AND (
+						EXISTS (SELECT FROM ohs_core.hosted_live_syncs s WHERE s.tenant_id = $1)
+						OR n.pull_job_id IS NOT NULL AND NOT EXISTS (SELECT FROM ohs_sync.pull_jobs j WHERE ` + pullJob + ` AND j.status <> 'parked'))
+					RETURNING n.*)
+				` + insertGap + `least(min(n.stored_at), $2), $2 FROM gone n
+				JOIN ohs_sync.raw_objects o ON o.tenant_id = n.tenant_id AND o.user_id = n.user_id AND o.id = n.raw_object_id
+				WHERE n.pull_job_id IS NOT NULL AND NOT EXISTS (SELECT FROM ohs_sync.pull_jobs j WHERE ` + pullJob + `)
+					AND NOT EXISTS (SELECT FROM ohs_core.hosted_live_syncs s WHERE s.tenant_id = $1)
+				HAVING count(*) > 0`, []any{tenant, instant(s.now())}},
 		} {
 			if _, err := tx.Exec(ctx, step.sql, step.args...); err != nil {
 				return err

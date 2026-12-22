@@ -53,6 +53,9 @@ type Options struct {
 	// a savepoint, storedLockTimeout for a lock and storedTimeout for a
 	// statement. An error undoes what it wrote and nothing else.
 	Stored func(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error
+	// StoredWanted, when set, is asked before Stored. It must not use the
+	// database: false saves the round trips of the savepoint and of Stored.
+	StoredWanted func(job queue.ETLJob) bool
 }
 
 // consentRequired is the value in force now.
@@ -324,7 +327,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		if err := enqueueWebhooks(ctx, tx, sc, counts, covEntries); err != nil {
 			return nil, "", false, err
 		}
-		if opts.Stored != nil && stored > 0 {
+		if stored > 0 && opts.Stored != nil && (opts.StoredWanted == nil || opts.StoredWanted(job)) {
 			if err := tellStored(ctx, tx, job, opts.Stored); err != nil {
 				return nil, "", false, fmt.Errorf("undo the note of the stored records: %w", err)
 			}

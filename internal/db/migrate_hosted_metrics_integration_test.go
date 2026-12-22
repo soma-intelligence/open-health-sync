@@ -83,6 +83,8 @@ func TestHostedMetricsMigration(t *testing.T) {
 	for what, sql := range map[string]string{
 		"a gap that ends before it starts": `INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason)
 			VALUES (gen_random_uuid(), '2026-12-20 10:01Z', '2026-12-20 10:00Z', 'abandoned')`,
+		"a gap for an unknown reason": `INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason)
+			VALUES (gen_random_uuid(), '2026-12-20 10:00Z', '2026-12-20 10:00Z', 'late')`,
 		"an event of another day": `INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at)
 			SELECT id, 'api_read_succeeded', '2026-12-21', '2026-12-20 23:59Z' FROM ohs_core.tenants`,
 		"an event of an unknown kind": `INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at)

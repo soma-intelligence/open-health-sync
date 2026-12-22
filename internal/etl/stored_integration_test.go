@@ -99,3 +99,29 @@ func TestTellStoredLeavesTheLimitsOfTheSession(t *testing.T) {
 		require.NoError(t, tx.Rollback(ctx))
 	}
 }
+
+// A job that Options.StoredWanted turns down costs no savepoint and no call.
+func TestProcess_StoredHookOnlyWhenWanted(t *testing.T) {
+	e := newEnv(t)
+	e.register("apple_health", quantityMap)
+	at := recent()
+	var called []bool
+	for i, wanted := range []func(queue.ETLJob) bool{
+		func(queue.ETLJob) bool { return false },
+		func(job queue.ETLJob) bool { return job.TenantID == e.tenant },
+		nil,
+	} {
+		opts, was := e.opts(), false
+		opts.StoredWanted = wanted
+		opts.Stored = func(context.Context, pgx.Tx, queue.ETLJob) error {
+			was = true
+			return nil
+		}
+		job := e.upload(e.tenant, e.user, "apple_health", "heart_rate", q("heart_rate", 60, "bpm", at.Add(time.Duration(i)*time.Minute)))
+		counts, err := ProcessWith(context.Background(), e.pool, e.rs, job, opts)
+		require.NoError(t, err)
+		assert.Equal(t, 1, counts["quantity_samples"].Written)
+		called = append(called, was)
+	}
+	assert.Equal(t, []bool{false, true, true}, called)
+}

@@ -129,11 +129,15 @@ SCHEMA_BEFORE=$(psql_q 'SELECT version FROM schema_migrations') || die "schema v
 say "schema version $SCHEMA_BEFORE, $(wc -l <<<"$COUNTS_BEFORE" | tr -d ' ') tables"
 
 # A login role that reads some of the database, as the forwarder of
-# docs/observability.md does. The name needs quotes.
+# docs/observability.md does, and one whose tables it would read. The names
+# need quotes.
 FORWARDER="E2E forwarder"
+GRANTOR="E2E grantor"
 forwarder_reads() { psql_q "SELECT has_table_privilege('$FORWARDER', 'ohs_hosted.state', 'SELECT'), has_schema_privilege('$FORWARDER', 'ohs_core', 'USAGE')"; }
 psql_q "CREATE ROLE \"$FORWARDER\" LOGIN; GRANT USAGE ON SCHEMA ohs_hosted TO \"$FORWARDER\"; GRANT SELECT ON ohs_hosted.state TO \"$FORWARDER\"" ||
   die "create the forwarder's role"
+psql_q "CREATE ROLE \"$GRANTOR\"; ALTER DEFAULT PRIVILEGES FOR ROLE \"$GRANTOR\" IN SCHEMA ohs_hosted GRANT SELECT ON TABLES TO \"$FORWARDER\"" ||
+  die "create the grantor's role"
 [ "$(forwarder_reads)" = "t|f" ] || die "the forwarder's grants"
 
 step "3. backup"
@@ -178,9 +182,9 @@ else
   cat "$E2E_WORK/newer.log"; fail "restore.sh failed for another reason"
 fi
 if scripts/restore.sh --yes "$ARCHIVE" >"$E2E_WORK/roles.log" 2>&1; then
-  fail "restore.sh went on without the role the archive names"
-elif grep -q "does not have: $FORWARDER\. " "$E2E_WORK/roles.log"; then
-  ok "refused: the role is missing"
+  fail "restore.sh went on without the roles the archive names"
+elif grep -q "does not have: $FORWARDER,$GRANTOR\. " "$E2E_WORK/roles.log"; then
+  ok "refused: the roles are missing"
 else
   cat "$E2E_WORK/roles.log"; fail "restore.sh failed for another reason"
 fi
@@ -188,7 +192,7 @@ api GET /readyz none || true
 [ "$API_CODE" = "200" ] && ok "the refused restores left ohs running" || fail "/readyz -> $API_CODE after a refused restore"
 
 step "6. restore"
-psql_q "CREATE ROLE \"$FORWARDER\" LOGIN" || die "create the forwarder's role"
+psql_q "CREATE ROLE \"$FORWARDER\" LOGIN; CREATE ROLE \"$GRANTOR\"" || die "create the roles"
 t=$(date +%s)
 scripts/restore.sh --yes "$ARCHIVE" 2>"$E2E_WORK/restore.log" || { cat "$E2E_WORK/restore.log"; die "restore.sh"; }
 ok "restore.sh done in $(($(date +%s) - t)) s"

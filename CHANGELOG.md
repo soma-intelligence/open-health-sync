@@ -17,7 +17,7 @@ release may change the API, the configuration or the database schema.
   `ohs_hosted_reads_dropped_total` says what was lost, and rows go after 7 days
   ([observability.md](docs/observability.md#hosted-read-counts)). Off by default; nothing is sent. The schema
   `ohs_hosted` shows the final part of them to a process of the operator's own, under a database role that can read
-  nothing else, and takes its acknowledgement of each event
+  no other table of Open Health Sync, and takes its acknowledgement of each event
   ([observability.md](docs/observability.md#read-them-from-another-process)). Migration `0061` adds
   `ohs_core.hosted_counters`, `hosted_events`, `hosted_live_syncs`, `hosted_live_sync_notes`,
   `hosted_live_sync_search`, `hosted_runs` and `hosted_gaps`, the column `imported` of `ohs_sync.raw_objects`, and

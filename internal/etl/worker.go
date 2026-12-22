@@ -83,9 +83,10 @@ func WithRowsWritten(fn func(table string, rows int)) WorkerOption {
 }
 
 // WithStored tells fn of every object that stored records, in the transaction
-// that stored them (Options.Stored).
-func WithStored(fn func(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error) WorkerOption {
-	return func(w *Worker) { w.opts.Stored = fn }
+// that stored them (Options.Stored), unless wanted says no
+// (Options.StoredWanted). Nil is not asked, and not told.
+func WithStored(wanted func(job queue.ETLJob) bool, fn func(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error) WorkerOption {
+	return func(w *Worker) { w.opts.StoredWanted, w.opts.Stored = wanted, fn }
 }
 
 // WithVault gives every job the user's keys at its start (Options.Vault).

@@ -237,6 +237,17 @@ func TestDeleteRemovesEverythingOfTheUserOnly(t *testing.T) {
 		return n
 	}
 
+	// Nor are the notes of the hosted counts.
+	for _, u := range []user{a, b} {
+		_, err = e.pool.Exec(ctx, `INSERT INTO ohs_core.hosted_live_sync_notes (tenant_id, user_id, raw_object_id, stored_at) VALUES ($1, $2, 1, now())`, e.tenant.ID, u.id)
+		require.NoError(t, err)
+	}
+	notes := func(u user) (n int) {
+		require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FROM ohs_core.hosted_live_sync_notes WHERE tenant_id = $1 AND user_id = $2`,
+			e.tenant.ID, u.id).Scan(&n))
+		return n
+	}
+
 	beforeA, beforeB := e.rowsFor(t, a.id), e.rowsFor(t, b.id)
 	require.Equal(t, 1, beforeA["ohs_data.time_tags"], "time tags are user rows")
 	require.NotEmpty(t, beforeA["ohs_data.quantity_samples"])
@@ -278,6 +289,7 @@ func TestDeleteRemovesEverythingOfTheUserOnly(t *testing.T) {
 	assert.ErrorIs(t, err, tenant.ErrNotFound)
 	assert.Zero(t, vaultKeys(a), "the keys of the user go with the user")
 	assert.Equal(t, 1, vaultKeys(b), "the other user keeps its keys")
+	assert.Equal(t, []int{0, 1}, []int{notes(a), notes(b)})
 	var tokens int
 	require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FROM ohs_core.user_tokens WHERE user_id = $1`, a.id).Scan(&tokens))
 	assert.Zero(t, tokens)
