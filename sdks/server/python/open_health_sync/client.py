@@ -1036,6 +1036,7 @@ class OpenHealthSync:
         user_id: str,
         *,
         code: Optional[str] = None,
+        analyte: Optional[str] = None,
         report: Optional[str] = None,
         start: Optional[str] = None,
         end: Optional[str] = None,
@@ -1051,6 +1052,8 @@ class OpenHealthSync:
 
         Args:
             code: A LOINC code (2093-3), or the source's own code for a result without one.
+            analyte: The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the
+                results of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.
             report: The source's report id.
             start: Inclusive lower bound, RFC 3339 or YYYY-MM-DD.
             end: Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.
@@ -1061,6 +1064,7 @@ class OpenHealthSync:
             f"/v1/users/{_path(user_id)}/labs",
             query={
                 "code": code,
+                "analyte": analyte,
                 "report": report,
                 "start": start,
                 "end": end,
@@ -1074,6 +1078,7 @@ class OpenHealthSync:
         user_id: str,
         *,
         code: Optional[str] = None,
+        analyte: Optional[str] = None,
         report: Optional[str] = None,
         start: Optional[str] = None,
         end: Optional[str] = None,
@@ -1084,6 +1089,7 @@ class OpenHealthSync:
             lambda cursor: self.list_labs(
                 user_id,
                 code=code,
+                analyte=analyte,
                 report=report,
                 start=start,
                 end=end,

@@ -50,8 +50,9 @@ type listArgs struct {
 
 type labArgs struct {
 	userArgs
-	Code   string `json:"code,omitempty" jsonschema:"only the results of this LOINC code (2345-7) or this source code"`
-	Report string `json:"report,omitempty" jsonschema:"only the results of this report id"`
+	Code    string `json:"code,omitempty" jsonschema:"only the results of this LOINC code (2345-7) or this source code"`
+	Analyte string `json:"analyte,omitempty" jsonschema:"only the results of this analyte (apob, hba1c), whatever the LOINC code"`
+	Report  string `json:"report,omitempty" jsonschema:"only the results of this report id"`
 	windowArgs
 	pageArgs
 }
@@ -215,11 +216,12 @@ func addTools(s *sdk.Server, t *tools) {
 			return listTool(ctx, t, a.userArgs, read.Query{}, a.windowArgs, a.pageArgs, read.Nutrition)
 		})
 	add(s, "get_lab_results", "Lab results, by collection time, oldest first: test code (LOINC when the lab gave one), "+
-		"the value as sent with its unit (or a text or coded result), the normalized value for the few analytes with an exact "+
-		"conversion, reference range, interpretation flag (H, L, N, A, HH, LL, AA; critical for the last three), status, "+
-		"specimen, issued time, lab and report id. Values come from the lab as sent: this server does not interpret them.",
+		"the analyte (analyte key and analyte_name, for the codes of the catalog), the value as sent with its unit (or a text or "+
+		"coded result), the normalized value for the analytes and units with an exact conversion, reference range, "+
+		"interpretation flag (H, L, N, A, HH, LL, AA; critical for the last three), status, specimen, "+
+		"issued time, lab and report id. Values come from the lab as sent: this server does not interpret them.",
 		func(ctx context.Context, a labArgs) (any, error) {
-			f := read.LabFilter{Code: a.Code, Report: a.Report}
+			f := read.LabFilter{Code: a.Code, Analyte: a.Analyte, Report: a.Report}
 			return listTool(ctx, t, a.userArgs, read.Query{}, a.windowArgs, a.pageArgs,
 				func(ctx context.Context, db read.Querier, tenantID, userID uuid.UUID, q read.Query) (read.Page[read.LabResult], error) {
 					return read.Labs(ctx, db, tenantID, userID, q, f)

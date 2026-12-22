@@ -220,7 +220,7 @@ func TestInputSchemas(t *testing.T) {
 	assert.ElementsMatch(t, []string{"user_id", "session_id", "start", "end", "view", "cursor", "limit"}, keys(got["get_sleep"].Properties))
 	assert.ElementsMatch(t, []string{"user_id", "start", "end", "view", "cursor", "limit"}, keys(got["get_daily"].Properties))
 	assert.ElementsMatch(t, []string{"user_id", "start", "end", "cursor", "limit"}, keys(got["get_nutrition"].Properties))
-	assert.ElementsMatch(t, []string{"user_id", "code", "report", "start", "end", "cursor", "limit"}, keys(got["get_lab_results"].Properties))
+	assert.ElementsMatch(t, []string{"user_id", "code", "analyte", "report", "start", "end", "cursor", "limit"}, keys(got["get_lab_results"].Properties))
 	assert.ElementsMatch(t, []string{"cursor", "limit"}, keys(got["list_users"].Properties))
 	assert.Empty(t, got["list_quantity_types"].Properties)
 	assert.ElementsMatch(t, []string{"user_id"}, keys(got["list_connections"].Properties))

@@ -2785,6 +2785,12 @@
                   "disabled": true
                 },
                 {
+                  "key": "analyte",
+                  "value": "apob",
+                  "description": "The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the\nresults of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.",
+                  "disabled": true
+                },
+                {
                   "key": "report",
                   "value": "",
                   "description": "The source's report id.",

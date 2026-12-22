@@ -25,6 +25,13 @@ release may change the API, the configuration or the database schema.
   and `heart_health` instead of `spo2Daily`, the names of Oura's OpenAPI document 1.44. People connected before
   must connect again to give the cardiovascular age scope, and nothing changes for that figure until they do. They
   may need to connect again for SpO2 too: nobody has checked whether Oura still honours an old `spo2Daily` grant.
+- Lab results know 90 analytes ([labs.md](docs/labs.md#unit-normalization)): a catalog of keys, display names,
+  LOINC codes and canonical units. Each lab result gains `analyte` and `analyte_name` (null for a code outside the
+  catalog and for a source's own code), also in the `labs` CSV and Parquet exports and in the SDKs. Results stored
+  before the catalog have `normalized_value` and `normalized_unit` computed when they are read, from the value and
+  unit as sent; a stored value is returned as stored. `GET /v1/users/{id}/labs` and the MCP tool `get_lab_results`
+  take `analyte=<key>` (`analyte=cholesterol_total` finds every LOINC code of the analyte); an unknown key is a 400.
+  FHIR output does not change.
 - Device scores: Garmin stress level and Body Battery (`garmin_stress_level`, `garmin_body_battery`), Xiaomi stress
   (`xiaomi_stress_level`), Ultrahuman recovery, movement and metabolic scores (`ultrahuman_recovery_index`,
   `ultrahuman_movement_index`, `ultrahuman_metabolic_score`) and Oura's `breathing_disturbance_index` (a new
@@ -393,6 +400,16 @@ release may change the API, the configuration or the database schema.
   staying silent for the whole run.
 - The console's script and styles are sent gzipped to a browser that takes it: 197 kB instead of
   549 kB on the first load.
+- Lab results are listed on a Postgres whose collation is a language's (`en_US.UTF-8`, the default of
+  many servers). They were stored, but `labs`, the FHIR reads and the exports answered none of them.
+  The database of the shipped compose files was not affected.
+- A page of `samples` in the merged view (the default) no longer looks up a better ranked record once
+  per record it lists. It reads the page as `view=all` does, with the few records around it, and
+  decides in memory with the code of the exports. On 120 days of demo data from six sources, a page of
+  1,000 step counts went from 1.9 s to 19 ms and one of heart rate from 209 ms to 12 ms (medians, on
+  a loaded laptop). The records and the cursors are the same, with one exception: a record longer than
+  its metric allows for (a night long average of a reading) is now compared with every record it
+  spans, as in the exports, not only with those near its page.
 
 - Garmin: the day's average and maximum stress level are no longer copied into the metadata of the daily
   summary and of the day's steps, distance, energy, floors and resting heart rate samples. A person who

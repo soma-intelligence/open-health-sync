@@ -334,7 +334,7 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 | `menstrual-cycles` | `start`, `end` (compared as dates, on the cycle's start) | `start_date` |
 | `ecg` | `start`, `end`, `order` | `start_date`, metadata only ([ECG recordings](#ecg-recordings)) |
 | `ecg/{ecg_id}` | none | one recording with its samples, not paged |
-| `labs` | `code`, `report`, `start`, `end` | `collected_at` ([lab results](#lab-results)) |
+| `labs` | `code`, `analyte`, `report`, `start`, `end` | `collected_at` ([lab results](#lab-results)) |
 | `labs/reports/{report_id}` | none | one lab report with its results, not paged |
 | `coverage` | `provider`, `start`, `end` | not paged |
 
@@ -645,7 +645,7 @@ curl -s "$OHS/v1/users/$USER_ID/samples?type=reported_feeling" -H "Authorization
 `upload`) takes lab results as FHIR R4 (a Bundle, a DiagnosticReport or an Observation of
 category laboratory) or as a simple JSON form, and answers 202. Each result is stored once per
 `id`: an amended copy replaces it, the latest upload wins. `GET /v1/users/{id}/labs` lists
-them (filters `code`, `report`, `start`, `end`), `GET /v1/users/{id}/labs/reports/{report_id}`
+them (filters `code`, `analyte`, `report`, `start`, `end`), `GET /v1/users/{id}/labs/reports/{report_id}`
 reads one report, and FHIR serves them as Observations of category `laboratory` and
 DiagnosticReports. Mapping, unit normalization and amendments: [labs.md](labs.md).
 
@@ -654,6 +654,7 @@ curl -s -X POST $OHS/v1/users/$USER_ID/labs -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{"reports":[{"id":"r1","collected_at":"2026-03-04T07:30:00Z","results":[{"id":"r1-glu","loinc":"2345-7","value":5.4,"unit":"mmol/L"}]}]}'
 curl -s "$OHS/v1/users/$USER_ID/labs?code=2345-7" -H "Authorization: Bearer $KEY"
+curl -s "$OHS/v1/users/$USER_ID/labs?analyte=glucose" -H "Authorization: Bearer $KEY"
 ```
 
 ## Share links

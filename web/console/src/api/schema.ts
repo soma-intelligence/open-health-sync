@@ -6058,13 +6058,23 @@ export interface components {
             source_code: string | null;
             source_system: string | null;
             display: string | null;
+            /**
+             * @description The key of the catalog analyte of the LOINC code (`cholesterol_total`); null for a code outside the catalog and for a source's own code (docs/labs.md).
+             * @example cholesterol_total
+             */
+            analyte: string | null;
+            /**
+             * @description The display name of that analyte.
+             * @example Total cholesterol
+             */
+            analyte_name: string | null;
             value: number | null;
             unit: string | null;
             comparator: string | null;
             value_string: string | null;
             value_code: string | null;
             value_system: string | null;
-            /** @description The value in `normalized_unit`, only for the analytes and units of the normalization table (docs/labs.md). */
+            /** @description The value in `normalized_unit`, only for the analytes and units of the catalog (docs/labs.md). A result stored before the catalog grew has it computed on read. */
             normalized_value: number | null;
             normalized_unit: string | null;
             reference_low: number | null;
@@ -8064,6 +8074,10 @@ export interface operations {
             query?: {
                 /** @description A LOINC code (2093-3), or the source's own code for a result without one. */
                 code?: string;
+                /** @description The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the
+                 *     results of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.
+                 *      */
+                analyte?: string;
                 /** @description The source's report id. */
                 report?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
