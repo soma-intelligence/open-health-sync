@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,14 +148,29 @@ func testGrants(f, reader *fixture) {
 		require.Equal(f, "42501", pgErr.Code, "%s: %v", sql, err)
 	}
 	type name struct{ Name string }
-	// Every table and view of the instance but the four.
-	var others int
-	for _, table := range all[name](f, `SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname LIKE 'ohs%'
-		UNION ALL SELECT format('%I.%I', schemaname, viewname) FROM pg_views WHERE schemaname LIKE 'ohs%' AND schemaname <> 'ohs_hosted'`) {
-		others++
-		refused(`SELECT FROM ` + table.Name + ` LIMIT 0`)
+	type relation struct{ Schema, Name string }
+	// Every table and view of the instance but the four, whatever its schema:
+	// TimescaleDB keeps the samples in _timescaledb_internal, where everybody
+	// may look, also once they are compressed. What the extensions brought
+	// with them is theirs to grant.
+	f.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, start_date, content_hash, external_id)
+		SELECT gen_random_uuid(), gen_random_uuid(), 'synthetic', 'steps', $1::timestamptz - n * interval '1 year', 'synthetic', 'synthetic' FROM generate_series(1, 2) n`, morning)
+	f.exec(`SELECT compress_chunk((SELECT min(c::text) FROM show_chunks('ohs_data.quantity_samples') c)::regclass)`)
+	seen := map[string]int{}
+	for _, r := range all[relation](f, `SELECT n.nspname::text, c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('ohs_hosted', 'pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_t%'
+			AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')`) {
+		seen[r.Schema]++
+		if r.Schema == "_timescaledb_internal" && strings.Contains(r.Name, "compress") {
+			seen["compressed samples"]++
+		}
+		refused(`SELECT FROM ` + pgx.Identifier{r.Schema, r.Name}.Sanitize() + ` LIMIT 0`)
 	}
-	require.Greater(f, others, 20)
+	require.Greater(f, seen["ohs_core"], 20)
+	for _, some := range []string{"ohs_sync", "ohs_data", "public", "_timescaledb_internal", "compressed samples"} {
+		require.Positive(f, seen[some], some)
+	}
+	require.Empty(f, all[name](f, `SELECT nspname::text FROM pg_namespace WHERE has_schema_privilege($1, oid, 'CREATE')`, reader.pool.Config().ConnConfig.User))
 	require.Empty(f, all[name](f, `SELECT nspname::text FROM pg_namespace WHERE nspname LIKE 'ohs%' AND nspname <> 'ohs_hosted'
 		AND (has_schema_privilege($1, oid, 'USAGE') OR has_schema_privilege($1, oid, 'CREATE'))`, reader.pool.Config().ConnConfig.User))
 	refused(`UPDATE ohs_core.hosted_events SET acknowledged_at = now()`)

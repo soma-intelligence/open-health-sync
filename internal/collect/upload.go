@@ -62,6 +62,10 @@ const (
 	HeaderDay   = "X-OHS-Day"
 	HeaderBatch = "X-OHS-Batch"
 	HeaderPart  = "X-OHS-Part"
+	// HeaderImport is optional: "true" is what `ohs import` says of its parts,
+	// that an operator sends them and not the project's app. It only keeps
+	// them from being taken for a live sync (internal/hostedmetrics).
+	HeaderImport = "X-OHS-Import"
 )
 
 // maxPart bounds X-OHS-Part. A batch of a million parts is not an upload.
@@ -147,6 +151,7 @@ type uploadReq struct {
 	day          time.Time
 	batch        string
 	part         int
+	imported     bool
 }
 
 func (h *uploadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +317,13 @@ func parseHeaders(hd http.Header) (uploadReq, string) {
 		return q, headerMsg(HeaderPart, fmt.Sprintf("an integer from 0 to %d", maxPart))
 	}
 	q.part = part
+	switch hd.Get(HeaderImport) {
+	case "true":
+		q.imported = true
+	case "", "false":
+	default:
+		return q, headerMsg(HeaderImport, "true or false")
+	}
 	return q, ""
 }
 
@@ -429,6 +441,7 @@ func (h *uploadHandler) store(ctx context.Context, q uploadReq, body []byte) (Up
 	inserted, err := registerRaw(ctx, h.d.Pool, rawObject{
 		tenant: q.tenant, user: q.user, provider: h.provider, key: key, hash: hash, size: size,
 		batch: q.batch, part: q.part, dataType: q.dataType, tier: queue.TierHighFreq,
+		imported: q.imported,
 	})
 	if errors.Is(err, errInactive) || errors.Is(err, errErasing) {
 		// The user, or their data from this provider, started being deleted

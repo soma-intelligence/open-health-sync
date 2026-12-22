@@ -45,6 +45,26 @@ func TestParseHeaders(t *testing.T) {
 	assert.Contains(t, msg, HeaderBatch)
 }
 
+func TestParseHeadersImport(t *testing.T) {
+	hd := http.Header{}
+	hd.Set(HeaderType, "Steps")
+	hd.Set(HeaderDay, "2026-01-10")
+	hd.Set(HeaderBatch, "ahx-looks-like-an-import")
+	hd.Set(HeaderPart, "0")
+	q, msg := parseHeaders(hd)
+	require.Empty(t, msg, "optional")
+	assert.False(t, q.imported)
+	for value, want := range map[string]bool{"true": true, "false": false} {
+		hd.Set(HeaderImport, value)
+		q, msg = parseHeaders(hd)
+		require.Empty(t, msg)
+		assert.Equal(t, want, q.imported)
+	}
+	hd.Set(HeaderImport, "yes")
+	_, msg = parseHeaders(hd)
+	assert.Contains(t, msg, HeaderImport)
+}
+
 func gzipOf(t *testing.T, b []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer

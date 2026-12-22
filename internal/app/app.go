@@ -288,18 +288,6 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		}
 	}
 
-	// The projects that had real data before their live syncs were counted are
-	// marked before a worker stores anything. Nil is off.
-	var liveSyncs *hostedmetrics.LiveSyncs
-	if cfg.Roles["etl"] {
-		if liveSyncs, err = hostedmetrics.NewLiveSyncs(ctx, pool, cfg.HostedReadMetrics); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return fmt.Errorf("OHS_HOSTED_READ_METRICS: marking the projects that have data: %w", err)
-		}
-	}
-
 	// Events are written for the event stream unless it is off
 	// (OHS_STREAM_MAX=0), by every role that produces them.
 	webhook.SetStreamRecording(cfg.StreamMax >= 0)
@@ -384,6 +372,10 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		// Zero (a Config not built by Load) means the queue's default.
 		q.PerUser = cfg.ETLJobsPerUser
 		q.Hooks = etlHooks(loops, workerMetrics, cmp.Or(opts.jobLimit, jobBusyLimit))
+		// The first live syncs of a hosted instance (OHS_HOSTED_READ_METRICS),
+		// nil when off.
+		liveSyncs := hostedmetrics.NewLiveSyncs(pool, cfg.HostedReadMetrics)
+		goRole("live syncs", func() error { liveSyncs.Run(ctx); return nil })
 		for _, tier := range []string{queue.TierStandard, queue.TierHighFreq} {
 			w := etl.NewWorkerWith(pool, raw, q, tier, etlConcurrency(cfg), etl.WithShutdownGrace(opts.grace),
 				etl.WithConsentRequiredFunc(live.ConsentRequired), etl.WithVault(keyVault),

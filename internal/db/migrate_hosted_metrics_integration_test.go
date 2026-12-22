@@ -13,7 +13,8 @@ import (
 )
 
 // Migration 0061 adds the tables of the hosted counts, the ohs_hosted schema
-// over them and nothing else: no role, and no privilege for PUBLIC. Deleting a
+// over them, the mark of an import on the raw objects and nothing else: no
+// role, and no privilege for PUBLIC. Deleting a
 // tenant takes its events and leaves the counters, and down then up again
 // works on tables that hold rows.
 func TestHostedMetricsMigration(t *testing.T) {
@@ -35,7 +36,9 @@ func TestHostedMetricsMigration(t *testing.T) {
 		rows, err := pool.Query(ctx, `SELECT format('%s.%s', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 				WHERE c.relkind IN ('r', 'v') AND (n.nspname = 'ohs_hosted' OR n.nspname = 'ohs_core' AND c.relname LIKE 'hosted%')
 			UNION ALL SELECT p.oid::regprocedure::text FROM pg_proc p WHERE p.pronamespace = to_regnamespace('ohs_hosted')
-			UNION ALL SELECT nspname FROM pg_namespace WHERE nspname = 'ohs_hosted'`)
+			UNION ALL SELECT nspname FROM pg_namespace WHERE nspname = 'ohs_hosted'
+			UNION ALL SELECT format('raw_objects.%s', attname) FROM pg_attribute
+				WHERE attrelid = 'ohs_sync.raw_objects'::regclass AND attname = 'imported' AND NOT attisdropped`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,8 +50,8 @@ func TestHostedMetricsMigration(t *testing.T) {
 		return names
 	}
 	want := []string{"ohs_core.hosted_counters", "ohs_core.hosted_events", "ohs_core.hosted_gaps",
-		"ohs_core.hosted_live_syncs", "ohs_core.hosted_runs", "ohs_hosted", "ohs_hosted.acknowledge(uuid[])",
-		"ohs_hosted.counters", "ohs_hosted.events", "ohs_hosted.gaps", "ohs_hosted.state"}
+		"ohs_core.hosted_live_sync_notes", "ohs_core.hosted_live_sync_search", "ohs_core.hosted_live_syncs", "ohs_core.hosted_runs", "ohs_hosted", "ohs_hosted.acknowledge(uuid[])",
+		"ohs_hosted.counters", "ohs_hosted.events", "ohs_hosted.gaps", "ohs_hosted.state", "raw_objects.imported"}
 	if got := objects(); !slices.Equal(got, want) {
 		t.Fatalf("objects %v, want %v", got, want)
 	}

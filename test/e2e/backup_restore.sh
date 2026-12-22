@@ -13,7 +13,8 @@
 #      secret in their output;
 #   4. destroy the stack with its volumes (`down -v`), start it empty;
 #   5. scripts/restore.sh refuses an archive whose schema version is newer
-#      than the image, and changes nothing;
+#      than the image, and one that grants rights to a role this server does
+#      not have, and changes nothing;
 #   6. scripts/restore.sh --yes; the same tenant key works, every recorded value
 #      comes back, the raw files are back byte for byte, and a re-sent part is
 #      still answered as a duplicate.
@@ -127,6 +128,14 @@ grep -q '^65532 ' <<<"$RAW_BEFORE" && ok "raw files owned by the server's user" 
 SCHEMA_BEFORE=$(psql_q 'SELECT version FROM schema_migrations') || die "schema version"
 say "schema version $SCHEMA_BEFORE, $(wc -l <<<"$COUNTS_BEFORE" | tr -d ' ') tables"
 
+# A login role that reads some of the database, as the forwarder of
+# docs/observability.md does. The name needs quotes.
+FORWARDER="E2E forwarder"
+forwarder_reads() { psql_q "SELECT has_table_privilege('$FORWARDER', 'ohs_hosted.state', 'SELECT'), has_schema_privilege('$FORWARDER', 'ohs_core', 'USAGE')"; }
+psql_q "CREATE ROLE \"$FORWARDER\" LOGIN; GRANT USAGE ON SCHEMA ohs_hosted TO \"$FORWARDER\"; GRANT SELECT ON ohs_hosted.state TO \"$FORWARDER\"" ||
+  die "create the forwarder's role"
+[ "$(forwarder_reads)" = "t|f" ] || die "the forwarder's grants"
+
 step "3. backup"
 t=$(date +%s)
 ARCHIVE=$(scripts/backup.sh 2>"$E2E_WORK/backup.log") || { cat "$E2E_WORK/backup.log"; die "backup.sh"; }
@@ -156,7 +165,7 @@ api GET "/v1/users/$USER_ID/coverage" "$KEY" || true
 [ "$API_CODE" = "401" ] && ok "empty stack: the old key is refused (401)" || fail "empty stack answered $API_CODE"
 [ -z "$(raw_files)" ] && ok "empty stack: no raw file" || fail "empty stack has raw files"
 
-step "5. restore refuses an archive newer than the image"
+step "5. restore refuses an archive newer than the image, or without its roles"
 mkdir -p "$E2E_WORK/newer"
 tar -C "$E2E_WORK/newer" -xf "$ARCHIVE"
 sed -i 's/^migration_version=.*/migration_version=99999/' "$E2E_WORK/newer/manifest.txt"
@@ -168,10 +177,18 @@ elif grep -q 'newer than this ohs image' "$E2E_WORK/newer.log"; then
 else
   cat "$E2E_WORK/newer.log"; fail "restore.sh failed for another reason"
 fi
+if scripts/restore.sh --yes "$ARCHIVE" >"$E2E_WORK/roles.log" 2>&1; then
+  fail "restore.sh went on without the role the archive names"
+elif grep -q "does not have: $FORWARDER\. " "$E2E_WORK/roles.log"; then
+  ok "refused: the role is missing"
+else
+  cat "$E2E_WORK/roles.log"; fail "restore.sh failed for another reason"
+fi
 api GET /readyz none || true
-[ "$API_CODE" = "200" ] && ok "the refused restore left ohs running" || fail "/readyz -> $API_CODE after a refused restore"
+[ "$API_CODE" = "200" ] && ok "the refused restores left ohs running" || fail "/readyz -> $API_CODE after a refused restore"
 
 step "6. restore"
+psql_q "CREATE ROLE \"$FORWARDER\" LOGIN" || die "create the forwarder's role"
 t=$(date +%s)
 scripts/restore.sh --yes "$ARCHIVE" 2>"$E2E_WORK/restore.log" || { cat "$E2E_WORK/restore.log"; die "restore.sh"; }
 ok "restore.sh done in $(($(date +%s) - t)) s"
@@ -179,6 +196,7 @@ if grep -qF -e "$ENC_KEY" -e "$KEY" "$E2E_WORK/restore.log"; then fail "a secret
 api GET /readyz none || true
 [ "$API_CODE" = "200" ] && ok "/readyz 200" || fail "/readyz -> $API_CODE $API_BODY"
 check "schema version" "$(psql_q 'SELECT version FROM schema_migrations')" "$SCHEMA_BEFORE"
+[ "$(forwarder_reads)" = "t|f" ] && ok "the forwarder's grants are back" || fail "the forwarder reads $(forwarder_reads)"
 # Counted before the reads below: every authenticated read adds an audit event.
 same "row count of every table" "$(table_counts)" "$COUNTS_BEFORE"
 same "API reads with the old tenant key" "$(api_reads "$KEY" "$USER_ID")" "$READS_BEFORE"

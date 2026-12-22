@@ -2730,6 +2730,7 @@ paths:
           in: header
           required: true
           schema: { type: integer, minimum: 0, maximum: 1000000 }
+        - $ref: "#/components/parameters/IngestImport"
       requestBody:
         required: true
         content:
@@ -2812,6 +2813,7 @@ paths:
           in: header
           required: true
           schema: { type: integer, minimum: 0, maximum: 1000000 }
+        - $ref: "#/components/parameters/IngestImport"
       requestBody:
         required: true
         content:
@@ -2886,6 +2888,7 @@ paths:
           in: header
           required: true
           schema: { type: integer, minimum: 0, maximum: 1000000 }
+        - $ref: "#/components/parameters/IngestImport"
       requestBody:
         required: true
         content:
@@ -2966,6 +2969,7 @@ paths:
           in: header
           required: true
           schema: { type: integer, minimum: 0, maximum: 1000000 }
+        - $ref: "#/components/parameters/IngestImport"
       requestBody:
         required: true
         content:
@@ -3048,6 +3052,7 @@ paths:
           in: header
           required: true
           schema: { type: integer, minimum: 0, maximum: 1000000 }
+        - $ref: "#/components/parameters/IngestImport"
       requestBody:
         required: true
         content:
@@ -5996,6 +6001,14 @@ components:
       required: true
       description: The `csrf_token` of the console session, from the last sign in or `GET /console/session`.
       schema: { type: string }
+    IngestImport:
+      name: X-OHS-Import
+      in: header
+      description: |
+        `true` says that an operator imports data with this part, as `ohs import` does, and not
+        the project's app. The part is stored and processed the same way, but does not count as
+        a live sync of the project (docs/observability.md, "Hosted read counts").
+      schema: { type: boolean, default: false }
     StreamTypes:
       name: types
       in: query

@@ -22,15 +22,41 @@ CREATE TABLE ohs_core.hosted_events (
     UNIQUE (tenant_id, kind, day)
 );
 
--- The projects that have synced, kept as long as they exist. The etl process that stores the first
--- records of a real source writes the row in the same transaction. synced_at is that instant until
--- the next flush of an api process puts it in hosted_events, then NULL. It is NULL from the start
--- for a project that had real data before collection started: it never has the event.
+-- The projects that have synced, kept as long as they exist. synced_at is when their first live
+-- sync succeeded, until the next flush of an api process puts it in hosted_events, then NULL. It
+-- is NULL from the start for a project that had real data before collection started: it never has
+-- the event.
 CREATE TABLE ohs_core.hosted_live_syncs (
     tenant_id uuid        PRIMARY KEY REFERENCES ohs_core.tenants (id) ON DELETE CASCADE,
     synced_at timestamptz
 );
 CREATE INDEX hosted_live_syncs_waiting ON ohs_core.hosted_live_syncs (tenant_id) WHERE synced_at IS NOT NULL;
+
+-- The raw objects of real sources that stored records for a project that has no row above yet: the
+-- etl process writes one with the records. The etl processes turn them into that row a few seconds
+-- later, those of a pull once the pull has succeeded, and delete them. No key, unique index or
+-- constraint: the write of health data that adds a row must not wait for another transaction.
+CREATE TABLE ohs_core.hosted_live_sync_notes (
+    tenant_id     uuid        NOT NULL,
+    raw_object_id bigint      NOT NULL,
+    pull_job_id   bigint,
+    stored_at     timestamptz NOT NULL
+);
+CREATE INDEX hosted_live_sync_notes_object ON ohs_core.hosted_live_sync_notes (tenant_id, raw_object_id);
+
+-- One row, from the first etl process that notes live syncs. Real data stored before since is from
+-- before collection. marked says that every project that had some is in hosted_live_syncs, and
+-- everything stored before searched_through without a note was looked for.
+CREATE TABLE ohs_core.hosted_live_sync_search (
+    only_row         boolean     PRIMARY KEY DEFAULT true CHECK (only_row),
+    since            timestamptz NOT NULL,
+    marked           boolean     NOT NULL DEFAULT false,
+    searched_through timestamptz NOT NULL
+);
+
+-- What `ohs import` sent, by its own word (X-OHS-Import): an operator who moves files in, not a
+-- source that syncs.
+ALTER TABLE ohs_sync.raw_objects ADD COLUMN imported boolean NOT NULL DEFAULT false;
 
 -- Totals of a UTC day, which only grow. tenant_id is the nil UUID for a request whose caller
 -- was not identified. It references nothing: the total of a day must not fall when a tenant
@@ -61,15 +87,17 @@ CREATE TABLE ohs_core.hosted_runs (
 
 -- What was lost, and between which instants, both included. abandoned: a process went without
 -- closing its run. cut_off: it was still there, but the database had closed or forgotten its
--- run. dropped: more distinct counts than it holds in memory. expired: events deleted after 7
--- days that no forwarder had acknowledged, one row for each day that had any; run_id is the run
--- that deleted them. dropped is how many reads or events were lost, NULL when nobody can know.
+-- run. dropped: more distinct counts than it holds in memory. late: the instant of a first live
+-- sync that was stored after the watermark had passed it; run_id is the run that stored it.
+-- expired: events deleted after 7 days that no forwarder had acknowledged, one row for each day
+-- that had any; run_id is the run that deleted them. dropped is how many reads or events were
+-- lost, NULL when nobody can know.
 CREATE TABLE ohs_core.hosted_gaps (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id      uuid        NOT NULL,
     gap_from    timestamptz NOT NULL,
     gap_through timestamptz NOT NULL,
-    reason      text        NOT NULL CHECK (reason IN ('abandoned', 'cut_off', 'dropped', 'expired')),
+    reason      text        NOT NULL CHECK (reason IN ('abandoned', 'cut_off', 'dropped', 'late', 'expired')),
     dropped     bigint      CHECK (dropped >= 0),
     CHECK (gap_from <= gap_through)
 );

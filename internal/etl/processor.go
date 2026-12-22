@@ -49,8 +49,9 @@ type Options struct {
 	Vault *vault.Vault
 	// Stored, when set, is called in the write transaction of an object that
 	// stored at least one record it holds, as the last thing before the
-	// commit: not for one that held nothing new, or only deletions. An error
-	// rolls the write back and fails the job, which the queue tries again.
+	// commit: not for one that held nothing new, or only deletions. It gets
+	// a savepoint, storedLockTimeout for a lock and storedTimeout for a
+	// statement. An error undoes what it wrote and nothing else.
 	Stored func(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error
 }
 
@@ -324,8 +325,8 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 			return nil, "", false, err
 		}
 		if opts.Stored != nil && stored > 0 {
-			if err := opts.Stored(ctx, tx, job); err != nil {
-				return nil, "", false, fmt.Errorf("note the stored records: %w", err)
+			if err := tellStored(ctx, tx, job, opts.Stored); err != nil {
+				return nil, "", false, fmt.Errorf("undo the note of the stored records: %w", err)
 			}
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -371,6 +372,33 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		"chunked", plan.spilled,
 		"duration_ms", time.Since(start).Milliseconds())
 	return counts, nil
+}
+
+// What Options.Stored may wait for: it runs while the write holds its locks.
+const (
+	storedLockTimeout = "100ms"
+	storedTimeout     = "2s"
+)
+
+// tellStored calls fn in a savepoint of tx. It returns an error only when tx
+// itself is lost.
+func tellStored(ctx context.Context, tx pgx.Tx, job queue.ETLJob, fn func(context.Context, pgx.Tx, queue.ETLJob) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = sp.Exec(ctx, `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`, storedLockTimeout, storedTimeout)
+	if err == nil {
+		err = fn(ctx, sp, job)
+	}
+	if err == nil {
+		// The commit has no such limit.
+		_, err = sp.Exec(ctx, `SET LOCAL lock_timeout TO DEFAULT; SET LOCAL statement_timeout TO DEFAULT`)
+	}
+	if err != nil {
+		return sp.Rollback(ctx)
+	}
+	return sp.Commit(ctx)
 }
 
 // mapRecord calls the connector, turning a panic into a mapping error so one

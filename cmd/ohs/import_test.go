@@ -10,14 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/soma-intelligence/open-health-sync/connectors/applehealth/export"
-	mifitness "github.com/soma-intelligence/open-health-sync/connectors/xiaomi/export"
-	"github.com/soma-intelligence/open-health-sync/internal/hostedmetrics"
 )
 
 // fixtureXML is the invented export of the converter's tests.
@@ -241,15 +236,32 @@ func TestImportMiFitnessDryRunAndUsage(t *testing.T) {
 	}
 }
 
-// The first live sync of a project is told apart from an import by the name of
-// the batch alone (internal/hostedmetrics): a new prefix has to be known there.
-func TestImportBatchesAreNoLiveSync(t *testing.T) {
-	imported := regexp.MustCompile(hostedmetrics.ImportBatch)
-	for _, batch := range []string{
-		export.BatchID("", 0, export.Options{}), new(mifitness.Export).BatchID(mifitness.Options{}), filesBatchPrefix,
-	} {
-		if !imported.MatchString(batch) {
-			t.Errorf("batch %q would pass for a live sync", batch)
+// An operator's import is no live sync of the project's app, and the server
+// only knows by the mark on each part.
+func TestImportsMarkWhatTheySend(t *testing.T) {
+	var mu sync.Mutex
+	sent, unmarked := map[string]int{}, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		sent[r.URL.Path]++
+		if r.Header.Get("X-OHS-Import") != "true" {
+			unmarked++
 		}
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"duplicate": false})
+	}))
+	t.Cleanup(srv.Close)
+	for _, args := range [][]string{
+		{"apple-health", fixtureXML}, {"apple-health", fixtureXML, "--batch", "my-batch"},
+		{"mi-fitness", fixtureMiFitness}, {"files", activityExport(t)},
+	} {
+		var out bytes.Buffer
+		if err := run(append(append([]string{"import"}, args...), "--url", srv.URL, "--token", "ohs_ut_cli_test"), &out); err != nil {
+			t.Fatalf("%v: %v\n%s", args[0], err, out.String())
+		}
+	}
+	if len(sent) != 3 || unmarked != 0 {
+		t.Errorf("%d parts without the mark, of %v", unmarked, sent)
 	}
 }

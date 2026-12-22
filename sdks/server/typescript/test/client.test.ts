@@ -156,10 +156,12 @@ test("an upload sends its headers and the raw bytes", async () => {
     ohsDay: "2026-01-01",
     ohsBatch: "b1",
     ohsPart: 0,
+    ohsImport: true,
   });
   assert.equal(res.duplicate, false);
   assert.equal(seen[0]?.headers["content-type"], "application/gzip");
   assert.equal(seen[0]?.headers["x-ohs-part"], "0");
+  assert.equal(seen[0]?.headers["x-ohs-import"], "true");
   assert.equal(seen[0]?.headers["x-ohs-type"], "HKQuantityTypeIdentifierHeartRate");
   assert.deepEqual([...(seen[0]?.body ?? [])], [0x1f, 0x8b, 0x08]);
 });
