@@ -257,9 +257,38 @@ func TestMapUserMetricsAndSkinTemp(t *testing.T) {
 	assert.Equal(t, "celsius", st[0].Unit)
 }
 
-func TestMap_RawOnlyUnknownAndMalformed(t *testing.T) {
-	assert.True(t, func() bool { r := mapFixture(t, DataTypeStressDetails); return r.IsEmpty() }(), "stress stays raw")
+func TestMapStressDetails(t *testing.T) {
+	got := byType(mapFixture(t, DataTypeStressDetails))
+	at := []time.Time{time.Unix(1772319600, 0).UTC(), time.Unix(1772319780, 0).UTC()}
+	for qt, want := range map[string][]float64{"garmin_stress_level": {25, 30}, "garmin_body_battery": {70, 69}} {
+		s := got[qt]
+		require.Len(t, s, 2, qt)
+		for i := range s {
+			assert.Equal(t, want[i], s[i].Value, qt)
+			assert.Equal(t, "score", s[i].Unit, qt)
+			assert.Equal(t, at[i], s[i].StartDate, qt)
+			assert.Equal(t, at[i], s[i].EndDate, qt)
+			assert.Equal(t, int64(3600), s[i].Metadata["utc_offset_seconds"], qt)
+		}
+		assert.NotEqual(t, s[0].ContentHash, s[1].ContentHash, qt)
+	}
+	assert.NotEqual(t, got["garmin_stress_level"][0].ContentHash, got["garmin_body_battery"][0].ContentHash)
+	assert.Equal(t, "x1a2b3c-sd-69a3bfb0_garmin_stress_level", got["garmin_stress_level"][0].ExternalID)
+	assert.Equal(t, "x1a2b3c-sd-69a3bfb0_garmin_body_battery", got["garmin_body_battery"][0].ExternalID)
 
+	// The negative values are status codes (off wrist, too much motion), not
+	// measurements: they are skipped, and a real 0 is kept.
+	res, err := mapStressDetails([]byte(`{"startTimeInSeconds":1772319600,"startTimeOffsetInSeconds":3600,"timeOffsetStressLevelValues":{"0":-1,"180":-2,"360":0}}`), testUserID)
+	require.NoError(t, err)
+	require.Len(t, res.QuantitySamples, 1)
+	assert.Equal(t, "garmin_stress_level", res.QuantitySamples[0].QuantityType)
+	assert.Equal(t, 0.0, res.QuantitySamples[0].Value)
+
+	// Without a summary id the id is built on the local date, one per series.
+	assert.Equal(t, "stress_2026-03-01_garmin_stress_level", res.QuantitySamples[0].ExternalID)
+}
+
+func TestMap_RawOnlyUnknownAndMalformed(t *testing.T) {
 	c := New(Options{})
 	res, err := c.Map(connector.RawRecord{DataType: "activityDetails", Fields: map[string]any{"x": 1.0}})
 	require.NoError(t, err)

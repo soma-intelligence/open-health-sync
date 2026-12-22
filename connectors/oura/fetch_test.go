@@ -146,7 +146,7 @@ func TestFetchThenMap(t *testing.T) {
 	assert.Len(t, rd.QuantitySamples, 6)
 
 	sp := mapEmitted(t, c, sink, DataTypeDailySpO2)
-	assert.Len(t, sp.QuantitySamples, 1, "a day without an average gives nothing")
+	assert.Len(t, sp.QuantitySamples, 2, "SpO2 and breathing index of the first day; a day with neither gives nothing")
 
 	wk := mapEmitted(t, c, sink, DataTypeWorkout)
 	require.Len(t, wk.Workouts, 1)

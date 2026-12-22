@@ -48,6 +48,7 @@ type value struct {
 	Weight   num `json:"weight"`
 	BodyFat  num `json:"body_fat_rate"`
 	VO2Max   num `json:"vo2_max"`
+	Stress   num `json:"stress"`
 
 	// Sleep: one segment at the top level, or several in segment_details.
 	segment
@@ -147,6 +148,8 @@ func mapLine(fields map[string]any, userID string) (*model.MapResult, error) {
 			return bl.instant(model.QTOxygenSaturation, "percent", firstPos(l.Value.SpO2), 50, 100)
 		case l.Key == "vo2_max":
 			return bl.instant("vo2_max", "mL/kg/min", firstPos(l.Value.VO2Max), 1, 100)
+		case l.Key == "stress":
+			return bl.instant("xiaomi_stress_level", "score", firstPos(l.Value.Stress), 1, 100)
 		case l.Key == "weight":
 			return bl.weight()
 		case l.Key == "steps":

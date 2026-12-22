@@ -183,6 +183,7 @@ var ucumUnits = map[string]string{
 	"kcal/kg/h": "kcal/kg/h",
 	"min":       "min",
 	"count/min": "/min",
+	"count/h":   "/h",
 	"W":         "W",
 	"uS":        "uS",
 	"dBASPL":    "dB[SPL]",

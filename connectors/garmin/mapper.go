@@ -46,8 +46,7 @@ func newMapper() *mapper {
 			DataTypeUserMetrics:    mapUserMetrics,
 			DataTypeBloodPressures: mapBloodPressure,
 			DataTypeSkinTemp:       mapSkinTemp,
-			// Raw only: no canonical name for stress or Body Battery.
-			DataTypeStressDetails: func([]byte, string) (*model.MapResult, error) { return nil, nil },
+			DataTypeStressDetails:  mapStressDetails,
 		},
 		unknownTypes: map[string]int{},
 	}

@@ -307,7 +307,14 @@ specification). Garmin times are Unix seconds plus an offset to local time
 | User metrics (`userMetrics`) | `vo2Max` as `vo2_max` (mL/kg/min) over the calendar date; fitness age in metadata |
 | Blood pressure (`bloodPressures`) | `blood_pressure_systolic`, `blood_pressure_diastolic` (mmHg), `pulse` as `heart_rate` (bpm) |
 | Skin temperature (`skinTemp`) | `avgDeviationCelsius` as `body_temperature_deviation` (celsius) |
-| Stress details, Body Battery (`stressDetails`) | **Raw only**: no canonical names for stress or Body Battery |
+| Stress details, Body Battery (`stressDetails`) | `timeOffsetStressLevelValues` as `garmin_stress_level` and `timeOffsetBodyBatteryValues` as `garmin_body_battery`, one sample per value (unit `score`, 0 to 100). Garmin sends negative stress values as status codes, not as levels; they are skipped, and a stress level of 0 is kept |
+
+**Garmin scores.** The stress level is Garmin's own all-day stress figure, from 0 (rest) to 100.
+Body Battery is Garmin's own energy figure, from 0 to 100. Both names carry the vendor, because
+they are Garmin's scores: this connector does not know how Garmin calculates them, and they must
+not be compared with another vendor's stress or energy figure. Open Health Sync files the stress
+level under the `mental` consent category and Body Battery under `other`. They are readings for
+your own trends, not a medical measurement. Days stored before this release are filled in by the re-process recipe in [self-hosting.md](../self-hosting.md#operating-notes): the raw lines hold the figures.
 
 Not pulled: activity details and FIT files (GPS tracks), Move IQ, health snapshots, women's
 health, enhanced beat-to-beat intervals. Values outside plausible ranges (a heart rate of 0, an

@@ -20,10 +20,9 @@ import (
 const sourceName = "Ultrahuman"
 
 // Metric types of the metrics answer that this connector maps. Every other
-// type (recovery_index, movement_index, metabolic_score, active_minutes,
-// inactive_time, weekly_active_minutes, movements, morning_alertness, the
-// CGM summaries...) stays in the raw line only: there is no canonical name
-// for them.
+// type (active_minutes, inactive_time, weekly_active_minutes, movements,
+// morning_alertness, the CGM summaries...) stays in the raw line only: there is
+// no canonical name for them.
 const (
 	typeHR          = "hr"
 	typeHRV         = "hrv"
@@ -35,6 +34,9 @@ const (
 	typeTempDev     = "temperature_deviation"
 	typeVO2Max      = "vo2_max"
 	typeGlucose     = "glucose"
+	typeRecovery    = "recovery_index"
+	typeMovement    = "movement_index"
+	typeMetabolic   = "metabolic_score"
 	typeSleep       = "sleep" // the API spells it "Sleep"; types are compared lowercased
 )
 
@@ -143,6 +145,19 @@ func mapMetricsDay(fields map[string]any, userID string) (*model.MapResult, erro
 	var vo2 seriesObject
 	if decodeObject(objects, typeVO2Max, &vo2) && vo2.Value.Set && vo2.Value.V > 0 {
 		res.QuantitySamples = append(res.QuantitySamples, d.daily("vo2_max", "mL/kg/min", vo2.Value.V))
+	}
+
+	// Day scores, each the vendor's own 0 to 100 figure. A null or out of range
+	// value is not a reading.
+	for _, sc := range []struct{ typ, qt string }{
+		{typeRecovery, "ultrahuman_recovery_index"},
+		{typeMovement, "ultrahuman_movement_index"},
+		{typeMetabolic, "ultrahuman_metabolic_score"},
+	} {
+		var o seriesObject
+		if decodeObject(objects, sc.typ, &o) && o.Value.Set && o.Value.V >= 0 && o.Value.V <= 100 {
+			res.QuantitySamples = append(res.QuantitySamples, d.daily(sc.qt, "score", o.Value.V))
+		}
 	}
 
 	var avgSleepHRV seriesObject

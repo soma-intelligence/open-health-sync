@@ -20,6 +20,15 @@ release may change the API, the configuration or the database schema.
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
+- Device scores: Garmin stress level and Body Battery (`garmin_stress_level`, `garmin_body_battery`), Xiaomi stress
+  (`xiaomi_stress_level`), Ultrahuman recovery, movement and metabolic scores (`ultrahuman_recovery_index`,
+  `ultrahuman_movement_index`, `ultrahuman_metabolic_score`) and Oura's `breathing_disturbance_index` (a new
+  `count/h` unit) are stored as samples. Each score is the vendor's own figure, not to be compared with another
+  vendor's. Stress is filed under the `mental` consent category, the breathing index under `respiratory` and the
+  other scores under `other`. Migration `0064` seeds the new names. Days stored before this release are filled in
+  by the re-process recipe in [self-hosting.md](docs/self-hosting.md#operating-notes): the raw lines hold the
+  figures ([garmin.md](docs/connectors/garmin.md), [oura.md](docs/connectors/oura.md),
+  [ultrahuman.md](docs/connectors/ultrahuman.md), [xiaomi.md](docs/connectors/xiaomi.md)).
 - Health Connect: 16 more record types are stored, beside the three masses below: VO2 max, basal body temperature,
   floors climbed, wheelchair pushes, elevation gained, the cadence, power and speed series, skin temperature (a
   nightly `body_temperature_deviation` and, with a baseline, `skin_temperature` points), activity intensity (as

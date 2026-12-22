@@ -618,6 +618,37 @@ var rangeRules = map[string]rangeRule{
 		Unit:    "m",
 		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 6000,
 	},
+
+	// Device scores. The 0 to 100 scores are the vendors' own scales; the breathing
+	// disturbance index is a rate of events per hour of sleep.
+	"garmin_stress_level": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"garmin_body_battery": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"xiaomi_stress_level": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"ultrahuman_recovery_index": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"ultrahuman_movement_index": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"ultrahuman_metabolic_score": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"breathing_disturbance_index": {
+		Unit:    "count/h",
+		HardMin: 0, HardMax: 200, SoftMin: 0, SoftMax: 100,
+	},
 }
 
 // selfReportRule is the rule of a self report type: its scale, as hard and

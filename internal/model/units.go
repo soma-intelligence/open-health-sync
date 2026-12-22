@@ -163,6 +163,17 @@ var storageUnits = map[string]string{
 	"exercise_speed": "m/s",
 	"elevation_gain": "m",
 
+	// Device scores: each is the vendor's own figure, named after it, and none is
+	// comparable with another vendor's. The breathing index is Oura's events per hour
+	// of sleep.
+	"garmin_stress_level":         "score",
+	"garmin_body_battery":         "score",
+	"xiaomi_stress_level":         "score",
+	"ultrahuman_recovery_index":   "score",
+	"ultrahuman_movement_index":   "score",
+	"ultrahuman_metabolic_score":  "score",
+	"breathing_disturbance_index": "count/h",
+
 	// Dimensionless provider indices. Declared so a provider cannot start
 	// shipping them with a unit that implies a physical quantity.
 	QTReadinessHRVBalance: "index",

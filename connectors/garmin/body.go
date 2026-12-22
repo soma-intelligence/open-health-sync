@@ -222,6 +222,40 @@ func mapRespiration(line []byte, userID string) (*model.MapResult, error) {
 	return &model.MapResult{QuantitySamples: out}, nil
 }
 
+// mapStressDetails turns one day's stress details into garmin_stress_level and
+// garmin_body_battery samples (scores from 0 to 100). Garmin sends negative
+// stress values as status codes, not measurements: values outside 0 to 100 are
+// skipped. Each series has its own external id, since both share the offsets.
+func mapStressDetails(line []byte, userID string) (*model.MapResult, error) {
+	var s StressDetails
+	if err := decode(DataTypeStressDetails, line, &s); err != nil {
+		return nil, err
+	}
+	start, err := unixTime("startTimeInSeconds", s.StartTimeInSeconds)
+	if err != nil {
+		return nil, fmt.Errorf("garmin: stressDetails: %w", err)
+	}
+	md := withOffset(map[string]any{}, s.StartTimeOffsetInSeconds)
+	ext := s.SummaryID
+	if ext == "" {
+		ext = "stress_" + localDate(start, s.StartTimeOffsetInSeconds)
+	}
+	var out []model.QuantitySample
+	for _, series := range []struct {
+		qt     string
+		values map[string]float64
+	}{
+		{"garmin_stress_level", s.TimeOffsetStressLevelValues},
+		{"garmin_body_battery", s.TimeOffsetBodyBatteryValues},
+	} {
+		out = append(out, seriesSamples(userID, DataTypeStressDetails, ext+"_"+series.qt, series.qt, "score", start, series.values, 0, 100, md)...)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return &model.MapResult{QuantitySamples: out}, nil
+}
+
 // mapUserMetrics turns one day's user metrics into a vo2_max sample
 // (mL/kg/min) spanning the calendar date. Fitness age stays in metadata.
 func mapUserMetrics(line []byte, userID string) (*model.MapResult, error) {

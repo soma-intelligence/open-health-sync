@@ -93,6 +93,15 @@ func TestOf(t *testing.T) {
 	} {
 		cases[name] = want
 	}
+	// The device scores: a stress level is Mental, the breathing index Respiratory.
+	// The other scores stay under Other, listed in filedUnderOther.
+	for name, want := range map[string]string{
+		"garmin_stress_level":         Mental,
+		"xiaomi_stress_level":         Mental,
+		"breathing_disturbance_index": Respiratory,
+	} {
+		cases[name] = want
+	}
 	// The Apple Health categories of the iOS 27 SDK.
 	for name, want := range map[string]string{
 		"apple_walking_steadiness_event": Activity,
@@ -208,6 +217,7 @@ func TestPolicyAllows(t *testing.T) {
 // today. A quantity leaves it when a rule files it elsewhere.
 var filedUnderOther = map[string]bool{
 	"blood_alcohol_content":         true,
+	"garmin_body_battery":           true,
 	"electrodermal_activity":        true,
 	"environmental_audio_exposure":  true,
 	"environmental_sound_reduction": true,
@@ -218,6 +228,9 @@ var filedUnderOther = map[string]bool{
 	"readiness_score":               true,
 	"recovery_high_time":            true,
 	"reported_pain":                 true,
+	"ultrahuman_metabolic_score":    true,
+	"ultrahuman_movement_index":     true,
+	"ultrahuman_recovery_index":     true,
 	"underwater_depth":              true,
 	"uv_exposure":                   true,
 }
