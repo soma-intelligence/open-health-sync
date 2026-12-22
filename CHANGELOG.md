@@ -20,6 +20,10 @@ release may change the API, the configuration or the database schema.
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
+- Oura: the daily cardiovascular age (`vascular_age`, in years) is pulled, with the pulse wave velocity and the
+  algorithm version in metadata ([oura.md](docs/connectors/oura.md)). The consent now asks for the scopes `spo2`
+  and `heart_health` instead of `spo2Daily`, the names of Oura's OpenAPI document 1.44. People connected before
+  must connect again to give the new scope, and nothing changes for them until they do.
 - Device scores: Garmin stress level and Body Battery (`garmin_stress_level`, `garmin_body_battery`), Xiaomi stress
   (`xiaomi_stress_level`), Ultrahuman recovery, movement and metabolic scores (`ultrahuman_recovery_index`,
   `ultrahuman_movement_index`, `ultrahuman_metabolic_score`) and Oura's `breathing_disturbance_index` (a new

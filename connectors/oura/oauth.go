@@ -21,7 +21,13 @@ import (
 // (personal_info); the connector stores nothing else of it. Daily stress and
 // VO2 max have no scope of their own: they come with "daily". The other
 // scopes Oura offers, "email" and "tag", are not asked for.
-var Scopes = []string{"personal", "daily", "heartrate", "workout", "session", "spo2Daily"}
+//
+// Document 1.37 listed "spo2Daily"; document 1.44 lists "spo2" and
+// "heart_health" and no longer lists "spo2Daily". "spo2" is the scope of the
+// daily SpO2 average. Oura does not say which scope daily_cardiovascular_age
+// needs: "heart_health" is assumed. Nobody has yet checked with a real account
+// which of these names the consent page takes.
+var Scopes = []string{"personal", "daily", "heartrate", "workout", "session", "spo2", "heart_health"}
 
 // errNotConfigured reports a call that needs the client keys before they were
 // set.

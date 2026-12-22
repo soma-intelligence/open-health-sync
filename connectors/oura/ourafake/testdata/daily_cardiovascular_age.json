@@ -1,0 +1,7 @@
+{
+  "data": [
+    {"id": "cva-0001", "day": "2026-03-01", "vascular_age": 34, "pulse_wave_velocity": 7.2, "version": "v2"},
+    {"id": "cva-0002", "day": "2026-03-02", "vascular_age": null, "pulse_wave_velocity": null, "version": null}
+  ],
+  "next_token": null
+}

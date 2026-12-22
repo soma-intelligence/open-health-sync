@@ -54,8 +54,7 @@
      "daily_stress",
      "daily_cardiovascular_age",
      "daily_resilience",
-     "vo2_max",
-     "meal"
+     "vo2_max"
     ],
     "type": "string"
    },
@@ -70,6 +69,31 @@
      "data": {
       "items": {
        "$ref": "#/components/schemas/PublicDailyActivity"
+      },
+      "type": "array"
+     },
+     "next_token": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "data",
+     "next_token"
+    ],
+    "type": "object"
+   },
+   "MultiDocumentResponse_PublicDailyCardiovascularAge_": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/PublicDailyCardiovascularAge"
       },
       "type": "array"
      },
@@ -416,6 +440,13 @@
     },
     "type": "object"
    },
+   "PublicCardiovascularAgeVersion": {
+    "enum": [
+     "v1",
+     "v2"
+    ],
+    "type": "string"
+   },
    "PublicDailyActivity": {
     "properties": {
      "active_calories": {
@@ -536,6 +567,51 @@
      "target_meters",
      "timestamp",
      "total_calories"
+    ],
+    "type": "object"
+   },
+   "PublicDailyCardiovascularAge": {
+    "properties": {
+     "day": {
+      "$ref": "#/components/schemas/ISODate"
+     },
+     "id": {
+      "type": "string"
+     },
+     "pulse_wave_velocity": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "vascular_age": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "version": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PublicCardiovascularAgeVersion"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "day"
     ],
     "type": "object"
    },
@@ -1488,7 +1564,9 @@
      "manual",
      "autodetected",
      "confirmed",
-     "workout_heart_rate"
+     "workout_heart_rate",
+     "live_third_party_heart_rate",
+     "live_oura_heart_rate"
     ],
     "type": "string"
    },
@@ -1558,7 +1636,7 @@
    }
   }
  },
- "x-derived-from": "Oura API v2 OpenAPI document openapi-1.37 (info.version 2.0): response structure only",
+ "x-derived-from": "Oura API v2 OpenAPI document openapi-1.44 (info.version 2.0): response structure only",
  "x-endpoints": {
   "daily_activity": {
    "path": "/v2/usercollection/daily_activity",
@@ -1569,6 +1647,16 @@
     "start_date"
    ],
    "schema": "#/components/schemas/MultiDocumentResponse_PublicDailyActivity_"
+  },
+  "daily_cardiovascular_age": {
+   "path": "/v2/usercollection/daily_cardiovascular_age",
+   "query": [
+    "end_date",
+    "fields",
+    "next_token",
+    "start_date"
+   ],
+   "schema": "#/components/schemas/MultiDocumentResponse_PublicDailyCardiovascularAge_"
   },
   "daily_readiness": {
    "path": "/v2/usercollection/daily_readiness",
@@ -1672,10 +1760,11 @@
   "scopes": [
    "daily",
    "email",
+   "heart_health",
    "heartrate",
    "personal",
    "session",
-   "spo2Daily",
+   "spo2",
    "tag",
    "workout"
   ],

@@ -80,6 +80,7 @@ func TestFetch_EmitsOneObjectPerDataTypeAndPage(t *testing.T) {
 		{DataTypeSession, day(1), 2},
 		{DataTypeSession, day(2), 1},
 		{DataTypeVO2Max, day(2), 2},
+		{DataTypeDailyCardiovascularAge, day(1), 2},
 		{DataTypeHeartRate, day(1), 2},
 		{DataTypeHeartRate, day(1), 2},
 		{DataTypeHeartRate, day(2), 1},
@@ -247,6 +248,22 @@ func TestFetch_Forbidden(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, errForbidden))
 	assert.NotErrorIs(t, err, connector.ErrNeedsReauth)
+}
+
+// Cardiovascular age needs its own scope, which a person connected before has
+// not given: its 403 leaves every other type pulled and the pull succeeds.
+func TestFetch_ForbiddenCardiovascularAgeLeavesTheOthers(t *testing.T) {
+	f := newFakeOura(t)
+	f.Forbidden = map[string]bool{"daily_cardiovascular_age": true}
+	sink := &recordingSink{}
+	require.NoError(t, f.connector().Fetch(context.Background(), testConn(), fetchFrom, fetchTo, sink))
+	assert.Empty(t, sink.linesOf(DataTypeDailyCardiovascularAge))
+	assert.Len(t, f.Calls("/v2/usercollection/daily_cardiovascular_age"), 1)
+	for _, dt := range AllDataTypes {
+		if dt != DataTypeDailyCardiovascularAge {
+			assert.NotEmpty(t, sink.linesOf(dt), dt)
+		}
+	}
 }
 
 func TestFetch_EmptyWindowEmitsNothing(t *testing.T) {

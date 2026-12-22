@@ -261,7 +261,7 @@ func TestEndToEnd_ConnectPullWebhooks(t *testing.T) {
 	assert.Equal(t, f.URL()+"/oauth/authorize", authz.Scheme+"://"+authz.Host+authz.Path)
 	q := authz.Query()
 	assert.Equal(t, e2eClientID, q.Get("client_id"))
-	assert.Equal(t, "personal daily heartrate workout session spo2Daily", q.Get("scope"))
+	assert.Equal(t, "personal daily heartrate workout session spo2 heart_health", q.Get("scope"))
 	assert.Equal(t, api.base+"/oauth/oura/callback", q.Get("redirect_uri"))
 
 	// The user consents: Oura sends the browser back with a code.

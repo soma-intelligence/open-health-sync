@@ -38,6 +38,9 @@ const (
 	// DataTypeVO2Max: one vo2_max document per line. The endpoint is spelled
 	// vO2_max (see endpoints); the data type keeps Oura's webhook spelling.
 	DataTypeVO2Max = "vo2_max"
+	// DataTypeDailyCardiovascularAge: one daily_cardiovascular_age document
+	// per line.
+	DataTypeDailyCardiovascularAge = "daily_cardiovascular_age"
 	// DataTypeWebhook: one Oura webhook notification per line, verbatim,
 	// stored by the inbound route for a delete event. It is never fetched;
 	// Map turns it into a model.Deletion.
@@ -55,6 +58,7 @@ var AllDataTypes = []string{
 	DataTypeWorkout,
 	DataTypeSession,
 	DataTypeVO2Max,
+	DataTypeDailyCardiovascularAge,
 	DataTypeHeartRate,
 }
 
@@ -229,6 +233,18 @@ type Session struct {
 	EndDatetime   string  `json:"end_datetime"`
 	Type          string  `json:"type"`
 	Mood          *string `json:"mood"`
+}
+
+// DailyCardiovascularAge is a daily_cardiovascular_age document. VascularAge
+// is a whole number of years (18 to 100) and PulseWaveVelocity is in m/s; both
+// are null when Oura could not estimate them. Version is the algorithm
+// version ("v1" or "v2").
+type DailyCardiovascularAge struct {
+	ID                string   `json:"id"`
+	Day               string   `json:"day"`
+	VascularAge       *float64 `json:"vascular_age"`
+	PulseWaveVelocity *float64 `json:"pulse_wave_velocity"`
+	Version           *string  `json:"version"`
 }
 
 // VO2Max is a vo2_max document, in mL/kg/min.

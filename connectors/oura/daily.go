@@ -157,3 +157,33 @@ func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	}
 	return &model.MapResult{QuantitySamples: out}, nil
 }
+
+// mapDailyCardiovascularAge turns one daily_cardiovascular_age document into
+// a vascular_age sample (Oura's estimate, in whole years) for its day. Nothing
+// is stored when Oura could not estimate the age. The pulse wave velocity (m/s)
+// and the algorithm version stay in metadata: the velocity is derived from the
+// age, so it is no figure of its own. The document carries no timestamp, so
+// its day is a UTC day, as for daily_spo2.
+func mapDailyCardiovascularAge(line []byte, userID string) (*model.MapResult, error) {
+	var c DailyCardiovascularAge
+	if err := decode(DataTypeDailyCardiovascularAge, line, &c); err != nil {
+		return nil, err
+	}
+	md := map[string]any{"oura_id": c.ID}
+	start, end, err := dayWindow(DataTypeDailyCardiovascularAge, c.Day, "", md)
+	if err != nil {
+		return nil, err
+	}
+	if c.VascularAge == nil {
+		return nil, nil
+	}
+	if c.PulseWaveVelocity != nil {
+		md["pulse_wave_velocity"] = *c.PulseWaveVelocity
+	}
+	if c.Version != nil && *c.Version != "" {
+		md["algorithm_version"] = *c.Version
+	}
+	return &model.MapResult{QuantitySamples: []model.QuantitySample{
+		dailySample(userID, c.Day, "vascular_age", "years", *c.VascularAge, start, end, md),
+	}}, nil
+}
