@@ -178,7 +178,7 @@ func mapDailyCardiovascularAge(line []byte, userID string) (*model.MapResult, er
 		return nil, nil
 	}
 	if c.PulseWaveVelocity != nil {
-		md["pulse_wave_velocity"] = *c.PulseWaveVelocity
+		md["pulse_wave_velocity_m_s"] = *c.PulseWaveVelocity
 	}
 	if c.Version != nil && *c.Version != "" {
 		md["algorithm_version"] = *c.Version

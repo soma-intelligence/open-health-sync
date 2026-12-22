@@ -486,13 +486,13 @@ func TestMapDailyCardiovascularAge(t *testing.T) {
 	assert.True(t, time.Date(2026, 3, 8, 23, 59, 59, 0, time.UTC).Equal(s.EndDate))
 	assert.True(t, s.Replaceable)
 	assert.Equal(t, "cva-0001", s.Metadata["oura_id"])
-	assert.InDelta(t, 7.2, s.Metadata["pulse_wave_velocity"], 1e-9, "stays in metadata, not a sample")
+	assert.InDelta(t, 7.2, s.Metadata["pulse_wave_velocity_m_s"], 1e-9, "stays in metadata, not a sample")
 	assert.Equal(t, "v2", s.Metadata["algorithm_version"])
 
 	// Without a velocity or a version, neither key is written.
 	bare := mustMap(t, DataTypeDailyCardiovascularAge, edit(t, line, map[string]any{"pulse_wave_velocity": nil, "version": nil}))
 	require.Len(t, bare.QuantitySamples, 1)
-	assert.NotContains(t, bare.QuantitySamples[0].Metadata, "pulse_wave_velocity")
+	assert.NotContains(t, bare.QuantitySamples[0].Metadata, "pulse_wave_velocity_m_s")
 	assert.NotContains(t, bare.QuantitySamples[0].Metadata, "algorithm_version")
 
 	// Oura could not estimate the age: nothing is stored, even with a velocity.
