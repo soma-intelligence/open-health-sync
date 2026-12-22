@@ -26,7 +26,14 @@ release may change the API, the configuration or the database schema.
   `moderate_activity_time` and `vigorous_activity_time`), mindfulness sessions, menstruation periods, sexual
   activity, ovulation tests and cervical mucus ([health-connect.md](docs/connectors/health-connect.md)). The
   title and notes of a mindfulness session are not kept. Menstruation periods do not feed the
-  [menstrual cycles](docs/menstrual-cycles.md). Migration `0063` seeds the new names.
+  [menstrual cycles](docs/menstrual-cycles.md). Migration `0063` seeds the new names. The Kotlin SDK reads 18 of
+  them (40 record types in all; `ActivityIntensity` waits for a `connect-client` that has the record). An app that
+  passes `HealthConnectSync.allSupportedTypes` now asks the user for 15 more Health Connect permissions after the
+  update, and must declare them in its manifest; cadence and period records come with `READ_STEPS`, `READ_EXERCISE`
+  and `READ_MENSTRUATION`, so an app that already holds those starts sending them with no new prompt. Pass the new
+  `HealthConnectSync.typesBeforeBiomarkers` to keep the 22 earlier types and the same permissions. A type this
+  Health Connect does not offer (skin temperature, mindfulness) is skipped, not an error, and is listed in
+  `SyncReport.typesUnavailable` ([docs/sdks/kotlin.md](docs/sdks/kotlin.md#record-types)).
 - Apple Health: the 26 quantity types and 11 category types of the iOS 27 SDK that were skipped are stored, among
   them `hrv_rmssd`, `apple_walking_steadiness`, the cycling, rowing and skiing speeds and distances, the workout
   effort scores, `apple_sleeping_breathing_disturbances`, and the pregnancy, bleeding and menopause categories

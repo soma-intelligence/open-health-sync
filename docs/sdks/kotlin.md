@@ -240,6 +240,11 @@ What a sync does, per record type:
   replaced and the type read again over `expiredTokenWindow` (30 days). Records deleted during
   the gap are not known and stay on the server.
 - **A type without permission** is skipped and listed in `report.typesWithoutPermission`.
+- **A type this Health Connect does not offer** is skipped and listed in `report.typesUnavailable`,
+  and the other types are read as usual. Skin temperature and mindfulness sessions need a recent
+  Health Connect; `hasPermissions` does not wait for a permission that cannot be granted there.
+- **History**: a type read for the first time gets the same 30 days of history. Older records
+  come only if the app holds the history permission (`READ_HEALTH_DATA_HISTORY`).
 
 Lines are grouped into parts by record type and local day (the record's own zone offset, else
 the device zone), at most 8 MiB of NDJSON each (`maxPartBytes`; the server takes 64 MiB), under
@@ -297,7 +302,7 @@ a run still uploads the queue, and the reading happens when your app is open and
 
 ### Record types
 
-`HealthConnectSync.allSupportedTypes` is every record type the server stores, the same list as
+`HealthConnectSync.allSupportedTypes` is every record type the server stores that the Android library can read, the same list as
 the [connector's table](../connectors/health-connect.md#line-format). A test compares it with
 the server's mapper, and compares each line the SDK writes with the server's own test fixture.
 
@@ -325,10 +330,53 @@ the server's mapper, and compares each line the SDK writes with the server's own
 | `INTERMENSTRUAL_BLEEDING` | `IntermenstrualBleedingRecord` | `READ_INTERMENSTRUAL_BLEEDING` | an `intermenstrual_bleeding` category sample |
 | `NUTRITION` | `NutritionRecord` | `READ_NUTRITION` | a nutrition log |
 | `HYDRATION` | `HydrationRecord` | `READ_HYDRATION` | a nutrition log with water |
+| `VO2_MAX` | `Vo2MaxRecord` | `READ_VO2_MAX` | `vo2_max`, the measurement method in its metadata |
+| `LEAN_BODY_MASS` | `LeanBodyMassRecord` | `READ_LEAN_BODY_MASS` | `lean_body_mass` |
+| `BONE_MASS` | `BoneMassRecord` | `READ_BONE_MASS` | `bone_mass` |
+| `BODY_WATER_MASS` | `BodyWaterMassRecord` | `READ_BODY_WATER_MASS` | `water_mass` |
+| `BASAL_BODY_TEMPERATURE` | `BasalBodyTemperatureRecord` | `READ_BASAL_BODY_TEMPERATURE` | `basal_body_temperature` |
+| `FLOORS_CLIMBED` | `FloorsClimbedRecord` | `READ_FLOORS_CLIMBED` | `flights_climbed` |
+| `WHEELCHAIR_PUSHES` | `WheelchairPushesRecord` | `READ_WHEELCHAIR_PUSHES` | `push_count` |
+| `ELEVATION_GAINED` | `ElevationGainedRecord` | `READ_ELEVATION_GAINED` | `elevation_gain` |
+| `STEPS_CADENCE` | `StepsCadenceRecord` | `READ_STEPS` | `step_cadence`, one sample per point |
+| `CYCLING_PEDALING_CADENCE` | `CyclingPedalingCadenceRecord` | `READ_EXERCISE` | `cycling_cadence`, one sample per point |
+| `POWER` | `PowerRecord` | `READ_POWER` | `exercise_power`, one sample per point |
+| `SPEED` | `SpeedRecord` | `READ_SPEED` | `exercise_speed`, one sample per point |
+| `SKIN_TEMPERATURE` | `SkinTemperatureRecord` | `READ_SKIN_TEMPERATURE` | `body_temperature_deviation` and, with a baseline, `skin_temperature` points |
+| `MINDFULNESS_SESSION` | `MindfulnessSessionRecord` | `READ_MINDFULNESS` | a `mindful_session` category sample; the title and notes are not sent |
+| `MENSTRUATION_PERIOD` | `MenstruationPeriodRecord` | `READ_MENSTRUATION` | a `menstrual_period` category sample |
+| `SEXUAL_ACTIVITY` | `SexualActivityRecord` | `READ_SEXUAL_ACTIVITY` | a `sexual_activity` category sample |
+| `OVULATION_TEST` | `OvulationTestRecord` | `READ_OVULATION_TEST` | an `ovulation_test_result` category sample |
+| `CERVICAL_MUCUS` | `CervicalMucusRecord` | `READ_CERVICAL_MUCUS` | a `cervical_mucus_quality` category sample |
 
-Not read, because the server does not store them: exercise routes, laps and segments, and the
-other Health Connect record types (`Vo2Max`, `Speed`, `Power`, `MenstruationPeriod`, body
-composition beyond weight, height and body fat, and so on).
+That is 40 types and 37 permissions: three types share the permission of a sibling.
+`STEPS_CADENCE` is read with `READ_STEPS`, `CYCLING_PEDALING_CADENCE` with `READ_EXERCISE`, and
+`MENSTRUATION_PERIOD` with `READ_MENSTRUATION`. An app that already reads steps, exercise or
+menstruation flow therefore starts to send cadence and period records after the update with no
+new prompt for them; the other 15 new types ask for a new permission each. Menstruation periods
+do not feed the [menstrual cycles](../menstrual-cycles.md).
+
+### Update from the 22 types
+
+An app that passes `allSupportedTypes` reads all 40 types after the update, and asks for 15 more
+permissions: Health Connect shows its permission screen again for the ones not yet granted.
+Declare each new permission in the manifest first, because a permission that is not declared
+cannot be asked for. To stay on what the app had, pass the old list: the 22 types that come
+before `VO2_MAX` in the table, with no new permission request.
+
+```kotlin
+val types = HealthConnectSync.typesBeforeBiomarkers // the 22 types of the earlier versions
+ask.launch(HealthConnectSync.authorizationPermissions(types, background = true))
+sync.sync(types)
+```
+
+A type that is new to the app reads its last 30 days at its first sync (more with the history
+permission). The types the app already syncs keep their changes token and are not read again.
+
+Not read, because the server does not store them: exercise routes, laps and segments, planned
+exercise sessions, and activity intensity. The server maps `ActivityIntensity`, but
+`androidx.health.connect:connect-client` 1.1.0 has no such record, so the SDK sends it after a
+client upgrade that brings it.
 
 ### Reference
 
