@@ -434,7 +434,8 @@ A share link is a way out of the instance for one user's data, readable by whoev
   first start. Treat that log line as a secret, or create tenants with `ohs admin tenant create`.
 - **Transport security is external.** `ohs` serves plain HTTP; TLS terminates at a reverse
   proxy. The bundled compose file connects to Postgres with `sslmode=disable` on the compose
-  network.
+  network. `ohs doctor` and the start of the server warn about a database, key provider, raw store
+  or public address off the host that is reached in clear, and never refuse to run for it.
 
 ## Out of scope
 

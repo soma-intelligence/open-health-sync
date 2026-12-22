@@ -95,7 +95,8 @@ A connector that needs keys and has none set gets a `skip` line,
 `fail`. The stored OAuth tokens and webhook secrets are counted by the key that seals them: a
 `warn` line (which does not fail the run) names how many still use a previous key or open with
 no configured key, and says when `OHS_PREVIOUS_ENCRYPTION_KEYS` is no longer needed (see
-[rotating the encryption key](key-rotation.md)). `--quick` checks the database and raw store only. The full run also writes and deletes
+[rotating the encryption key](key-rotation.md)). `transport` lines warn about a connection that leaves the
+host in clear ([hardening](hardening.md)). `--quick` checks the database and raw store only. The full run also writes and deletes
 a probe object in the raw store; a host folder bind mounted at `/var/lib/ohs/raw` must be
 writable by the container user (`chown -R 65532:65532 <folder>`). `ohs serve` runs the same
 write check at start and stops if it fails.

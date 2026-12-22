@@ -164,6 +164,10 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		}
 	}
 
+	for _, w := range transportWarnings(cfg) {
+		logger.Warn("transport: " + w)
+	}
+
 	// Seals with OHS_ENCRYPTION_KEY, still opens what the previous keys sealed.
 	box, err := crypto.NewKeyring(cfg.EncryptionKey, cfg.PreviousEncryptionKeys...)
 	if err != nil {

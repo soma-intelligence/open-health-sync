@@ -24,7 +24,12 @@ DC="docker compose --env-file .env -f deploy/docker-compose.yml"
 - **Never expose Postgres.** The bundled compose file publishes no database port; keep it
   that way. It connects with `sslmode=disable`, which is only acceptable there: the two
   containers share one host and one private network. A database elsewhere belongs on a private
-  network, reached with `sslmode=verify-full` in `OHS_DATABASE_URL`.
+  network, reached with `sslmode=verify-full` in `OHS_DATABASE_URL`: without it Postgres clients
+  fall back to clear (`prefer`, the default) or do not check who answers (`require`).
+- **Read the `transport` lines of `ohs doctor`.** They name each connection that may carry health
+  data, keys or credentials in clear off the host: the database, a HashiCorp Vault or S3 address in
+  http, a public URL in http. The server logs the same warnings when it starts. A compose service
+  name and a platform's `.internal` name count as private.
 - **Send the security headers at the proxy.** `deploy/Caddyfile` sets
   `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`
   and `Permissions-Policy`; do the same with another proxy. Add `includeSubDomains` to HSTS only

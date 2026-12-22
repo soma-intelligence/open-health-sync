@@ -13,6 +13,9 @@ release may change the API, the configuration or the database schema.
   after an upgrade, one process at a time and at half speed, resumes after a restart and ends once nothing is left
   (`OHS_VAULT_AUTO_SEAL`, on by default; `false` leaves it to `ohs vault seal`). Sealed data does not open without the
   vault's root key: back up `OHS_ENCRYPTION_KEY`, or the root key when it has its own, before the upgrade.
+- `ohs doctor`, and the server when it starts, warn about a connection that may leave the host in clear: a database
+  without `sslmode=verify-full` (the message says whether it is clear, may fall back to clear, or does not check the
+  certificate), a HashiCorp Vault or S3 endpoint in http, a public URL in http.
 - `ohs vault compact [--dry-run] [--force] [--table <name>] [--lock-timeout <duration>]` rewrites every chunk of the
   sealed hypertables, the hourly aggregate and the plain tables that held clear values (`VACUUM FULL`, a compressed
   chunk compressed again), so the row versions sealing replaced leave the table files. It refuses while anything is
