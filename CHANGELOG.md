@@ -29,9 +29,14 @@ release may change the API, the configuration or the database schema.
   ([self-hosting.md](docs/self-hosting.md)). Migration `0062` seeds the new names.
 - Swift SDK: `HealthKitSync.allSupportedTypes` reads the same 37 new types, and `HealthKitUnits` knows the
   `appleEffortScore` unit. An app that passes `allSupportedTypes` to `requestAuthorization` shows its users a new
-  Health permission sheet after the update, since the list grew. To keep asking for what it asked before, pass
-  `HealthKitSync.typesBeforeBiomarkers` instead (`AppleHealthTypes.identifiersBeforeBiomarkers` is the same list as
-  identifiers) ([sdks/swift.md](docs/sdks/swift.md#healthkit-sync)).
+  Health permission sheet after the update, since the list grew. To keep the list it had before, pass
+  `HealthKitSync.typesBeforeBiomarkers` (`AppleHealthTypes.identifiersBeforeBiomarkers` is the same list as
+  identifiers) to `requestAuthorization`, `sync` and `enableBackgroundDelivery`
+  ([sdks/swift.md](docs/sdks/swift.md#healthkit-sync)).
+- Swift SDK: `HealthKitSync.sync` and `enableBackgroundDelivery` skip a type the app never asked permission for
+  instead of stopping at it, so an app that syncs `allSupportedTypes` before it asks again keeps syncing the types it
+  already had. `SyncReport.typesWithoutPermission` lists the skipped types until the app asks. The React Native and
+  Flutter reports carry the list on iOS too, under the name they already had.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

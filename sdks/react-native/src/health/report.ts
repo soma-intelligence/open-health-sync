@@ -118,7 +118,11 @@ export interface SyncReport {
   deletionsPendingByType: Record<string, number>;
   /** Records left out because the server does not store them as they are. */
   skippedRecords: number;
-  /** Android: types skipped because their read permission is not granted. */
+  /**
+   * Types skipped for their read permission. Android: it is not granted. iOS: the app never
+   * asked for it; HealthKit does not tell a refusal, so a declined type is not listed. A
+   * native type with no name of its own in `HEALTH_DATA_TYPES` is left out.
+   */
   typesWithoutPermission: HealthDataType[];
   /** Android: types read again over a window because their changes token had expired. */
   expiredChangesTokenTypes: HealthDataType[];

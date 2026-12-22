@@ -210,28 +210,34 @@ public final class HealthKitSync: @unchecked Sendable {
     }
 
     /// Uploads the samples of `types` added or deleted since the last sync. Calls are
-    /// serialized: a sync started while another runs waits for it.
+    /// serialized: a sync started while another runs waits for it. A type the app never
+    /// asked permission for is left out and listed in `SyncReport.typesWithoutPermission`:
+    /// an app that syncs a longer list than the one it asked for keeps syncing the others.
     public func sync(types: Set<HKSampleType>) async throws -> SyncReport {
         let sorted = types.sorted { $0.identifier < $1.identifier }
         return try await queue.run { [self] in
             var report = SyncReport()
-            for type in sorted {
+            let left = try await forEachType(sorted, neverAsked: HealthKitSync.neverAsked) { type in
                 try await self.syncType(type, report: &report)
             }
+            report.typesWithoutPermission = left.map { $0.identifier }
             return report
         }
     }
 
     /// Turns on background delivery for `types` and runs an observer query per type that
     /// calls `sync` when HealthKit reports new samples. Call it once at every app launch
-    /// (in `application(_:didFinishLaunchingWithOptions:)`), after authorization.
+    /// (in `application(_:didFinishLaunchingWithOptions:)`), after authorization. A type the
+    /// app never asked permission for is left out: after asking for more types, call
+    /// `stopObserving` and then this function again.
     public func enableBackgroundDelivery(
         for types: Set<HKSampleType>,
         frequency: HKUpdateFrequency = .immediate,
         onSync: (@Sendable (Result<SyncReport, Error>) -> Void)? = nil
     ) async throws {
         let store = self.store
-        for type in types.sorted(by: { $0.identifier < $1.identifier }) {
+        let sorted = types.sorted { $0.identifier < $1.identifier }
+        _ = try await forEachType(sorted, neverAsked: HealthKitSync.neverAsked) { type in
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 store.enableBackgroundDelivery(for: type, frequency: frequency) { success, error in
                     if let error = error {
@@ -290,6 +296,11 @@ public final class HealthKitSync: @unchecked Sendable {
     }
 
     // MARK: - One type
+
+    /// Whether `error` is HealthKit's answer on a type the app never asked permission for.
+    static func neverAsked(_ error: Error) -> Bool {
+        return (error as? HKError)?.code == .errorAuthorizationNotDetermined
+    }
 
     private func syncType(_ type: HKSampleType, report: inout SyncReport) async throws {
         let limit = HealthKitChangeSource.readsSeries(type) ? min(queryLimit, seriesQueryLimit) : queryLimit

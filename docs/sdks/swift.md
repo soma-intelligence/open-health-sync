@@ -284,13 +284,22 @@ the set, as before.
 **An update shows a new permission sheet.** An app that passes `allSupportedTypes` to
 `requestAuthorization` asks for 37 more types than before, so iOS shows its users the Health
 permission sheet again for the new ones. Nothing breaks if they decline: a declined type returns no
-samples. To keep the list an app had before the biomarkers, pass `typesBeforeBiomarkers`, which is
-`allSupportedTypes` as it was (`AppleHealthTypes.identifiersBeforeBiomarkers` holds the same list as
-identifiers, frozen so a later change of the table cannot alter it):
+samples. To keep the list an app had before the biomarkers, pass `typesBeforeBiomarkers` to all
+three calls. It is `allSupportedTypes` as it was (`AppleHealthTypes.identifiersBeforeBiomarkers`
+holds the same list as identifiers, frozen so a later change of the table cannot alter it):
 
 ```swift
-try await sync.requestAuthorization(for: HealthKitSync.typesBeforeBiomarkers)
+let types = HealthKitSync.typesBeforeBiomarkers
+try await healthSync.requestAuthorization(for: types)
+let report = try await healthSync.sync(types: types)
+try await healthSync.enableBackgroundDelivery(for: types)
 ```
+
+An app that syncs `allSupportedTypes` before it asks again keeps syncing the types it already had.
+A type the app never asked for is skipped, its anchor is left alone, and
+`report.typesWithoutPermission` lists it until the app asks. HealthKit does not tell a refused read
+permission, so a type the user declined is not in that list. `enableBackgroundDelivery` skips the
+same types: after asking for more, call `stopObserving()`, then `enableBackgroundDelivery` again.
 
 **Background delivery.** Call `enableBackgroundDelivery` at every launch, after authorization,
 from `application(_:didFinishLaunchingWithOptions:)`. It turns on HealthKit's background delivery

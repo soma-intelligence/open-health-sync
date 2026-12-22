@@ -269,6 +269,10 @@ void main() {
           'linesByType': {'HKQuantityTypeIdentifierStepCount': 12},
           'deletionsPendingByType': {'HKQuantityTypeIdentifierStepCount': 2},
           'skippedRecords': 1,
+          'typesWithoutPermission': [
+            'HKQuantityTypeIdentifierHeight',
+            'HKCategoryTypeIdentifierAcne',
+          ],
         },
       );
       final report = await health.sync(types: {HealthDataType.steps});
@@ -282,7 +286,8 @@ void main() {
         report.deletionsPendingByType,
         {'HKQuantityTypeIdentifierStepCount': 2},
       );
-      expect(report.typesWithoutPermission, isEmpty);
+      // Never asked for; a HealthKit type without a name here is left out.
+      expect(report.typesWithoutPermission, {HealthDataType.height});
     });
 
     test('with only types the platform lacks does not call it', () async {

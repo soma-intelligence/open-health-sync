@@ -248,6 +248,8 @@ describe("sync", () => {
         partsUploaded: 1,
         linesByType: { [HR]: 12 },
         deletionsPendingByType: { [HR]: 1 },
+        // Never asked for; a HealthKit type this package has no word for is left out.
+        typesWithoutPermission: ["HKQuantityTypeIdentifierVO2Max", "HKCategoryTypeIdentifierAcne"],
         unavailableTypes: ["HKDataTypeStateOfMind"],
         uploadError: null,
       }),
@@ -258,6 +260,7 @@ describe("sync", () => {
     assert.equal(report.platform, "ios");
     assert.deepEqual(report.linesByType, { [HR]: 12 });
     assert.deepEqual(report.deletionsPendingByType, { [HR]: 1 });
+    assert.deepEqual(report.typesWithoutPermission, ["vo2Max"]);
     assert.deepEqual(report.unavailableTypes, ["HKDataTypeStateOfMind"]);
     assert.equal(report.partsPending, 0);
     assert.equal(report.uploadError, null);

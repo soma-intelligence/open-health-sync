@@ -25,6 +25,11 @@ public struct SyncReport: Sendable, Equatable {
     public var deletionsPendingByType: [String: Int] = [:]
     /// New samples left out because the server does not store their type or unit.
     public var skippedSamples = 0
+    /// Types not read because the app never asked for their permission, as sorted HealthKit
+    /// identifiers: they sync once it asks (`HealthKitSync.requestAuthorization`). HealthKit
+    /// does not tell a refused read permission: a type the user declined is not listed, it
+    /// just returns no samples.
+    public var typesWithoutPermission: [String] = []
 
     public init() {}
 
@@ -32,6 +37,23 @@ public struct SyncReport: Sendable, Equatable {
     public var linesUploaded: Int { linesByType.values.reduce(0, +) }
     /// Deleted samples sent, all types together.
     public var deletionsUploaded: Int { deletionsByType.values.reduce(0, +) }
+}
+
+/// Runs `work` for each type, in the order given, and returns the types it left out: those
+/// whose work failed with an error that `neverAsked` knows, so one type the app never asked
+/// permission for does not keep the others from syncing. Any other error stops the run.
+func forEachType<T>(
+    _ types: [T], neverAsked: (Error) -> Bool, work: (T) async throws -> Void
+) async throws -> [T] {
+    var left: [T] = []
+    for type in types {
+        do {
+            try await work(type)
+        } catch let error where neverAsked(error) {
+            left.append(type)
+        }
+    }
+    return left
 }
 
 /// Reads the lines of one series (the points of a workout route, the voltages of an ECG) a
