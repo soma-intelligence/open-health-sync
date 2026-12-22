@@ -21,6 +21,15 @@ func (m *mapper) registerCategoryHandlers() {
 	}
 }
 
+// bleedingLabels are the values of HKCategoryValueVaginalBleeding.
+var bleedingLabels = map[int]string{
+	1: "unspecified",
+	2: "light",
+	3: "medium",
+	4: "heavy",
+	5: "none",
+}
+
 // categoryValueLabels maps category types to their value label lookups.
 // Only populated for types where the integer value has a meaningful label.
 var categoryValueLabels = map[string]map[int]string{
@@ -53,6 +62,32 @@ var categoryValueLabels = map[string]map[int]string{
 		2: "positive",
 		3: "indeterminate",
 	},
+	"apple_walking_steadiness_event": {
+		1: "initial_low",
+		2: "initial_very_low",
+		3: "repeat_low",
+		4: "repeat_very_low",
+	},
+	"contraceptive": {
+		1: "unspecified",
+		2: "implant",
+		3: "injection",
+		4: "intrauterine_device",
+		5: "intravaginal_ring",
+		6: "oral",
+		7: "patch",
+	},
+	"headphone_audio_exposure_event": {
+		1: "seven_day_limit",
+	},
+	"menopausal_state": {
+		1: "menopause",
+		2: "perimenopause",
+		3: "none",
+	},
+	"bleeding_during_pregnancy": bleedingLabels,
+	"bleeding_after_pregnancy":  bleedingLabels,
+	"bleeding_after_menopause":  bleedingLabels,
 	"progesterone_test_result": {
 		1: "negative",
 		2: "positive",

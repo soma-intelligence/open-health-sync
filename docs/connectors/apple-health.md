@@ -88,6 +88,51 @@ Observations ([api.md](../api.md#ecg-recordings)); heartbeat intervals by
 `GET /v1/users/{id}/rr-intervals` and `/hrv`. Clinical record and FHIR resource lines are
 accepted and dropped on purpose.
 
+### Types of the iOS 27 SDK
+
+The server stores 26 more quantity types and 11 more category types. A quantity line takes the
+unit HealthKit reports and is stored in the unit of the last column. The five percentages
+arrive as a 0 to 1 fraction (spelled `%`, or `count` by some clients) and are stored as a
+percentage, so 0.97 is 97.
+
+| HealthKit identifier (`HKQuantityTypeIdentifier...`) | Name | Unit sent | Stored in |
+|---|---|---|---|
+| `AtrialFibrillationBurden` | `atrial_fibrillation_burden` | `%` | percent |
+| `PeripheralPerfusionIndex` | `peripheral_perfusion_index` | `%` | percent |
+| `AppleWalkingSteadiness` | `apple_walking_steadiness` | `%` | percent |
+| `WalkingAsymmetryPercentage` | `walking_asymmetry_percentage` | `%` | percent |
+| `WalkingDoubleSupportPercentage` | `walking_double_support_percentage` | `%` | percent |
+| `HeartRateRecoveryOneMinute` | `heart_rate_recovery_one_minute` | `count/min` | bpm |
+| `HeartRateVariabilityRMSSD` | `hrv_rmssd` (never `hrv_sdnn`) | `ms` | ms |
+| `AppleSleepingBreathingDisturbances` | `apple_sleeping_breathing_disturbances` | `count` | count |
+| `CyclingCadence` | `cycling_cadence` | `count/min` | count/min |
+| `TimeInDaylight` | `time_in_daylight` | `min` | min |
+| `CyclingFunctionalThresholdPower` | `cycling_functional_threshold_power` | `W` | W |
+| `CyclingSpeed`, `CrossCountrySkiingSpeed`, `PaddleSportsSpeed`, `RowingSpeed`, `StairAscentSpeed`, `StairDescentSpeed` | the same, in snake case | `m/s` | m/s |
+| `DistanceCrossCountrySkiing`, `DistancePaddleSports`, `DistanceRowing`, `DistanceSkatingSports` | the same, in snake case | `m` | m |
+| `WalkingStepLength`, `SixMinuteWalkTestDistance` | `walking_step_length`, `six_minute_walk_test_distance` | `m` | m |
+| `SwimmingStrokeCount` | `swimming_stroke_count` | `count` | count |
+| `WorkoutEffortScore`, `EstimatedWorkoutEffortScore` | `workout_effort_score`, `estimated_workout_effort_score` | `appleEffortScore` | score |
+
+The category types (`HKCategoryTypeIdentifier...`) keep HealthKit's integer in `value_int` and
+a label in `value_label`:
+
+| Name | Labels |
+|---|---|
+| `apple_walking_steadiness_event` | 1 `initial_low`, 2 `initial_very_low`, 3 `repeat_low`, 4 `repeat_very_low` |
+| `contraceptive` | 1 `unspecified`, 2 `implant`, 3 `injection`, 4 `intrauterine_device`, 5 `intravaginal_ring`, 6 `oral`, 7 `patch` |
+| `headphone_audio_exposure_event` | 1 `seven_day_limit` |
+| `menopausal_state` | 1 `menopause`, 2 `perimenopause`, 3 `none` |
+| `bleeding_during_pregnancy`, `bleeding_after_pregnancy`, `bleeding_after_menopause` | 1 `unspecified`, 2 `light`, 3 `medium`, 4 `heavy`, 5 `none` |
+| `sleep_apnea_event`, `hypertension_event`, `pregnancy`, `lactation` | no value: 0 and no label |
+
+For consent, the pregnancy, lactation, contraceptive, bleeding and menopause types are
+`reproductive`; `apple_sleeping_breathing_disturbances` and `peripheral_perfusion_index` are
+`respiratory`; `hypertension_event` is `blood_pressure`; `sleep_apnea_event` is `sleep`;
+`headphone_audio_exposure_event` is `other`; the walking, cycling, speed, distance, effort and
+daylight types are `activity`; `atrial_fibrillation_burden` and `heart_rate_recovery_one_minute`
+are `heart`. A user who refused a category gets none of its rows.
+
 ### Deletions
 
 HealthKit reports the samples deleted since an anchor (`HKDeletedObject`), and a sample is

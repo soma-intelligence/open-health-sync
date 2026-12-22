@@ -81,6 +81,22 @@ func TestOf(t *testing.T) {
 	} {
 		cases[name] = want
 	}
+	// The Apple Health categories of the iOS 27 SDK.
+	for name, want := range map[string]string{
+		"apple_walking_steadiness_event": Activity,
+		"sleep_apnea_event":              Sleep,
+		"hypertension_event":             BloodPressure,
+		"headphone_audio_exposure_event": Other,
+		"pregnancy":                      Reproductive,
+		"lactation":                      Reproductive,
+		"contraceptive":                  Reproductive,
+		"bleeding_during_pregnancy":      Reproductive,
+		"bleeding_after_pregnancy":       Reproductive,
+		"bleeding_after_menopause":       Reproductive,
+		"menopausal_state":               Reproductive,
+	} {
+		cases[name] = want
+	}
 	for name, want := range cases {
 		assert.Equal(t, want, Of(name), name)
 	}

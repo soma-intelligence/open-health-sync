@@ -53,11 +53,11 @@ var rules = []rule{
 	// or a cholesterol from a lab is a lab result, not CGM data.
 	{category: Labs, prefixes: []string{"lab:"}},
 	{category: ECG, prefixes: []string{"ecg", "electrocardiogram"}},
-	{category: BloodPressure, prefixes: []string{"blood_pressure"}},
+	{category: BloodPressure, exact: []string{"hypertension_event"}, prefixes: []string{"blood_pressure"}},
 	{category: Glucose, prefixes: []string{"blood_glucose", "glucose", "insulin"}},
 	{category: Reproductive, prefixes: []string{"menstrual", "intermenstrual", "ovulation", "cervical_mucus",
 		"sexual_activity", "pregnancy", "lactation", "contraceptive", "basal_body_temperature", "progesterone_test",
-		"infrequent_menstrual", "irregular_menstrual", "persistent_intermenstrual", "prolonged_menstrual"}},
+		"bleeding_", "menopausal_state", "infrequent_menstrual", "irregular_menstrual", "persistent_intermenstrual", "prolonged_menstrual"}},
 	{category: Heart, exact: []string{"pulse_wave_velocity", "vascular_age", "atrial_fibrillation_burden"},
 		prefixes: []string{"heart_rate", "resting_heart_rate", "walking_heart_rate", "hrv", "heartbeat",
 			"high_heart_rate", "low_heart_rate", "irregular_heart_rhythm", "heart_rate_variability"},

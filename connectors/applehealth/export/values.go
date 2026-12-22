@@ -87,6 +87,32 @@ var categoryValues = map[string]int{
 	"HKCategoryValueAudioExposureEventLoudEnvironment":             1,
 	"HKCategoryValueEnvironmentalAudioExposureEventMomentaryLimit": 1,
 	"HKCategoryValueLowCardioFitnessEventLowFitness":               1,
+
+	"HKCategoryValueAppleWalkingSteadinessEventInitialLow":     1,
+	"HKCategoryValueAppleWalkingSteadinessEventInitialVeryLow": 2,
+	"HKCategoryValueAppleWalkingSteadinessEventRepeatLow":      3,
+	"HKCategoryValueAppleWalkingSteadinessEventRepeatVeryLow":  4,
+
+	"HKCategoryValueHeadphoneAudioExposureEventSevenDayLimit": 1,
+
+	"HKCategoryValueContraceptiveUnspecified":        1,
+	"HKCategoryValueContraceptiveImplant":            2,
+	"HKCategoryValueContraceptiveInjection":          3,
+	"HKCategoryValueContraceptiveIntrauterineDevice": 4,
+	"HKCategoryValueContraceptiveIntravaginalRing":   5,
+	"HKCategoryValueContraceptiveOral":               6,
+	"HKCategoryValueContraceptivePatch":              7,
+
+	"HKCategoryValueMenopausalStateMenopause":     1,
+	"HKCategoryValueMenopausalStatePerimenopause": 2,
+	"HKCategoryValueMenopausalStateNone":          3,
+
+	// The bleeding types of pregnancy and menopause share one enum.
+	"HKCategoryValueVaginalBleedingUnspecified": 1,
+	"HKCategoryValueVaginalBleedingLight":       2,
+	"HKCategoryValueVaginalBleedingMedium":      3,
+	"HKCategoryValueVaginalBleedingHeavy":       4,
+	"HKCategoryValueVaginalBleedingNone":        5,
 }
 
 // categoryValue returns the raw integer of a category value as export.xml

@@ -271,7 +271,7 @@ func TestFixtureExportMapsToCanonicalRecords(t *testing.T) {
 
 	// What was read, produced and left out.
 	assert.Equal(t, 19, stats.Records)
-	assert.Equal(t, map[string]int{"HKQuantityTypeIdentifierAppleWalkingSteadiness": 1, "ActivitySummary": 1}, stats.Skipped)
+	assert.Equal(t, map[string]int{"HKQuantityTypeIdentifierFutureMetric": 1, "ActivitySummary": 1}, stats.Skipped)
 	assert.Empty(t, stats.Invalid)
 	assert.Equal(t, 3, stats.RoutePoints)
 	assert.Equal(t, 0, stats.NoRoute)
@@ -515,11 +515,16 @@ func TestValueTables(t *testing.T) {
 	assert.Equal(t, 13, workoutActivityType("13"))
 
 	for in, want := range map[string]int{
-		"HKCategoryValueSleepAnalysisAsleepREM": 5,
-		"HKCategoryValueSleepAnalysisAsleep":    1,
-		"HKCategoryValueMenstrualFlowHeavy":     4,
-		"HKCategoryValueSeverityModerate":       3,
-		"2":                                     2,
+		"HKCategoryValueSleepAnalysisAsleepREM":                   5,
+		"HKCategoryValueSleepAnalysisAsleep":                      1,
+		"HKCategoryValueMenstrualFlowHeavy":                       4,
+		"HKCategoryValueSeverityModerate":                         3,
+		"HKCategoryValueContraceptiveOral":                        6,
+		"HKCategoryValueVaginalBleedingNone":                      5,
+		"HKCategoryValueMenopausalStateNone":                      3,
+		"HKCategoryValueAppleWalkingSteadinessEventRepeatVeryLow": 4,
+		"HKCategoryValueHeadphoneAudioExposureEventSevenDayLimit": 1,
+		"2": 2,
 	} {
 		got, ok := categoryValue(in)
 		assert.True(t, ok, in)

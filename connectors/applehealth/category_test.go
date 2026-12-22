@@ -111,3 +111,65 @@ func TestCategoryContentHash(t *testing.T) {
 		result2.CategorySamples[0].ContentHash,
 		"same record must produce same hash")
 }
+
+// TestCategoriesOfTheIOS27SDK maps one line of each added category type, with
+// the labels of HKCategoryValues.h.
+func TestCategoriesOfTheIOS27SDK(t *testing.T) {
+	cases := []struct {
+		hkType string
+		name   string
+		value  float64
+		label  string
+	}{
+		{"AppleWalkingSteadinessEvent", "apple_walking_steadiness_event", 1, "initial_low"},
+		{"AppleWalkingSteadinessEvent", "apple_walking_steadiness_event", 2, "initial_very_low"},
+		{"AppleWalkingSteadinessEvent", "apple_walking_steadiness_event", 3, "repeat_low"},
+		{"AppleWalkingSteadinessEvent", "apple_walking_steadiness_event", 4, "repeat_very_low"},
+		{"Contraceptive", "contraceptive", 1, "unspecified"},
+		{"Contraceptive", "contraceptive", 2, "implant"},
+		{"Contraceptive", "contraceptive", 3, "injection"},
+		{"Contraceptive", "contraceptive", 4, "intrauterine_device"},
+		{"Contraceptive", "contraceptive", 5, "intravaginal_ring"},
+		{"Contraceptive", "contraceptive", 6, "oral"},
+		{"Contraceptive", "contraceptive", 7, "patch"},
+		{"HeadphoneAudioExposureEvent", "headphone_audio_exposure_event", 1, "seven_day_limit"},
+		{"MenopausalState", "menopausal_state", 1, "menopause"},
+		{"MenopausalState", "menopausal_state", 2, "perimenopause"},
+		{"MenopausalState", "menopausal_state", 3, "none"},
+		{"SleepApneaEvent", "sleep_apnea_event", 0, ""},
+		{"HypertensionEvent", "hypertension_event", 0, ""},
+		{"Pregnancy", "pregnancy", 0, ""},
+		{"Lactation", "lactation", 0, ""},
+	}
+	for _, b := range []struct{ hk, name string }{
+		{"BleedingDuringPregnancy", "bleeding_during_pregnancy"},
+		{"BleedingAfterPregnancy", "bleeding_after_pregnancy"},
+		{"BleedingAfterMenopause", "bleeding_after_menopause"},
+	} {
+		for v, label := range []string{"unspecified", "light", "medium", "heavy", "none"} {
+			cases = append(cases, struct {
+				hkType string
+				name   string
+				value  float64
+				label  string
+			}{b.hk, b.name, float64(v + 1), label})
+		}
+	}
+	m := New()
+	for _, c := range cases {
+		t.Run(c.name+"/"+c.label, func(t *testing.T) {
+			res, err := m.mapRecord(map[string]any{
+				"categoryType": "HKCategoryTypeIdentifier" + c.hkType,
+				"value":        c.value,
+				"startDate":    "2026-01-10T14:30:00Z",
+				"endDate":      "2026-01-10T14:31:00Z",
+			}, "u")
+			require.NoError(t, err)
+			require.NotNil(t, res, "%s must map, not be skipped", c.hkType)
+			require.Len(t, res.CategorySamples, 1)
+			assert.Equal(t, c.name, res.CategorySamples[0].CategoryType)
+			assert.Equal(t, int(c.value), res.CategorySamples[0].ValueInt)
+			assert.Equal(t, c.label, res.CategorySamples[0].ValueLabel)
+		})
+	}
+}
