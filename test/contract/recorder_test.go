@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -222,9 +223,10 @@ func expand(ss []*openapi3.Schema) []*openapi3.Schema {
 	return out
 }
 
-// branchOf picks, among the oneOf or anyOf branches of s, the ones whose
-// resourceType constant is the object's (a FHIR resource). It returns nil
-// when the branches are not told apart that way.
+// branchOf picks, among the oneOf or anyOf branches of s, the ones that
+// describe the object, a FHIR resource: its resourceType is the branch's
+// constant or one of its enum, and its id follows the branch's pattern. It
+// returns nil when the branches are not told apart that way.
 func branchOf(s *openapi3.Schema, val map[string]any) []*openapi3.Schema {
 	rt, ok := val["resourceType"].(string)
 	if !ok {
@@ -236,14 +238,26 @@ func branchOf(s *openapi3.Schema, val map[string]any) []*openapi3.Schema {
 			return nil
 		}
 		p := b.Value.Properties["resourceType"]
-		if p == nil || p.Value == nil || p.Value.Const == nil {
+		if p == nil || p.Value == nil || (p.Value.Const == nil && len(p.Value.Enum) == 0) {
 			return nil
 		}
-		if p.Value.Const == rt {
+		if (p.Value.Const == rt || slices.Contains(p.Value.Enum, any(rt))) && idFits(b.Value, val) {
 			out = append(out, b.Value)
 		}
 	}
 	return out
+}
+
+// idFits reports whether the object's id follows the pattern of the schema,
+// when both have one.
+func idFits(s *openapi3.Schema, val map[string]any) bool {
+	id, ok := val["id"].(string)
+	p := s.Properties["id"]
+	if !ok || p == nil || p.Value == nil || p.Value.Pattern == "" {
+		return true
+	}
+	fits, err := regexp.MatchString(p.Value.Pattern, id)
+	return err != nil || fits
 }
 
 func walk(v any, schemas []*openapi3.Schema, path string, out *[]string) {

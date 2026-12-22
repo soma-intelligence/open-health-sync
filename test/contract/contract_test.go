@@ -720,6 +720,16 @@ func TestQuickstartMatchesOpenAPI(t *testing.T) {
 	assert.Equal(t, 200, c.json("GET", u+"/fhir/DiagnosticReport/"+reports.Entry[0].Resource.ID, key, "").status)
 	assert.Equal(t, 200, c.json("GET", everything, key, "").status)
 
+	// The resources of a health record: no health system is connected here,
+	// so the searches are empty and no id exists.
+	for _, rt := range []string{"Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure"} {
+		r = c.json("GET", u+"/fhir/"+rt+"?limit=2", key, "")
+		require.Equal(t, 200, r.status, "%s: %s", rt, r.body)
+		assert.Equal(t, 400, c.json("GET", u+"/fhir/"+rt+"?limit=x", key, "").status, rt)
+		assert.Equal(t, 404, c.json("GET", u+"/fhir/"+rt+"/ehr-999999999", key, "").status, rt)
+	}
+	assert.Equal(t, 404, c.json("GET", u+"/fhir/DiagnosticReport/ehr-999999999", key, "").status)
+
 	// Share links: make two, list and read them, then open one as its reader
 	// would (a wrong passcode, the file at a location, the file), revoke it,
 	// and the refusals. The public routes take four requests per address.
