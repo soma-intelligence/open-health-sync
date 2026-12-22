@@ -93,11 +93,6 @@ public data class SyncReport(
     val skippedRecords: Int = 0,
     /** Types not read because the user has not granted their read permission. */
     val typesWithoutPermission: Set<HealthConnectRecordType> = emptySet(),
-    /**
-     * Types not read because this device's Health Connect does not offer them (skin temperature
-     * and mindfulness need a recent version). The other types are read as usual.
-     */
-    val typesUnavailable: Set<HealthConnectRecordType> = emptySet(),
     /** Types whose changes token had expired and that were read again over a time window. */
     val expiredTokenTypes: Set<HealthConnectRecordType> = emptySet(),
     /**
@@ -106,6 +101,11 @@ public data class SyncReport(
      * waiting for its retry time.
      */
     val uploadError: Exception? = null,
+    /**
+     * Types not read because this device's Health Connect does not offer them (skin temperature
+     * and mindfulness need a recent version). The other types are read as usual.
+     */
+    val typesUnavailable: Set<HealthConnectRecordType> = emptySet(),
 ) {
     /** Lines read and queued, deletions excluded. */
     val linesQueued: Int get() = linesByType.values.sum()
@@ -369,8 +369,8 @@ public class HealthConnectSync(
 
         fun toReport(pending: Int) = SyncReport(
             batchIds.toList(), partsUploaded, duplicateParts, pending, partsDropped, linesByType.toMap(),
-            deletionsByType.toMap(), skippedRecords, typesWithoutPermission.toSet(), typesUnavailable.toSet(), expiredTokenTypes.toSet(),
-            uploadError,
+            deletionsByType.toMap(), skippedRecords, typesWithoutPermission.toSet(), expiredTokenTypes.toSet(),
+            uploadError, typesUnavailable.toSet(),
         )
     }
 

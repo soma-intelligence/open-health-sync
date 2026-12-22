@@ -283,6 +283,15 @@ class HealthConnectSyncTest {
     }
 
     @Test
+    fun typesUnavailableIsTheLastFieldOfTheReport() {
+        // Destructuring code written before the field existed keeps its positions.
+        val report = SyncReport(typesUnavailable = setOf(HealthConnectRecordType.SKIN_TEMPERATURE), uploadError = null)
+        assertEquals(setOf(HealthConnectRecordType.SKIN_TEMPERATURE), report.component12())
+        assertNull(report.component11())
+        assertEquals(emptySet<HealthConnectRecordType>(), report.component10())
+    }
+
+    @Test
     fun aTypeThisHealthConnectDoesNotOfferIsSkippedAndTheOthersAreRead() = runTest {
         val h = Harness()
         val skin = HealthConnectRecordType.SKIN_TEMPERATURE
