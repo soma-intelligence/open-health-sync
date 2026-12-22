@@ -34,6 +34,15 @@ release may change the API, the configuration or the database schema.
   `HealthConnectSync.typesBeforeBiomarkers` to keep the 22 earlier types and the same permissions. A type this
   Health Connect does not offer (skin temperature, mindfulness) is skipped, not an error, and is listed in
   `SyncReport.typesUnavailable` ([docs/sdks/kotlin.md](docs/sdks/kotlin.md#record-types)).
+  React Native and Flutter name the new types: `vo2Max`, `flightsClimbed`, `leanBodyMass`, `basalBodyTemperature`
+  and `mindfulSession` gain an Android side (Flutter gets these five as new names), and 13 names are new
+  (`boneMass`, `bodyWaterMass`, `wheelchairPushes`, `elevationGained`, `stepsCadence`, `cyclingCadence`,
+  `exercisePower`, `exerciseSpeed`, `skinTemperature`, `menstruationPeriod`, `sexualActivity`, `ovulationTest`,
+  `cervicalMucus`). An Android app that already passes one of the five existing names (for example `vo2Max`)
+  now asks for one more Health Connect permission after the update, and so does an app that reads every type.
+  The Expo plugin declares the new permissions, each once. The React Native report lists skipped Android types in
+  `unavailableTypes` and the Flutter report in `typesUnavailable`; an older native module that sends neither still
+  parses ([React Native](docs/sdks/react-native.md#data-types), [Flutter](docs/sdks/flutter.md#data-types)).
 - Apple Health: the 26 quantity types and 11 category types of the iOS 27 SDK that were skipped are stored, among
   them `hrv_rmssd`, `apple_walking_steadiness`, the cycling, rowing and skiing speeds and distances, the workout
   effort scores, `apple_sleeping_breathing_disturbances`, and the pregnancy, bleeding and menopause categories

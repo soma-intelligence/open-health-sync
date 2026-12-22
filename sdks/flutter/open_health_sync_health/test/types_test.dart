@@ -28,6 +28,24 @@ const _healthConnectRecordTypes = [
   'IntermenstrualBleeding',
   'Nutrition',
   'Hydration',
+  'Vo2Max',
+  'LeanBodyMass',
+  'BoneMass',
+  'BodyWaterMass',
+  'BasalBodyTemperature',
+  'FloorsClimbed',
+  'WheelchairPushes',
+  'ElevationGained',
+  'StepsCadence',
+  'CyclingPedalingCadence',
+  'Power',
+  'Speed',
+  'SkinTemperature',
+  'MindfulnessSession',
+  'MenstruationPeriod',
+  'SexualActivity',
+  'OvulationTest',
+  'CervicalMucus',
 ];
 
 void main() {
@@ -55,6 +73,65 @@ void main() {
       for (final id in type.healthKit) {
         expect(id.startsWith('HK') || groups.contains(id), isTrue, reason: id);
       }
+    }
+  });
+
+  test('the new names stand for the same types as in React Native', () {
+    const healthConnect = {
+      HealthDataType.vo2Max: 'Vo2Max',
+      HealthDataType.flightsClimbed: 'FloorsClimbed',
+      HealthDataType.leanBodyMass: 'LeanBodyMass',
+      HealthDataType.basalBodyTemperature: 'BasalBodyTemperature',
+      HealthDataType.mindfulSession: 'MindfulnessSession',
+      HealthDataType.boneMass: 'BoneMass',
+      HealthDataType.bodyWaterMass: 'BodyWaterMass',
+      HealthDataType.wheelchairPushes: 'WheelchairPushes',
+      HealthDataType.elevationGained: 'ElevationGained',
+      HealthDataType.stepsCadence: 'StepsCadence',
+      HealthDataType.cyclingCadence: 'CyclingPedalingCadence',
+      HealthDataType.exercisePower: 'Power',
+      HealthDataType.exerciseSpeed: 'Speed',
+      HealthDataType.skinTemperature: 'SkinTemperature',
+      HealthDataType.menstruationPeriod: 'MenstruationPeriod',
+      HealthDataType.sexualActivity: 'SexualActivity',
+      HealthDataType.ovulationTest: 'OvulationTest',
+      HealthDataType.cervicalMucus: 'CervicalMucus',
+    };
+    healthConnect.forEach((type, name) {
+      expect(type.healthConnect, [name], reason: type.name);
+    });
+
+    const healthKit = {
+      HealthDataType.vo2Max: 'HKQuantityTypeIdentifierVO2Max',
+      HealthDataType.flightsClimbed: 'HKQuantityTypeIdentifierFlightsClimbed',
+      HealthDataType.leanBodyMass: 'HKQuantityTypeIdentifierLeanBodyMass',
+      HealthDataType.basalBodyTemperature:
+          'HKQuantityTypeIdentifierBasalBodyTemperature',
+      HealthDataType.mindfulSession: 'HKCategoryTypeIdentifierMindfulSession',
+      HealthDataType.wheelchairPushes: 'HKQuantityTypeIdentifierPushCount',
+      HealthDataType.cyclingCadence: 'HKQuantityTypeIdentifierCyclingCadence',
+      HealthDataType.sexualActivity: 'HKCategoryTypeIdentifierSexualActivity',
+      HealthDataType.ovulationTest:
+          'HKCategoryTypeIdentifierOvulationTestResult',
+      HealthDataType.cervicalMucus:
+          'HKCategoryTypeIdentifierCervicalMucusQuality',
+    };
+    healthKit.forEach((type, id) {
+      expect(type.healthKit, [id], reason: type.name);
+    });
+
+    // Android only: HealthKit has no type for these.
+    for (final type in [
+      HealthDataType.boneMass,
+      HealthDataType.bodyWaterMass,
+      HealthDataType.elevationGained,
+      HealthDataType.stepsCadence,
+      HealthDataType.exercisePower,
+      HealthDataType.exerciseSpeed,
+      HealthDataType.skinTemperature,
+      HealthDataType.menstruationPeriod,
+    ]) {
+      expect(type.healthKit, isEmpty, reason: type.name);
     }
   });
 

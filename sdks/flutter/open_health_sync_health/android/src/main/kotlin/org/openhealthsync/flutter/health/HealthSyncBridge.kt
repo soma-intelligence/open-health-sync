@@ -89,6 +89,7 @@ internal object HealthSyncBridge {
         "skippedRecords" to report.skippedRecords,
         "typesWithoutPermission" to report.typesWithoutPermission.map { it.wireName },
         "expiredTokenTypes" to report.expiredTokenTypes.map { it.wireName },
+        "typesUnavailable" to report.typesUnavailable.map { it.wireName },
         "uploadError" to report.uploadError?.let(::errorMap),
     )
 

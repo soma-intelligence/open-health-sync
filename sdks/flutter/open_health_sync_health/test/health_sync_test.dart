@@ -223,6 +223,7 @@ void main() {
           'skippedRecords': 4,
           'typesWithoutPermission': ['SleepSession'],
           'expiredTokenTypes': ['HeartRate'],
+          'typesUnavailable': ['SkinTemperature'],
           'uploadError': {
             'code': 'api_error',
             'message': 'HTTP 503',
@@ -254,6 +255,7 @@ void main() {
       expect(report.skippedRecords, 4);
       expect(report.typesWithoutPermission, {HealthDataType.sleep});
       expect(report.expiredTokenTypes, {HealthDataType.heartRate});
+      expect(report.typesUnavailable, {HealthDataType.skinTemperature});
       expect(report.unsupportedTypes, {HealthDataType.stateOfMind});
       expect(report.uploadError?.code, 'api_error');
       expect(report.uploadError?.status, 503);
@@ -288,6 +290,8 @@ void main() {
       );
       // Never asked for; a HealthKit type without a name here is left out.
       expect(report.typesWithoutPermission, {HealthDataType.height});
+      // A native side that does not send the list still parses.
+      expect(report.typesUnavailable, isEmpty);
     });
 
     test('with only types the platform lacks does not call it', () async {

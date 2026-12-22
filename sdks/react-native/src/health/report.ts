@@ -131,7 +131,11 @@ export interface SyncReport {
    * turn. Their anchors did not move, so `flush` or the next `sync` sends them.
    */
   pendingTypes: string[];
-  /** Requested native type names this OS version does not have. */
+  /**
+   * Requested native type names this OS version does not have: a HealthKit type of a newer iOS,
+   * or on Android a record type the installed Health Connect does not offer (for example
+   * `SkinTemperature`). They are skipped, not an error. An older native module sends none.
+   */
   unavailableTypes: string[];
   /** Why the upload stopped with data left behind; null when everything went up. */
   uploadError: UploadError | null;
