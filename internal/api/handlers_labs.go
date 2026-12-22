@@ -45,8 +45,8 @@ type labsResponse struct {
 }
 
 func (s *server) mountLabs(mux *http.ServeMux) {
-	s.tenantRoute(mux, "GET /v1/users/{id}/labs", s.listLabs)
-	s.tenantRoute(mux, "GET /v1/users/{id}/labs/reports/{report_id}", s.labReport)
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/labs", s.listLabs)
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/labs/reports/{report_id}", s.labReport)
 	if s.d.Labs == nil {
 		return
 	}

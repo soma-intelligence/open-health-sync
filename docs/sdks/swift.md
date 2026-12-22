@@ -54,8 +54,8 @@ Which client holds which credential ([why](README.md#which-credential-goes-where
 
 - **In the app**, the client holds a user token with the `upload` scope that your backend minted,
   never the tenant key. Give it a token provider: it is called before each request, so it can
-  return a cached token and fetch a new one when it is about to expire. This client uploads;
-  every other route answers 403 to a user token.
+  return a cached token and fetch a new one when it is about to expire. This client uploads,
+  and with the `read` scope it also reads its own user's data; the tenant routes answer 403.
 - **On your backend**, the client holds the tenant key and makes every other call: creating
   users, minting tokens, reading data, starting a provider connection.
 

@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Migration 0061 adds the tables of the hosted counts, the ohs_hosted schema
+// Migration 0062 adds the tables of the hosted counts, the ohs_hosted schema
 // over them, the mark of an import on the raw objects and nothing else: no
 // role, and no privilege for PUBLIC. Deleting a
 // tenant takes its events and leaves the counters, and down then up again
@@ -109,14 +109,14 @@ func TestHostedMetricsMigration(t *testing.T) {
 		t.Fatalf("after the tenant went: %d events and %d counted, want 0 and 3", events, reads)
 	}
 
-	if err := m.Migrate(60); err != nil {
-		t.Fatalf("down to 60: %v", err)
+	if err := m.Migrate(61); err != nil {
+		t.Fatalf("down to 61: %v", err)
 	}
 	if got := objects(); len(got) != 0 {
 		t.Fatalf("after down: %v", got)
 	}
-	if err := m.Migrate(61); err != nil {
-		t.Fatalf("up to 61: %v", err)
+	if err := m.Migrate(62); err != nil {
+		t.Fatalf("up to 62: %v", err)
 	}
 	if got := objects(); !slices.Equal(got, want) {
 		t.Fatalf("after up again: %v, want %v", got, want)

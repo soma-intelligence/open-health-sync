@@ -14,7 +14,9 @@ package vault
 //     hash once the vault is on.
 //   - device_aliases: patterns that resolve a source string to a device key,
 //     shared by every tenant.
-var Unsealed = []string{"quantity_codes", "deleted_records", "record_aliases", "device_aliases"}
+//   - app_record_collections: tenant, user, the name of a collection and its
+//     revision counters. The documents are in app_records.
+var Unsealed = []string{"quantity_codes", "deleted_records", "record_aliases", "device_aliases", "app_record_collections"}
 
 // PerPoint are the tables of one row per point that series_blobs replaces
 // (migration 0053). Nothing writes them any more; their rows, sealed or not,
@@ -276,6 +278,19 @@ var Schema = map[string]Table{
 		},
 		Clear:    []string{"id", "tenant_id", "user_id", "start_at", "end_at", "created_at", "updated_at", "sealed"},
 		Identity: []string{"id"},
+	},
+	// app_records: the document of an app record is whatever the tenant's app
+	// wrote about the user, so it is sealed whole. The id is unique within a
+	// collection only, so the collection is part of the identity. A tombstone is
+	// sealed with no document: a row with no sealed value is always one written
+	// before the vault.
+	"app_records": {
+		Name: "app_records",
+		Sealed: []Column{
+			{"payload", 1, KindJSON},
+		},
+		Clear:    []string{"tenant_id", "user_id", "collection", "id", "revision", "deleted", "updated_at", "sealed"},
+		Identity: []string{"collection", "id"},
 	},
 	// failed_records: the id is GENERATED ALWAYS and the identity of the row, but
 	// the multi-row INSERT of the writer gives no ids. The writer must reserve ids

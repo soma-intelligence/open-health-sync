@@ -1331,6 +1331,55 @@ export interface paths {
         patch: operations["updateTimeTag"];
         trace?: never;
     };
+    "/v1/users/{id}/app-records/{collection}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description A collection the app names, for example `journal`. Its first record creates it.
+                 *     Another shape is a 400.
+                 *      */
+                collection: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * App records changed after a revision
+         * @description By `revision`, deleted records included. A device keeps `next_after` and passes it as
+         *     `after` the next time, so it reads only what changed. A deleted record is listed for 90
+         *     days; a device whose `after` is older than the deletions it missed gets a 410 and reads
+         *     the collection again from its start with `resync=true`, then drops the records it holds
+         *     that were not listed.
+         *
+         */
+        get: operations["listAppRecords"];
+        put?: never;
+        /**
+         * Write app records from a device
+         * @description An app record is a JSON document the app keeps for the user, in step between the
+         *     user's devices (docs/app-records.md). The server stores it and computes nothing from it.
+         *
+         *     Each change names the revision the device last saw (`base_revision`; absent, null or 0
+         *     for a record it has never seen) and gets its own outcome, in the order sent:
+         *
+         *     - `applied`: the change was written, or the record already was what it asks for.
+         *       `revision` is the record's revision.
+         *     - `conflict`: another device wrote first. `record` is what the server holds; at
+         *       revision 0 and `deleted` when it holds no such record.
+         *     - `rejected`: the document cannot be stored; `reason` says why. The other changes go on.
+         *
+         *     Sending a push again is safe: a change that landed is answered `applied`. Documents are
+         *     health data: never logged, never quoted in an error.
+         *
+         */
+        post: operations["pushAppRecords"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{id}/self-reports": {
         parameters: {
             query?: never;
@@ -5774,6 +5823,74 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        AppRecordChange: {
+            /**
+             * Format: uuid
+             * @description Chosen by the app, unique within the user's collection.
+             */
+            id: string;
+            /**
+             * Format: int64
+             * @description The revision the device last saw; absent, null or 0 for a record it has never seen.
+             */
+            base_revision?: number | null;
+            /** @default false */
+            deleted: boolean;
+            /** @description The document, whole: at most 128 KiB, 64 levels deep. Required unless `deleted`,
+             *     which ignores it.
+             *      */
+            payload?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        PushAppRecordsRequest: {
+            changes: components["schemas"]["AppRecordChange"][];
+        };
+        AppRecord: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Grows with every write of the collection.
+             */
+            revision: number;
+            deleted: boolean;
+            /** @description The document; null on a deleted record. */
+            payload: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Format: date-time
+             * @description Null in a conflict on a record the server does not hold, or wrote in the same push.
+             */
+            updated_at: string | null;
+        };
+        AppRecordOutcome: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            outcome: "applied" | "conflict" | "rejected";
+            /**
+             * Format: int64
+             * @description On `applied`.
+             */
+            revision?: number;
+            record?: components["schemas"]["AppRecord"];
+            /** @description On `rejected`: the rule the document breaks, never its content. */
+            reason?: string;
+        };
+        PushAppRecordsResponse: {
+            outcomes: components["schemas"]["AppRecordOutcome"][];
+        };
+        AppRecordPage: {
+            data: components["schemas"]["AppRecord"][];
+            /**
+             * Format: int64
+             * @description Pass it as `after` on the next read, whether or not `has_more`.
+             */
+            next_after: number;
+            has_more: boolean;
+        };
         /**
          * @description The scale of each kind: feeling, mood, stress, energy, sleep_quality and
          *     muscle_soreness from 1 to 5; exertion and pain from 0 to 10 (docs/self-reports.md).
@@ -8874,6 +8991,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimeTag"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+        };
+    };
+    listAppRecords: {
+        parameters: {
+            query?: {
+                /** @description The `next_after` of the last read. Absent, the list starts at the first record. A
+                 *     revision past the last one of the collection is a 400.
+                 *      */
+                after?: number;
+                /** @description True on every page of a read that began at the start, which never answers 410. */
+                resync?: boolean;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description A collection the app names, for example `journal`. Its first record creates it.
+                 *     Another shape is a 400.
+                 *      */
+                collection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. A page of large documents ends before `limit`; `has_more` tells. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppRecordPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Deletions after this revision are no longer listed. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pushAppRecords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description A collection the app names, for example `journal`. Its first record creates it.
+                 *     Another shape is a 400.
+                 *      */
+                collection: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushAppRecordsRequest"];
+            };
+        };
+        responses: {
+            /** @description One outcome per change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushAppRecordsResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

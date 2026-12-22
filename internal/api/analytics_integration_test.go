@@ -81,7 +81,7 @@ func TestHostedReadCallers(t *testing.T) {
 	// An app's user token.
 	token, _, err := e.store.MintUserToken(t.Context(), e.tenantB, u, []string{"read"}, 0)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusForbidden, e.do("GET", path, token, nil).code)
+	require.Equal(t, http.StatusOK, e.do("GET", path, token, nil).code)
 
 	require.Equal(t, http.StatusOK, e.do("GET", path, e.keyB, nil).code)
 	require.Equal(t, http.StatusUnauthorized, e.do("GET", path, "", nil).code)

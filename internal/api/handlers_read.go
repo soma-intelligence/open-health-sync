@@ -12,26 +12,27 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
+	"github.com/soma-intelligence/open-health-sync/internal/auth"
 )
 
 const samplesPattern = "GET /v1/users/{id}/samples"
 
 func (s *server) mountReads(mux *http.ServeMux) {
-	s.tenantRoute(mux, samplesPattern, listRoute(s, read.Samples))
-	s.tenantRoute(mux, "GET /v1/users/{id}/samples/stats", s.sampleStats)
-	s.tenantRoute(mux, "GET /v1/users/{id}/category-samples", listRoute(s, read.CategorySamples))
-	s.tenantRoute(mux, "GET /v1/users/{id}/sleep", listRoute(s, read.Sleep))
-	s.tenantRoute(mux, "GET /v1/users/{id}/sleep/{session_id}/phases", childRoute(s, "session_id", "sleep session", read.SleepPhases))
-	s.tenantRoute(mux, "GET /v1/users/{id}/workouts", listRoute(s, read.Workouts))
-	s.tenantRoute(mux, "GET /v1/users/{id}/workouts/{workout_id}/route", childRoute(s, "workout_id", "workout", read.WorkoutRoute))
-	s.tenantRoute(mux, "GET /v1/users/{id}/nutrition", listRoute(s, read.Nutrition))
-	s.tenantRoute(mux, "GET /v1/users/{id}/daily", listRoute(s, read.Daily))
-	s.tenantRoute(mux, "GET /v1/users/{id}/rr-intervals", rrRoute(s, read.RRIntervals))
-	s.tenantRoute(mux, "GET /v1/users/{id}/hrv", rrRoute(s, read.HRV))
-	s.tenantRoute(mux, "GET /v1/users/{id}/menstrual-cycles", listRoute(s, read.MenstrualCycles))
-	s.tenantRoute(mux, "GET /v1/users/{id}/ecg", listRoute(s, read.ECGRecordings))
-	s.tenantRoute(mux, "GET /v1/users/{id}/ecg/{ecg_id}", s.ecgRecording)
-	s.tenantRoute(mux, "GET /v1/users/{id}/coverage", s.coverage)
+	s.userRoute(mux, auth.UserRead, samplesPattern, listRoute(s, read.Samples))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/samples/stats", s.sampleStats)
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/category-samples", listRoute(s, read.CategorySamples))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/sleep", listRoute(s, read.Sleep))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/sleep/{session_id}/phases", childRoute(s, "session_id", "sleep session", read.SleepPhases))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/workouts", listRoute(s, read.Workouts))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/workouts/{workout_id}/route", childRoute(s, "workout_id", "workout", read.WorkoutRoute))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/nutrition", listRoute(s, read.Nutrition))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/daily", listRoute(s, read.Daily))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/rr-intervals", rrRoute(s, read.RRIntervals))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/hrv", rrRoute(s, read.HRV))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/menstrual-cycles", listRoute(s, read.MenstrualCycles))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/ecg", listRoute(s, read.ECGRecordings))
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/ecg/{ecg_id}", s.ecgRecording)
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/coverage", s.coverage)
 }
 
 type listFunc[T any] func(ctx context.Context, db read.Querier, tenantID, userID uuid.UUID, q read.Query) (read.Page[T], error)

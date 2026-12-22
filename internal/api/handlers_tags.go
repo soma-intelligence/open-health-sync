@@ -73,11 +73,11 @@ type updateTagRequest struct {
 
 func (s *server) mountTags(mux *http.ServeMux) {
 	// The stored response of a create names the user, so it is deleted with them.
-	mux.Handle("POST /v1/users/{id}/tags", auth.Middleware(s.lookup, auth.TenantKey)(s.idempotent(http.HandlerFunc(s.createTag))))
-	s.tenantRoute(mux, "GET /v1/users/{id}/tags", s.listTags)
-	s.tenantRoute(mux, "GET /v1/users/{id}/tags/{tag_id}", s.getTag)
-	s.tenantRoute(mux, "PATCH /v1/users/{id}/tags/{tag_id}", s.updateTag)
-	s.tenantRoute(mux, "DELETE /v1/users/{id}/tags/{tag_id}", s.deleteTag)
+	s.userRoute(mux, auth.UserUpload, "POST /v1/users/{id}/tags", s.idempotent(http.HandlerFunc(s.createTag)).ServeHTTP)
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/tags", s.listTags)
+	s.userRoute(mux, auth.UserRead, "GET /v1/users/{id}/tags/{tag_id}", s.getTag)
+	s.userRoute(mux, auth.UserUpload, "PATCH /v1/users/{id}/tags/{tag_id}", s.updateTag)
+	s.userRoute(mux, auth.UserUpload, "DELETE /v1/users/{id}/tags/{tag_id}", s.deleteTag)
 }
 
 // pathTag parses {id} and {tag_id}. A malformed tag id is a tag that does

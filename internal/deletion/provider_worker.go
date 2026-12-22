@@ -59,10 +59,12 @@ var childTables = map[string]childOf{
 // keptTables are the user-scoped tables whose rows no provider wrote. A
 // provider erasure leaves them; a user deletion still erases them.
 var keptTables = map[string]bool{
-	"ohs_data.time_tags":         true,
-	"ohs_sync.source_priorities": true,
-	"ohs_sync.shares":            true,
-	"ohs_sync.share_accesses":    true,
+	"ohs_data.time_tags":              true,
+	"ohs_data.app_records":            true,
+	"ohs_data.app_record_collections": true,
+	"ohs_sync.source_priorities":      true,
+	"ohs_sync.shares":                 true,
+	"ohs_sync.share_accesses":         true,
 }
 
 // providerFilter narrows the delete of some provider tables. A connection is

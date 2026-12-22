@@ -112,6 +112,7 @@ func TestUserArchive(t *testing.T) {
 		"canonical/nutrition.ndjson":        1,
 		"canonical/daily.ndjson":            2,
 		"canonical/ecg.ndjson":              0,
+		"canonical/app-records.ndjson":      0,
 	}
 	for name, n := range want {
 		require.Contains(t, files, name)

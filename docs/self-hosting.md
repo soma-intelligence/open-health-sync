@@ -240,7 +240,7 @@ and apply when each process next starts. **Bootstrap** settings are only read fr
 | `OHS_HOSTED_READ_METRICS` | `false` | For an instance run as a hosted service. `true` counts the answers of `GET /v1/users/{id}/samples` per project and UTC day (by response class, and empty or not), and keeps the time of each project's first complete read of the day and of its first live sync, in this database: see [hosted read counts](observability.md#hosted-read-counts). Nothing is sent anywhere. Give every `api` and `etl` process the same value |
 | `OHS_CONSENT_REQUIRED` | `false` | Store nothing from a source until the user's [consent](consent.md) for it is recorded; by default a source without consent stores everything |
 | `OHS_AUDIT_RETENTION_DAYS` | `365` | Delete [audit events](audit-log.md) older than this many days, once a day; 0 keeps every event |
-| `OHS_RETENTION_DAYS` | `0` | Delete raw files and normalized data older than this many days (the HealthKit record aliases of those rows included; deletion tombstones and tags are kept); 0 keeps everything |
+| `OHS_RETENTION_DAYS` | `0` | Delete raw files and normalized data older than this many days (the HealthKit record aliases of those rows included; deletion tombstones, tags and app records are kept); 0 keeps everything |
 | `OHS_PULLS_PER_PROVIDER` | `4` | Pulls of one provider running at once, across every `collect` instance. See [provider rate limits](background-sync.md#provider-rate-limits) |
 | `OHS_BACKFILLS_PER_PROVIDER` | `2` | Of those, backfills of new connections |
 | `OHS_PULL_CONCURRENCY` | `4` | Pulls one `collect` process runs at once, all providers together (1 to 256). Each holds a database connection while it writes: see [pool size](#database-pool-size). 0.3.0 and later |

@@ -54,9 +54,9 @@ var retentionTables = []struct {
 
 // retentionKept are the ohs_data tables with a user_id that retention leaves
 // alone on purpose: tombstones keep a deleted record from coming back, and
-// tags are the user's own notes. A new per-user table must be added to
-// retentionTables or here (TestRetentionCoversEveryUserTable).
-var retentionKept = []string{"deleted_records", "time_tags"}
+// tags and app records are the user's own entries. A new per-user table must
+// be added to retentionTables or here (TestRetentionCoversEveryUserTable).
+var retentionKept = []string{"deleted_records", "time_tags", "app_records", "app_record_collections"}
 
 // Retention deletes data older than Days. It exists for hosted instances: a
 // self-hosted install leaves OHS_RETENTION_DAYS at 0 and keeps everything, and

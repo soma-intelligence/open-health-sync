@@ -115,6 +115,7 @@ canonical/nutrition.ndjson
 canonical/daily.ndjson          daily summaries
 canonical/labs.ndjson           lab results
 canonical/ecg.ndjson            ECG recordings, each with its voltage samples
+canonical/app-records.ndjson    the app's own documents (each names its collection)
 fhir/bundle.json                one FHIR R4 Bundle, type collection
 omh/data-points.ndjson          Open mHealth data points
 raw/<provider>/<day>/<file>     every raw payload, byte for byte

@@ -318,11 +318,27 @@ func TestCrossTenantRead(t *testing.T) {
 		r := e.do("GET", p, e.keyB, nil)
 		assert.Equal(t, http.StatusNotFound, r.code, p)
 	}
-	// A user token is not a tenant key.
-	tok, _, err := e.store.MintUserToken(context.Background(), e.tenantA, u, []string{"read"}, time.Hour)
+	// A user token with scope read reads its own user, on every one of these
+	// routes, and nobody else: not another user of the same tenant either.
+	mate := e.user(e.tenantA, "a-mate")
+	read, _, err := e.store.MintUserToken(context.Background(), e.tenantA, u, []string{"read"}, time.Hour)
 	require.NoError(t, err)
-	r := e.do("GET", base+"/samples?type=heart_rate", tok, nil)
-	assert.Equal(t, http.StatusForbidden, r.code)
+	mateRead, _, err := e.store.MintUserToken(context.Background(), e.tenantA, mate, []string{"read"}, time.Hour)
+	require.NoError(t, err)
+	upload, _, err := e.store.MintUserToken(context.Background(), e.tenantA, u, []string{"upload"}, time.Hour)
+	require.NoError(t, err)
+	// The user object itself stays a tenant route.
+	assert.Equal(t, http.StatusForbidden, e.do("GET", base, read, nil).code)
+	for _, p := range paths[1:] {
+		owner := e.do("GET", p, e.keyA, nil)
+		r := e.do("GET", p, read, nil)
+		assert.Equal(t, http.StatusOK, r.code, "own token %s: %s", p, r.body)
+		assert.JSONEq(t, string(owner.body), string(r.body), p)
+		r = e.do("GET", p, mateRead, nil)
+		assert.Equal(t, http.StatusNotFound, r.code, "another user's token %s: %s", p, r.body)
+		assert.NotContains(t, string(r.body), "heart_rate")
+		assert.Equal(t, http.StatusForbidden, e.do("GET", p, upload, nil).code, "upload token %s", p)
+	}
 }
 
 type sampleJSON struct {

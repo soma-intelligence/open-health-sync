@@ -26,13 +26,15 @@ type Sealer struct{}
 
 var _ vault.RowSealer = Sealer{}
 
-// The tables without a write shape of their own: a failed record and a time
-// tag are sealed under their id, and a track summary is derived from the
-// route of its workout, so a clear one is dropped and built again on demand.
+// The tables without a write shape of their own: a failed record, a time tag
+// and an app record are sealed under their id, and a track summary is derived
+// from the route of its workout, so a clear one is dropped and built again on
+// demand.
 const (
-	tFailed   = "failed_records"
-	tTimeTags = "time_tags"
-	tTracks   = "workout_tracks"
+	tFailed     = "failed_records"
+	tTimeTags   = "time_tags"
+	tAppRecords = "app_records"
+	tTracks     = "workout_tracks"
 )
 
 // sealOrder is the order tables are converted in: the samples, then the
@@ -46,7 +48,7 @@ var sealOrder = []string{
 	tQuantity, tCategory, tHeartbeat, tNutrition, tObservation, tDaily,
 	tSleep, tWorkouts, tECG,
 	tPhases, tRoutes, tECGSamples,
-	tFailed, tTimeTags, tTracks, tSeries,
+	tFailed, tTimeTags, tAppRecords, tTracks, tSeries,
 }
 
 // sealParent names, for a child table, its parent and the column that links
@@ -65,7 +67,7 @@ var sealTime = map[string]string{
 	tQuantity: "start_date", tCategory: "start_date", tHeartbeat: "timestamp", tNutrition: "start_date",
 	tObservation: "ts", tDaily: "summary_date", tSleep: "bedtime_start", tWorkouts: "start_date", tECG: "start_date",
 	tPhases: "start_date", tRoutes: "timestamp", tECGSamples: "ts",
-	tFailed: "created_at", tTimeTags: "created_at", tTracks: "started_at", tSeries: "start_at",
+	tFailed: "created_at", tTimeTags: "created_at", tAppRecords: "updated_at", tTracks: "started_at", tSeries: "start_at",
 	vault.HourlyTable: "bucket",
 }
 
@@ -164,7 +166,7 @@ func (Sealer) SealClear(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, ten
 		c, err = sealClearSeries(ctx, q, sc, limit)
 	case table == tTracks:
 		c, err = dropClearTracks(ctx, tx, sc, limit)
-	case table == tFailed || table == tTimeTags:
+	case table == tFailed || table == tTimeTags || table == tAppRecords:
 		c, err = sealByID(ctx, q, sc, table, from, limit)
 	case sealParent[table].table != "":
 		c, err = sealChildren(ctx, q, sc, table, limit)
@@ -464,12 +466,17 @@ func sealByID(ctx context.Context, tx *queuedTx, sc scope, table string, from va
 		return c, fmt.Errorf("seal %s rows: %w", table, err)
 	}
 	c.Next = nextCursor(table, rows, from)
-	set := []string{"sealed = $4"}
+	set := []string{"sealed = $3"}
 	for _, col := range t.Sealed {
 		set = append(set, col.Name+" = NULL")
 	}
+	// The identity is the id, and the collection of an app record with it.
+	var locate []string
+	for i, col := range t.Identity {
+		locate = append(locate, fmt.Sprintf("%s = $%d", quoteCols([]string{col}), i+4))
+	}
 	update := `UPDATE ` + qualified(table) + ` SET ` + strings.Join(set, ", ") + `
-		WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND sealed IS NULL`
+		WHERE tenant_id = $1 AND user_id = $2 AND ` + strings.Join(locate, " AND ") + ` AND sealed IS NULL`
 	for _, r := range rows {
 		vals, err := sealedValues(t, r)
 		if err != nil {
@@ -483,7 +490,11 @@ func sealByID(ctx context.Context, tx *queuedTx, sc scope, table string, from va
 		if err != nil {
 			return c, fmt.Errorf("seal %s row: %w", table, err)
 		}
-		if _, err := tx.Exec(ctx, update, sc.tenant, sc.user, r["id"], sealed); err != nil {
+		args := []any{sc.tenant, sc.user, sealed}
+		for _, col := range t.Identity {
+			args = append(args, r[col])
+		}
+		if _, err := tx.Exec(ctx, update, args...); err != nil {
 			return c, fmt.Errorf("seal %s row: %w", table, err)
 		}
 		c.Rows++
