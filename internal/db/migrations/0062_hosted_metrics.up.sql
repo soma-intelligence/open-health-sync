@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
 -- Local counts of GET /v1/users/{id}/samples, and the first live sync of each project, for an
--- instance run as a hosted service (OHS_HOSTED_READ_METRICS, off by default; written by
+-- instance run as a hosted service (OHS_HOSTED_METRICS, off by default; written by
 -- internal/hostedmetrics). Nothing leaves the database, and no row names a user, a key, an address or
 -- a health value. Every api process adds what it saw every few seconds. Rows go after 7 days, but for
 -- the note that a project has synced.

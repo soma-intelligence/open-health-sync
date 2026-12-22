@@ -176,7 +176,7 @@ type Deps struct {
 	// project, or of a caller nobody identified, ended, but not of a 5xx
 	// after the client left. It is called before the request ends, so it must
 	// not wait for anything. Dropped is the total it lost, for /metrics. Nil
-	// observes nothing (OHS_HOSTED_READ_METRICS off).
+	// observes nothing (OHS_HOSTED_METRICS off).
 	HostedReads interface {
 		ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, project, nonempty bool)
 		Dropped() int64

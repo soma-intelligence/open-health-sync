@@ -6849,7 +6849,7 @@ export interface components {
         ConsoleCSRF: string;
         /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
          *     the project's app. The part is stored and processed the same way, but does not count as
-         *     a live sync of the project (docs/observability.md, "Hosted read counts").
+         *     a live sync of the project (docs/observability.md, "Hosted metrics").
          *      */
         IngestImport: boolean;
         /** @description Only these event types, separated by commas (or the parameter repeated). Absent: every
@@ -9778,7 +9778,7 @@ export interface operations {
                 "X-OHS-Part": number;
                 /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
                  *     the project's app. The part is stored and processed the same way, but does not count as
-                 *     a live sync of the project (docs/observability.md, "Hosted read counts").
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
                  *      */
                 "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
@@ -9849,7 +9849,7 @@ export interface operations {
                 "X-OHS-Part": number;
                 /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
                  *     the project's app. The part is stored and processed the same way, but does not count as
-                 *     a live sync of the project (docs/observability.md, "Hosted read counts").
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
                  *      */
                 "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
@@ -9914,7 +9914,7 @@ export interface operations {
                 "X-OHS-Part": number;
                 /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
                  *     the project's app. The part is stored and processed the same way, but does not count as
-                 *     a live sync of the project (docs/observability.md, "Hosted read counts").
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
                  *      */
                 "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
@@ -9981,7 +9981,7 @@ export interface operations {
                 "X-OHS-Part": number;
                 /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
                  *     the project's app. The part is stored and processed the same way, but does not count as
-                 *     a live sync of the project (docs/observability.md, "Hosted read counts").
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
                  *      */
                 "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
@@ -10047,7 +10047,7 @@ export interface operations {
                 "X-OHS-Part": number;
                 /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
                  *     the project's app. The part is stored and processed the same way, but does not count as
-                 *     a live sync of the project (docs/observability.md, "Hosted read counts").
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
                  *      */
                 "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };

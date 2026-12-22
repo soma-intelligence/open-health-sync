@@ -2770,7 +2770,7 @@ class OpenHealthSync:
             ohs_type: Sent as the X-OHS-Type header. HealthKit type identifier of every line of the part.
             ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
                 the project's app. The part is stored and processed the same way, but does not count as
-                a live sync of the project (docs/observability.md, "Hosted read counts").
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -2816,7 +2816,7 @@ class OpenHealthSync:
             ohs_type: Sent as the X-OHS-Type header. Health Connect record type of the lines of the part (for example BloodGlucose).
             ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
                 the project's app. The part is stored and processed the same way, but does not count as
-                a live sync of the project (docs/observability.md, "Hosted read counts").
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -2862,7 +2862,7 @@ class OpenHealthSync:
             ohs_type: Sent as the X-OHS-Type header. Export table of the lines of the part (fitness_data or sport_record).
             ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
                 the project's app. The part is stored and processed the same way, but does not count as
-                a live sync of the project (docs/observability.md, "Hosted read counts").
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -2914,7 +2914,7 @@ class OpenHealthSync:
             ohs_batch: Sent as the X-OHS-Batch header. `ohs import files` sends `af1-` and the first 32 hex digits of the file's SHA-256.
             ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
                 the project's app. The part is stored and processed the same way, but does not count as
-                a live sync of the project (docs/observability.md, "Hosted read counts").
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -2968,7 +2968,7 @@ class OpenHealthSync:
             ohs_day: Sent as the X-OHS-Day header. UTC day of the part's first line (the server does not check it).
             ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
                 the project's app. The part is stored and processed the same way, but does not count as
-                a live sync of the project (docs/observability.md, "Hosted read counts").
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",

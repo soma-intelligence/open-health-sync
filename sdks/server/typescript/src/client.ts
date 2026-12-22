@@ -761,7 +761,7 @@ export interface IngestAppleHealthParams {
   /**
    * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
    * the project's app. The part is stored and processed the same way, but does not count as
-   * a live sync of the project (docs/observability.md, "Hosted read counts").
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
    */
   ohsImport?: boolean;
 }
@@ -779,7 +779,7 @@ export interface IngestHealthConnectParams {
   /**
    * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
    * the project's app. The part is stored and processed the same way, but does not count as
-   * a live sync of the project (docs/observability.md, "Hosted read counts").
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
    */
   ohsImport?: boolean;
 }
@@ -797,7 +797,7 @@ export interface IngestXiaomiParams {
   /**
    * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
    * the project's app. The part is stored and processed the same way, but does not count as
-   * a live sync of the project (docs/observability.md, "Hosted read counts").
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
    */
   ohsImport?: boolean;
 }
@@ -815,7 +815,7 @@ export interface IngestActivityFilesParams {
   /**
    * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
    * the project's app. The part is stored and processed the same way, but does not count as
-   * a live sync of the project (docs/observability.md, "Hosted read counts").
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
    */
   ohsImport?: boolean;
 }
@@ -833,7 +833,7 @@ export interface IngestBluetoothParams {
   /**
    * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
    * the project's app. The part is stored and processed the same way, but does not count as
-   * a live sync of the project (docs/observability.md, "Hosted read counts").
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
    */
   ohsImport?: boolean;
 }

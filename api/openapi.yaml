@@ -6165,7 +6165,7 @@ components:
       description: |
         `true` says that an operator imports data with this part, as `ohs import` does, and not
         the project's app. The part is stored and processed the same way, but does not count as
-        a live sync of the project (docs/observability.md, "Hosted read counts").
+        a live sync of the project (docs/observability.md, "Hosted metrics").
       schema: { type: boolean, default: false }
     StreamTypes:
       name: types

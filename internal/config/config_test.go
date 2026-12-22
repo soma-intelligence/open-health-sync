@@ -137,19 +137,19 @@ func TestLoadWebhookAllowPrivate(t *testing.T) {
 	}
 }
 
-// OHS_HOSTED_READ_METRICS takes the values every other boolean takes, and a
+// OHS_HOSTED_METRICS takes the values every other boolean takes, and a
 // value it does not know refuses the start instead of leaving it off.
-func TestLoadHostedReadMetrics(t *testing.T) {
+func TestLoadHostedMetrics(t *testing.T) {
 	for v, want := range map[string]bool{"": false, "false": false, "0": false, "true": true, "1": true} {
 		m := base()
-		m["OHS_HOSTED_READ_METRICS"] = v
-		if c, err := load(t, m); err != nil || c.HostedReadMetrics != want || len(c.Providers) != 0 {
-			t.Fatalf("%q: %v %v %v", v, c.HostedReadMetrics, c.Providers, err)
+		m["OHS_HOSTED_METRICS"] = v
+		if c, err := load(t, m); err != nil || c.HostedMetrics != want || len(c.Providers) != 0 {
+			t.Fatalf("%q: %v %v %v", v, c.HostedMetrics, c.Providers, err)
 		}
 	}
 	m := base()
-	m["OHS_HOSTED_READ_METRICS"] = "maybe"
-	if _, err := load(t, m); err == nil || !strings.HasPrefix(err.Error(), "OHS_HOSTED_READ_METRICS") {
+	m["OHS_HOSTED_METRICS"] = "maybe"
+	if _, err := load(t, m); err == nil || !strings.HasPrefix(err.Error(), "OHS_HOSTED_METRICS") {
 		t.Fatalf("bad value: %v", err)
 	}
 }

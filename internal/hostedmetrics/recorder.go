@@ -4,7 +4,7 @@
 // samples: response classes and empty or nonempty results by project and
 // UTC day, and the first complete read of each project and day. It also
 // notes the first live sync of each project (LiveSyncs). It is off unless the
-// operator turns it on (OHS_HOSTED_READ_METRICS), it writes to the instance's
+// operator turns it on (OHS_HOSTED_METRICS), it writes to the instance's
 // own database and sends nothing.
 //
 // A request only adds to a map in memory. Every few seconds the map is

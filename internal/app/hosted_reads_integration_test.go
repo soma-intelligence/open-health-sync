@@ -22,10 +22,10 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 )
 
-// OHS_HOSTED_READ_METRICS turns the counts on, nothing else does. A stop
+// OHS_HOSTED_METRICS turns the counts on, nothing else does. A stop
 // writes the audit events first and closes the run after them: an outage of
 // one table does not hold up the audit log.
-func TestRunHostedReadMetrics(t *testing.T) {
+func TestRunHostedMetrics(t *testing.T) {
 	url := db.TestDB(t)
 	pool, err := db.Open(t.Context(), url)
 	require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestRunHostedReadMetrics(t *testing.T) {
 	require.NoError(t, stop())
 	require.Zero(t, count(runs), "off by default")
 
-	cfg.HostedReadMetrics = true
+	cfg.HostedMetrics = true
 	cfg.Listen = freeAddr(t)
 	stop = start(t, cfg, &syncBuffer{})
 	require.Equal(t, 1, count(open))
@@ -165,7 +165,7 @@ func TestRunLiveSync(t *testing.T) {
 	defer pool.Close()
 	apiCfg := testConfig(t, url)
 	apiCfg.Roles = map[string]bool{"api": true}
-	apiCfg.HostedReadMetrics = true
+	apiCfg.HostedMetrics = true
 	start(t, apiCfg, &syncBuffer{})
 	etlCfg := apiCfg
 	etlCfg.Roles = map[string]bool{"etl": true}
@@ -173,7 +173,7 @@ func TestRunLiveSync(t *testing.T) {
 	h := hosted{t, pool, apiCfg.Listen}
 
 	old, fresh := h.project(), h.project()
-	etlCfg.HostedReadMetrics = false
+	etlCfg.HostedMetrics = false
 	stop := runUntil(t, etlCfg, &syncBuffer{})
 	h.upload(old, "one")
 	h.eventually(processed, old.id)
@@ -182,7 +182,7 @@ func TestRunLiveSync(t *testing.T) {
 	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM ohs_core.hosted_live_syncs`).Scan(&noted))
 	require.Zero(t, noted, "off by default")
 
-	etlCfg.HostedReadMetrics = true
+	etlCfg.HostedMetrics = true
 	stop = runUntil(t, etlCfg, &syncBuffer{})
 	h.upload(old, "two")
 	h.upload(fresh, "one")
@@ -208,7 +208,7 @@ func TestRunLiveSyncNeverInTheWay(t *testing.T) {
 	}
 	rename("hosted_live_syncs", "kept")
 	cfg := testConfig(t, url)
-	cfg.HostedReadMetrics = true
+	cfg.HostedMetrics = true
 	logs := &syncBuffer{}
 	stop := start(t, cfg, logs)
 	h := hosted{t, pool, cfg.Listen}

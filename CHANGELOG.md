@@ -9,13 +9,13 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
-- `OHS_HOSTED_READ_METRICS=true`, for an instance run as a hosted service, counts in its own database how projects
-  read samples, with an API key or a user token: answers by class, empty and nonempty reads, and the first complete
-  read, per project and UTC day. It also notes the first live sync of each project: the first time a real source, not
-  the sandbox, a demo user or an import, stored records for it, in a pull that succeeded or an upload. That is read
-  from the sync log, so no write of health data and no start depends on it. A restart, an outage or a killed process
-  is accounted for, `ohs_hosted_reads_dropped_total` says what was lost, and rows go after 7 days
-  ([observability.md](docs/observability.md#hosted-read-counts)). Off by default; nothing is sent. The schema
+- `OHS_HOSTED_METRICS=true`, for an instance run as a hosted service, counts in its own database how projects read
+  samples, with an API key or a user token: answers by class, empty and nonempty reads, and the first complete read,
+  per project and UTC day. It also notes the first live sync of each project: the first time a real source, not the
+  sandbox, a demo user or an import, stored records for it, in a pull that succeeded or an upload. That is read from
+  the sync log, so no write of health data and no start depends on it. A restart, an outage or a killed process is
+  accounted for, `ohs_hosted_reads_dropped_total` says what was lost, and rows go after 7 days
+  ([observability.md](docs/observability.md#hosted-metrics)). Off by default; nothing is sent. The schema
   `ohs_hosted` shows the final part of them to a process of the operator's own, under a database role that can read
   no other table of Open Health Sync, and takes its acknowledgement of each event
   ([observability.md](docs/observability.md#read-them-from-another-process)). Migration `0062` adds

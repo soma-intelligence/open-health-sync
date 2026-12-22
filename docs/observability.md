@@ -91,7 +91,7 @@ listener it is instance wide and refuses every scrape until you open it with
 | `ohs_auth_failures_total` | counter | Well formed API keys and user tokens refused with 401. A steady rise is a client with a stale key, or someone guessing |
 | `ohs_audit_write_failures_total` | counter | [Audit events](audit-log.md) that could not be written; alert when it rises |
 | `ohs_audit_dropped_total` | counter | Audit events of reads and uploads lost after a batch failed three times (a full queue falls back to a synchronous write and loses nothing); alert when it rises |
-| `ohs_hosted_reads_dropped_total` | counter | Reads missing from the [hosted read counts](#hosted-read-counts); absent unless they are on |
+| `ohs_hosted_reads_dropped_total` | counter | Reads missing from the [hosted read counts](#hosted-metrics); absent unless they are on |
 | `ohs_etl_pending_failed_records` | gauge | Records that failed and wait for a replay; alert when above 0 |
 | `ohs_etl_parked_jobs` | gauge | ETL jobs that ran out of attempts |
 | `ohs_etl_unprocessed_objects` | gauge | Raw objects past the grace period with no finished job |
@@ -134,11 +134,11 @@ than that. They are instance wide, so every replica of a role reports the same v
 `max`, not `sum`. Label values are fixed sets (queues, tiers, outcomes, provider slugs, tables,
 loops): no tenant, user or job id.
 
-### Hosted read counts
+### Hosted metrics
 
 For an instance run as a hosted service, where the operator wants to know that new projects reach
 their first live sync and their first successful call. Off by default;
-`OHS_HOSTED_READ_METRICS=true` turns it on. Give it to the `etl` processes first, then to every
+`OHS_HOSTED_METRICS=true` turns it on. Give it to the `etl` processes first, then to every
 `api` process. The counts stay in this database and are deleted after 7 days. Nothing is sent
 anywhere, and no row holds a user, a key, an address or a health value.
 

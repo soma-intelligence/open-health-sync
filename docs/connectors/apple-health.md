@@ -27,7 +27,7 @@ Headers, all required:
 
 One more is optional: `X-OHS-Import: true` says that an operator imports the data and not your app,
 as `ohs import` does. The part is stored and processed the same way, but does not count as the
-[first live sync](../observability.md#hosted-read-counts) of the project. Your app leaves it out.
+[first live sync](../observability.md#hosted-metrics) of the project. Your app leaves it out.
 
 A part holds one data type. To upload more, send more parts.
 

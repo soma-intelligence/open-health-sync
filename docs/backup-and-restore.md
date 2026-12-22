@@ -111,7 +111,7 @@ To restore on a new host:
 1. check out the same release (or a newer one) and put the `.env` of the backup in place (the same
    `OHS_ENCRYPTION_KEY`);
 2. create the database roles you had added yourself, such as the forwarder of the
-   [hosted read counts](observability.md#read-them-from-another-process). An archive holds their
+   [hosted metrics](observability.md#read-them-from-another-process). An archive holds their
    grants, not the roles or their passwords. An install without such roles skips this step:
 
    ```sh

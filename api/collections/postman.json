@@ -3682,7 +3682,7 @@
               {
                 "key": "X-OHS-Import",
                 "value": "false",
-                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted read counts\").",
+                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted metrics\").",
                 "disabled": true
               },
               {
@@ -3745,7 +3745,7 @@
               {
                 "key": "X-OHS-Import",
                 "value": "false",
-                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted read counts\").",
+                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted metrics\").",
                 "disabled": true
               },
               {
@@ -3808,7 +3808,7 @@
               {
                 "key": "X-OHS-Import",
                 "value": "false",
-                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted read counts\").",
+                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted metrics\").",
                 "disabled": true
               },
               {
@@ -3873,7 +3873,7 @@
               {
                 "key": "X-OHS-Import",
                 "value": "false",
-                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted read counts\").",
+                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted metrics\").",
                 "disabled": true
               },
               {
@@ -3937,7 +3937,7 @@
               {
                 "key": "X-OHS-Import",
                 "value": "false",
-                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted read counts\").",
+                "description": "`true` says that an operator imports data with this part, as `ohs import` does, and not\nthe project's app. The part is stored and processed the same way, but does not count as\na live sync of the project (docs/observability.md, \"Hosted metrics\").",
                 "disabled": true
               },
               {
