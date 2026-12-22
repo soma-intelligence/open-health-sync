@@ -38,8 +38,9 @@ release may change the API, the configuration or the database schema.
   ([sdks/swift.md](docs/sdks/swift.md#healthkit-sync)).
 - Swift SDK: `HealthKitSync.sync` and `enableBackgroundDelivery` skip a type the app never asked permission for
   instead of stopping at it, so an app that syncs `allSupportedTypes` before it asks again keeps syncing the types it
-  already had. `SyncReport.typesWithoutPermission` lists the skipped types until the app asks. The React Native and
-  Flutter reports carry the list on iOS too, under the name they already had.
+  already had. `SyncReport.typesWithoutPermission` lists the skipped types until the app asks, and
+  `enableBackgroundDelivery` returns them: turn background delivery on again after asking for more types. The React
+  Native and Flutter reports carry the list on iOS too, under the name they already had.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

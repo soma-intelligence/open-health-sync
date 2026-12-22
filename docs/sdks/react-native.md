@@ -483,9 +483,11 @@ On both, call `flush()` when the network comes back or the app comes to the fore
 
 - iOS turns on HealthKit background delivery (`frequency`: `immediate` by default, `hourly`,
   `daily`, `weekly`; iOS decides in the end). The setting is remembered, and the observer
-  queries are started again at every launch, including a launch in the background. It does not
-  retry on its own after a failed wake: see [catching up](swift.md#healthkit-sync) on the Swift
-  page, and call `flush()` or `sync()` when the app opens.
+  queries are started again at every launch, including a launch in the background. A type the app
+  has not asked for yet is skipped: after `requestAuthorization` with more types, call
+  `enableBackgroundSync` again. It does not retry on its own after a failed wake: see
+  [catching up](swift.md#healthkit-sync) on the Swift page, and call `flush()` or `sync()` when the
+  app opens.
 - Android schedules a WorkManager job every `intervalMinutes` (60 by default, 15 at least), with
   a network (`requireUnmeteredNetwork` for Wi-Fi only), across restarts. It reads only when the
   user granted background reads (`requestAuthorization(types, { background: true })`); without

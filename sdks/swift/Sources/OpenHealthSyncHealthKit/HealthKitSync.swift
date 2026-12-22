@@ -230,14 +230,16 @@ public final class HealthKitSync: @unchecked Sendable {
     /// (in `application(_:didFinishLaunchingWithOptions:)`), after authorization. A type the
     /// app never asked permission for is left out: after asking for more types, call
     /// `stopObserving` and then this function again.
+    /// - Returns: the types left out, as sorted HealthKit identifiers.
+    @discardableResult
     public func enableBackgroundDelivery(
         for types: Set<HKSampleType>,
         frequency: HKUpdateFrequency = .immediate,
         onSync: (@Sendable (Result<SyncReport, Error>) -> Void)? = nil
-    ) async throws {
+    ) async throws -> [String] {
         let store = self.store
         let sorted = types.sorted { $0.identifier < $1.identifier }
-        _ = try await forEachType(sorted, neverAsked: HealthKitSync.neverAsked) { type in
+        let left = try await forEachType(sorted, neverAsked: HealthKitSync.neverAsked) { type in
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 store.enableBackgroundDelivery(for: type, frequency: frequency) { success, error in
                     if let error = error {
@@ -267,6 +269,7 @@ public final class HealthKitSync: @unchecked Sendable {
             store.execute(query)
             addObserver(query)
         }
+        return left.map { $0.identifier }
     }
 
     /// NSLock may not be taken directly in an async function (an error in Swift 6), so the

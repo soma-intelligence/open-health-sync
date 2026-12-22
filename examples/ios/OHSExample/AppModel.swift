@@ -114,6 +114,8 @@ final class AppModel: ObservableObject {
             #endif
             try await healthSync.requestAuthorization(for: types)
             notice = "Health access requested. iOS never tells an app which types you allowed: a declined type just syncs nothing."
+            // The types skipped until now have no observer query yet.
+            restartBackgroundDelivery()
         } catch {
             notice = ErrorText.lines(for: error).joined(separator: "\n")
         }

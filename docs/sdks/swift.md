@@ -299,7 +299,8 @@ An app that syncs `allSupportedTypes` before it asks again keeps syncing the typ
 A type the app never asked for is skipped, its anchor is left alone, and
 `report.typesWithoutPermission` lists it until the app asks. HealthKit does not tell a refused read
 permission, so a type the user declined is not in that list. `enableBackgroundDelivery` skips the
-same types: after asking for more, call `stopObserving()`, then `enableBackgroundDelivery` again.
+same types and returns their identifiers. After asking for more types, turn background delivery on
+again: call `stopObserving()`, then `enableBackgroundDelivery` with the whole list.
 
 **Upgrade the server before the app.** An older server accepts the lines of the new types and skips
 them, and the phone does not send them again. If that happened, upgrade the server, then

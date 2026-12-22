@@ -310,5 +310,16 @@ final class AnchoredSyncTests: XCTestCase {
         }
         XCTAssertFalse(HealthKitSync.neverAsked(NSError(domain: NSURLErrorDomain, code: 5)))
     }
+
+    // Which types were skipped is decided by `forEachType`, tested above; no Health store
+    // answers here, so this only holds the caller's side: a list, which may be ignored.
+    func testBackgroundDeliverySaysWhatItSkipped() async throws {
+        guard #available(macOS 13.0, *) else { throw XCTSkip("HealthKit needs macOS 13") }
+        let sync = HealthKitSync(
+            store: HKHealthStore(), client: makeClient(FakeTransport([])), anchors: InMemoryAnchorStore())
+        let skipped: [String] = try await sync.enableBackgroundDelivery(for: [])
+        XCTAssertEqual(skipped, [])
+        try await sync.enableBackgroundDelivery(for: [])
+    }
     #endif
 }
