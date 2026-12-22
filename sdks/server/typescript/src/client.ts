@@ -292,6 +292,11 @@ export interface ListSyncRunsParams {
 export interface ListLabsParams {
   /** A LOINC code (2093-3), or the source's own code for a result without one. */
   code?: string;
+  /**
+   * The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the
+   * results of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.
+   */
+  analyte?: string;
   /** The source's report id. */
   report?: string;
   /** Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
@@ -1769,6 +1774,7 @@ export class OpenHealthSync {
       path: `/v1/users/${encode(userId)}/labs`,
       query: {
         code: params.code,
+        analyte: params.analyte,
         report: params.report,
         start: params.start,
         end: params.end,

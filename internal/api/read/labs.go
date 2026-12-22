@@ -41,6 +41,11 @@ type LabResult struct {
 	SourceCode   *string `json:"source_code"`
 	SourceSystem *string `json:"source_system"`
 	Display      *string `json:"display"`
+	// Analyte is the key of the catalog analyte the LOINC code belongs to
+	// (docs/labs.md), AnalyteName its display name; nil for a code outside
+	// the catalog and for a source's own code.
+	Analyte     *string `json:"analyte"`
+	AnalyteName *string `json:"analyte_name"`
 	// The value as sent: a number with its unit, a string or a code.
 	Value       *float64 `json:"value"`
 	Unit        *string  `json:"unit"`
@@ -49,7 +54,8 @@ type LabResult struct {
 	ValueCode   *string  `json:"value_code"`
 	ValueSystem *string  `json:"value_system"`
 	// NormalizedValue is the value in NormalizedUnit, set only for the
-	// analytes and units of the normalization table.
+	// analytes and units of the catalog. A result stored before the catalog
+	// grew carries none: it is computed on read from the value and unit.
 	NormalizedValue    *float64   `json:"normalized_value"`
 	NormalizedUnit     *string    `json:"normalized_unit"`
 	ReferenceLow       *float64   `json:"reference_low"`
@@ -174,6 +180,20 @@ func (r *labRow) finish() (LabResult, error) {
 	if x.NormalizedUnit == nil {
 		x.NormalizedValue = nil
 	}
+	if x.LOINC != nil {
+		if a, ok := labs.ByLOINC(*x.LOINC); ok {
+			x.Analyte, x.AnalyteName = &a.Key, &a.Name
+		}
+		if x.NormalizedUnit == nil && x.Value != nil {
+			unit := ""
+			if x.Unit != nil {
+				unit = *x.Unit
+			}
+			if v, u, ok := labs.Normalize(*x.LOINC, *x.Value, unit); ok {
+				x.NormalizedValue, x.NormalizedUnit = &v, &u
+			}
+		}
+	}
 	x.ReferenceLow = num(labs.MetaReferenceLow)
 	x.ReferenceHigh = num(labs.MetaReferenceHigh)
 	x.ReferenceText = str(labs.MetaReferenceText)
@@ -214,6 +234,19 @@ type LabFilter struct {
 	Code string
 	// Report keeps the results of this report id.
 	Report string
+	// Analyte keeps the results of the catalog analyte with this key,
+	// whatever the LOINC code of each; an unknown key is a *QueryError.
+	Analyte string
+}
+
+// analyteCodes are the stored codes of the analyte with key, a *QueryError
+// when the catalog has none.
+func analyteCodes(key string) ([]string, error) {
+	a, ok := labs.ByKey(key)
+	if !ok {
+		return nil, &QueryError{Msg: "analyte " + key + " is not a known analyte key: see docs/labs.md for the list"}
+	}
+	return a.Codes(), nil
 }
 
 // Labs lists the user's lab results, ordered by collection time then id.
@@ -221,6 +254,12 @@ func Labs(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query, 
 	n, err := q.normalize(false)
 	if err != nil {
 		return Page[LabResult]{}, err
+	}
+	var analyte []string
+	if f.Analyte != "" {
+		if analyte, err = analyteCodes(f.Analyte); err != nil {
+			return Page[LabResult]{}, err
+		}
 	}
 	if err := userExists(ctx, db, tenantID, userID); err != nil {
 		return Page[LabResult]{}, err
@@ -230,6 +269,9 @@ func Labs(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query, 
 			w := []string{labCond}
 			if f.Code != "" {
 				w = append(w, "canonical_code = ANY("+arg(labs.CodesFor(f.Code))+"::text[])")
+			}
+			if analyte != nil {
+				w = append(w, "canonical_code = ANY("+arg(analyte)+"::text[])")
 			}
 			if f.Report != "" {
 				w = append(w, "report_id = "+arg(f.Report))

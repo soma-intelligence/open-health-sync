@@ -46,6 +46,8 @@ const strings: Record<string, string> = {
   source_bundle_id: "com.ouraring.oura",
   unit: "bpm",
   normalized_unit: "bpm",
+  analyte: "cholesterol_total",
+  analyte_name: "Total cholesterol",
   type: "heart_rate",
   data_type: "heart_rate",
   event_type: "samples.created",

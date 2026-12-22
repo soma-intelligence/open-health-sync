@@ -166,10 +166,10 @@ func labPart(tenantID, user uuid.UUID, body []byte, reports []labs.Report) (coll
 }
 
 // labParams are the query parameters GET /labs takes.
-var labParams = []string{"code", "report", "start", "end", "limit", "cursor"}
+var labParams = []string{"code", "analyte", "report", "start", "end", "limit", "cursor"}
 
 // listLabs lists the user's lab results, filtered by code (a LOINC code or a
-// source code), report id and collection time (start and end), in keyset
+// source code), analyte key, report id and collection time (start and end), in keyset
 // pages.
 func (s *server) listLabs(w http.ResponseWriter, r *http.Request) {
 	p, user, ok := pathUser(w, r)
@@ -192,7 +192,7 @@ func (s *server) listLabs(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err.Error())
 		return
 	}
-	f := read.LabFilter{Code: qs.Get("code"), Report: qs.Get("report")}
+	f := read.LabFilter{Code: qs.Get("code"), Analyte: qs.Get("analyte"), Report: qs.Get("report")}
 	pg, err := read.Labs(r.Context(), s.d.Pool, p.TenantID, user, q, f)
 	if err != nil {
 		readError(w, r, err, "user")

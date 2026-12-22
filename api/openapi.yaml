@@ -1311,6 +1311,12 @@ paths:
           in: query
           description: A LOINC code (2093-3), or the source's own code for a result without one.
           schema: { type: string, examples: ["2093-3"] }
+        - name: analyte
+          in: query
+          description: |
+            The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the
+            results of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.
+          schema: { type: string, examples: ["apob"] }
         - name: report
           in: query
           description: The source's report id.
@@ -8395,7 +8401,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Provenance"
         - type: object
-          required: [id, report_id, code, loinc, source_code, source_system, display, value, unit,
+          required: [id, report_id, code, loinc, source_code, source_system, display, analyte, analyte_name, value, unit,
             comparator, value_string, value_code, value_system, normalized_value, normalized_unit,
             reference_low, reference_high, reference_text, interpretation, interpretation_text,
             critical, status, specimen, collected_at, collected_end, issued_at, issued_as_collected,
@@ -8408,6 +8414,14 @@ components:
             source_code: { type: [string, "null"] }
             source_system: { type: [string, "null"] }
             display: { type: [string, "null"] }
+            analyte:
+              type: [string, "null"]
+              description: The key of the catalog analyte of the LOINC code (`cholesterol_total`); null for a code outside the catalog and for a source's own code (docs/labs.md).
+              examples: ["cholesterol_total"]
+            analyte_name:
+              type: [string, "null"]
+              description: The display name of that analyte.
+              examples: ["Total cholesterol"]
             value: { type: [number, "null"] }
             unit: { type: [string, "null"] }
             comparator: { type: [string, "null"] }
@@ -8416,7 +8430,7 @@ components:
             value_system: { type: [string, "null"] }
             normalized_value:
               type: [number, "null"]
-              description: The value in `normalized_unit`, only for the analytes and units of the normalization table (docs/labs.md).
+              description: The value in `normalized_unit`, only for the analytes and units of the catalog (docs/labs.md). A result stored before the catalog grew has it computed on read.
             normalized_unit: { type: [string, "null"] }
             reference_low: { type: [number, "null"] }
             reference_high: { type: [number, "null"] }
