@@ -26,7 +26,9 @@ release may change the API, the configuration or the database schema.
   ([apple-health.md](docs/connectors/apple-health.md#types-of-the-ios-27-sdk)). Their consent categories are
   set (respiratory, reproductive, blood pressure, sleep, activity, heart). History loaded with
   `ohs import apple-health` before this release has none of them: run the import again
-  ([self-hosting.md](docs/self-hosting.md)). Migration `0062` seeds the new names.
+  ([self-hosting.md](docs/self-hosting.md)). Migration `0062` seeds the new names. A pregnancy, lactation or
+  contraceptive entry that is still running is stored with `end_date` null and `ongoing` in its metadata, until its
+  closed copy replaces it.
 - Swift SDK: `HealthKitSync.allSupportedTypes` reads the same 37 new types, and `HealthKitUnits` knows the
   `appleEffortScore` unit. An app that passes `allSupportedTypes` to `requestAuthorization` shows its users a new
   Health permission sheet after the update, since the list grew. To keep the list it had before, pass

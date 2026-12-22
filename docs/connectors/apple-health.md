@@ -126,6 +126,11 @@ a label in `value_label`:
 | `bleeding_during_pregnancy`, `bleeding_after_pregnancy`, `bleeding_after_menopause` | 1 `unspecified`, 2 `light`, 3 `medium`, 4 `heavy`, 5 `none` |
 | `sleep_apnea_event`, `hypertension_event`, `pregnancy`, `lactation` | no value: 0 and no label |
 
+A pregnancy, lactation or contraceptive entry that the person has not closed has an `endDate` in the
+year 4001 in HealthKit: it is stored with `end_date` null and `"ongoing": true` in its metadata. When
+the person closes it, HealthKit deletes that sample and saves one with the real end, so the
+[deletion line](#deletions) removes the open entry and only the closed one stays.
+
 For consent, the pregnancy, lactation, contraceptive, bleeding and menopause types are
 `reproductive`; `apple_sleeping_breathing_disturbances` and `peripheral_perfusion_index` are
 `respiratory`; `hypertension_event` is `blood_pressure`; `sleep_apnea_event` is `sleep`;

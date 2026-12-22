@@ -4,9 +4,12 @@ package applehealth
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 func TestCategoryMenstrualFlow(t *testing.T) {
@@ -172,4 +175,43 @@ func TestCategoriesOfTheIOS27SDK(t *testing.T) {
 			assert.Equal(t, c.label, res.CategorySamples[0].ValueLabel)
 		})
 	}
+}
+
+// TestCategoryEntryStillRunning: HealthKit ends an entry the person has not
+// closed in the year 4001 (Date.distantFuture). It is stored without an end
+// and marked ongoing, under another hash than the closed copy that replaces
+// it, so that copy is not dropped as a duplicate.
+func TestCategoryEntryStillRunning(t *testing.T) {
+	m := New()
+	entry := func(end string) model.CategorySample {
+		t.Helper()
+		res, err := m.mapRecord(map[string]any{
+			"categoryType": "HKCategoryTypeIdentifierContraceptive", "value": 6.0,
+			"startDate": "2026-01-10T14:30:00Z", "endDate": end,
+		}, "user-123")
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Len(t, res.CategorySamples, 1)
+		return res.CategorySamples[0]
+	}
+	start := time.Date(2026, 1, 10, 14, 30, 0, 0, time.UTC)
+
+	open := entry("4001-01-01T00:00:00Z")
+	assert.Equal(t, start, open.StartDate)
+	assert.True(t, open.EndDate.IsZero(), "an open entry has no end")
+	assert.Equal(t, true, open.Metadata["ongoing"])
+	assert.Equal(t, "oral", open.ValueLabel)
+	assert.Equal(t, open.ContentHash, entry("4001-01-01T00:00:00.000Z").ContentHash, "as the Swift SDK writes it")
+
+	closed := entry("2026-03-01T09:00:00Z")
+	assert.Equal(t, time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), closed.EndDate)
+	assert.NotContains(t, closed.Metadata, "ongoing")
+	assert.NotEqual(t, open.ContentHash, closed.ContentHash)
+	assert.Equal(t, model.ComputeContentHash(map[string]string{
+		"user_id": "user-123", "provider": "apple_health", "category_type": "contraceptive",
+		"start_date": "2026-01-10T14:30:00Z", "value_int": "6",
+	}), closed.ContentHash, "the hash of an entry with an end does not change")
+
+	// Any other end in the future stays one, for the validator to reject.
+	assert.Equal(t, 4000, entry("4000-12-31T23:59:59Z").EndDate.Year())
 }

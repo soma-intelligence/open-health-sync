@@ -95,6 +95,11 @@ var categoryValueLabels = map[string]map[int]string{
 	},
 }
 
+// openEnd is the end HealthKit gives a sample that is still running
+// (Date.distantFuture, see HKSample.hasUndeterminedDuration): a pregnancy, a
+// lactation or a contraceptive entry the person has not closed.
+var openEnd = time.Date(4001, 1, 1, 0, 0, 0, 0, time.UTC)
+
 // mapCategory transforms a raw Apple Health category record into a canonical CategorySample.
 func (m *mapper) mapCategory(record map[string]any, userID string) (*model.MapResult, error) {
 	ct, _ := record["categoryType"].(string)
@@ -128,6 +133,22 @@ func (m *mapper) mapCategory(record map[string]any, userID string) (*model.MapRe
 		metadata["timezone"] = tz
 	}
 
+	identity := map[string]string{
+		"user_id":       userID,
+		"provider":      "apple_health",
+		"category_type": canonicalType,
+		"start_date":    startDate.UTC().Format(time.RFC3339Nano),
+		"value_int":     fmt.Sprintf("%d", valueInt),
+	}
+	if !endDate.Before(openEnd) {
+		// Stored without an end. Closing the entry deletes this sample and
+		// saves another one with the same start and value: the open state is
+		// part of the hash, or that one would be dropped as a duplicate.
+		endDate = time.Time{}
+		metadata["ongoing"] = true
+		identity["ongoing"] = "true"
+	}
+
 	sample := model.CategorySample{
 		UserID:       userID,
 		Provider:     "apple_health",
@@ -139,15 +160,8 @@ func (m *mapper) mapCategory(record map[string]any, userID string) (*model.MapRe
 		SourceName:   stringField(record, "sourceName"),
 		ExternalID:   sampleExternalID(record),
 		Metadata:     metadata,
+		ContentHash:  model.ComputeContentHash(identity),
 	}
-
-	sample.ContentHash = model.ComputeContentHash(map[string]string{
-		"user_id":       userID,
-		"provider":      "apple_health",
-		"category_type": canonicalType,
-		"start_date":    startDate.UTC().Format(time.RFC3339Nano),
-		"value_int":     fmt.Sprintf("%d", valueInt),
-	})
 
 	return &model.MapResult{
 		CategorySamples: []model.CategorySample{sample},
