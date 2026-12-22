@@ -489,7 +489,9 @@ func (s *sealRun) resealRawObjects(ctx context.Context, u sealUser, uv *UserVaul
 			if done {
 				s.report.RawObjects++
 				p.objects++
-				s.progress()
+				if err := s.batchDone(ctx); err != nil {
+					return err
+				}
 			}
 		}
 	}

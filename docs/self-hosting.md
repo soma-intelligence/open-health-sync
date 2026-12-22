@@ -225,6 +225,7 @@ and apply when each process next starts. **Bootstrap** settings are only read fr
 | `OHS_VAULT_AWS_KEY_ARN` | none | AWS KMS key ARN. Required with `awskms` |
 | `OHS_VAULT_CACHE_USERS` | `1024` | Users whose unwrapped keys are kept in memory |
 | `OHS_VAULT_CACHE_TTL` | `10m` | How long an unwrapped key stays in memory |
+| `OHS_VAULT_AUTO_SEAL` | `true` | The `etl` role seals in the background what a version before 0.3.0 stored in clear, then stops looking. `false` leaves it to `ohs vault seal` |
 | `OHS_PUBLIC_URL` | `http://localhost:8080` | Public base URL, used for OAuth callbacks, notification URLs and [share links](share-links.md). Use your https address |
 | `OHS_RAW_STORE` | `file:///var/lib/ohs/raw` | `file:///path` or `s3://bucket?endpoint=&region=&path_style=true&sse=` |
 | `OHS_ROLES` | `api,collect,etl` | Roles this process runs |
@@ -451,9 +452,13 @@ docker compose --env-file .env -f deploy/docker-compose.yml exec ohs /ohs versio
 
 The container runs `ohs up`, so pending migrations apply on start; `ohs migrate version` prints
 the schema version. From 0.3.0 new health data is sealed by the
-[vault](security-model.md#health-data-vault); after the upgrade run `ohs vault seal` once to
-seal what the earlier version stored (it works in batches and resumes after a stop), then
-`ohs vault status --check`, which exits non-zero while anything is still stored in clear. Once a
+[vault](security-model.md#health-data-vault), and what an earlier version stored is sealed in the
+background once the new version runs: a minute after the start, one process at a time, at half
+speed so the server stays responsive. `ohs vault seal` does it at full speed (it works in batches
+and resumes after a stop), and `ohs vault status --check` exits non-zero while anything is still
+stored in clear. **Back up `OHS_ENCRYPTION_KEY` (or the vault root key, when it has its own) apart
+from the database before the upgrade**: once sealed, the data does not open without it. To choose
+the moment yourself, set `OHS_VAULT_AUTO_SEAL=false` first. Once a
 row is sealed, 0.2.0 cannot read it. There is no step-by-step downgrade (`ohs migrate down --all` drops
 everything): to go back, run the old version on a restored backup.
 
@@ -464,6 +469,39 @@ version everywhere.
 
 With the Helm chart, see [Upgrading](helm.md#upgrading) there: a Job applies the migrations
 before the new pods start.
+
+### Remove the clear values from disk
+
+Postgres does not erase a value it replaces: sealing writes a new version of every row and leaves
+the clear one in the table file as a dead tuple, and a compressed TimescaleDB chunk keeps the old
+compressed batch. Once `ohs vault status --check` passes, `ohs vault compact` rewrites them:
+
+```sh
+ohs vault compact --dry-run                 # what it would rewrite, dead rows and sizes
+ohs vault compact                           # every sealed table, chunk by chunk
+ohs vault compact --table quantity_samples  # one table
+```
+
+It runs `VACUUM FULL` on every chunk of the hypertables, on the plain tables that held clear
+values and on the chunks of the `quantity_hourly` aggregate (refreshed first), compresses again a
+chunk that was compressed, and prints a line per relation. It refuses while `ohs vault status`
+counts anything clear (`--force` runs anyway).
+
+- **Locks.** `VACUUM FULL` takes an `ACCESS EXCLUSIVE` lock on the relation it rewrites: reads and
+  writes of that chunk wait. Chunks are rewritten one at a time, so each wait is short, but run it
+  at a quiet time. `--lock-timeout` (default 30s) gives up on a relation another session holds.
+- **Older transactions.** A rewrite keeps the row versions an open transaction may still read, on
+  any database of the server. Compact waits for those older than itself, for `--lock-timeout` at
+  most, and stops with an error rather than report a rewrite that removed nothing.
+- **Disk.** A rewrite needs room for a new copy of the relation next to the old one: at most the
+  size of the largest chunk or table, which `--dry-run` prints.
+- **WAL, replicas and backups.** The rewrite removes the values from the live files only. WAL
+  segments written before it, a WAL archive (point in time recovery), a replica's own WAL history
+  and every backup taken before still hold them, until they are rotated or deleted. Take a fresh
+  base backup after compact and expire the older ones. A rewrite writes the whole relation to the
+  WAL, so expect a burst of WAL and of replication traffic.
+- **Free space** inside the filesystem is not wiped either; that is a matter for disk or volume
+  encryption.
 
 ### Schema version check
 

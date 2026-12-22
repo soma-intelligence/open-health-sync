@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"regexp"
 	"slices"
@@ -74,6 +75,8 @@ type SealCount struct {
 	// Duplicates the rows removed because the same record was stored twice.
 	Rows, Children, Duplicates int
 	ChildTable                 string
+	// Hours is the hours whose hourly buckets were written with the rows.
+	Hours int
 	// Next starts the batch after this one.
 	Next Cursor
 }
@@ -90,7 +93,8 @@ type RowSealer interface {
 	// SealClear seals rows of table stored clear: the content_hash becomes
 	// keyed, the promoted columns and content_mac are filled, the sensitive
 	// columns set to NULL. A row whose keyed hash an older stored row already
-	// carries is the same record stored twice: the newer one is deleted.
+	// carries is the same record stored twice: the newer one is deleted. The
+	// hourly buckets of the samples of a batch are written with it.
 	SealClear(ctx context.Context, tx pgx.Tx, uv *UserVault, tenant, user uuid.UUID, table string, from Cursor, limit int) (SealCount, error)
 	// Reseal rewrites rows of table (one of Tables, or HourlyTable) sealed
 	// under a key version older than uv's newest.
@@ -113,6 +117,32 @@ type SealOptions struct {
 	// Progress, when set, is called after every batch with the running
 	// report (the command prints it).
 	Progress func(SealReport)
+	// Share is the share of the time the run may work, between 0 and 1: it
+	// rests after each batch in proportion to what the batch took, so a slow
+	// database gets longer rests. Zero never rests.
+	Share float64
+	// KeepGoing goes on with the next user when one fails, and returns the
+	// errors together at the end. An unreachable key provider, or
+	// sealMaxFailures users failing in a row, still ends the run: the cause is
+	// not theirs.
+	KeepGoing bool
+}
+
+// maxSealPause bounds one rest of a run, and sealMaxFailures the users that
+// may fail in a row under KeepGoing.
+const (
+	maxSealPause    = 10 * time.Second
+	sealMaxFailures = 5
+)
+
+// sealPause is the rest after a batch that took so long, for a run that may
+// work share of the time.
+func sealPause(share float64, took time.Duration) time.Duration {
+	if share <= 0 || share >= 1 || took <= 0 {
+		return 0
+	}
+	pause := float64(took) * (1 - share) / share
+	return time.Duration(min(pause, float64(maxSealPause)))
 }
 
 // SealReport is what a Seal or Reseal run did (or, for a dry run, would have
@@ -147,6 +177,7 @@ func (r *SealReport) add(table string, c SealCount) {
 		r.Rows[c.ChildTable] += c.Children
 	}
 	r.Duplicates += c.Duplicates
+	r.Hours += c.Hours
 }
 
 // TotalRows is the converted rows of every table.
@@ -206,12 +237,11 @@ const unsealedRaw = `r.key !~ '/v[0-9]+\.[^/]*$'
 	    WHERE k.tenant_id = r.tenant_id AND k.user_id = r.user_id), 'infinity')`
 
 // clearLabel selects the share labels stored clear, over ohs_sync.shares.
-// It is the test of the guard of migration 0061.
 const clearLabel = `label <> '' AND left(label, 14) <> chr(1) || 'ohs.vault.v1:'`
 
 // clearResponse selects the stored Idempotency-Key responses that are clear
 // (a request still running stores none: status_code 0, an empty body), over
-// ohs_core.idempotency_keys. It is the test of the guard of migration 0061.
+// ohs_core.idempotency_keys.
 const clearResponse = `status_code <> 0 AND length(response_body) > 0
 	AND NOT (get_byte(response_body, 0) = 2 AND length(response_body) >= 45)`
 
@@ -219,8 +249,7 @@ const clearResponse = `status_code <> 0 AND length(response_body) > 0
 // with no sealed value, every row of the per-point tables (PerPoint), which
 // the seal command moves into series blobs, the raw objects not sealed, the
 // share labels and the stored Idempotency-Key responses still clear. It
-// reads only; any process may run it. Migration 0061 refuses to run until
-// it reports nothing.
+// reads only; any process may run it.
 func Status(ctx context.Context, pool *pgxpool.Pool) (StatusReport, error) {
 	s := StatusReport{Tables: map[string]int64{}}
 	for _, table := range statusTables() {
@@ -311,6 +340,8 @@ type sealRun struct {
 	o      SealOptions
 	report SealReport
 	action string // "seal" or "reseal", in the audit detail
+	// since is when the run last rested (or started).
+	since time.Time
 }
 
 func newSealRun(v *Vault, pool *pgxpool.Pool, raw rawstore.Store, o SealOptions, action string) (*sealRun, error) {
@@ -325,13 +356,20 @@ func newSealRun(v *Vault, pool *pgxpool.Pool, raw rawstore.Store, o SealOptions,
 			return nil, ErrCannotOpen
 		}
 	}
-	return &sealRun{v: v, pool: pool, raw: raw, o: o, report: SealReport{Rows: map[string]int{}}, action: action}, nil
+	return &sealRun{v: v, pool: pool, raw: raw, o: o, report: SealReport{Rows: map[string]int{}}, action: action, since: time.Now()}, nil
 }
 
-func (s *sealRun) progress() {
+// batchDone reports the progress after a batch and rests. It returns the
+// error of ctx when that ended during the rest.
+func (s *sealRun) batchDone(ctx context.Context) error {
 	if s.o.Progress != nil {
 		s.o.Progress(s.report)
 	}
+	if pause := sealPause(s.o.Share, time.Since(s.since)); pause > 0 && !sleep(ctx, pause) {
+		return ctx.Err()
+	}
+	s.since = time.Now()
+	return nil
 }
 
 // audit records what the run converted for u since the last event.
@@ -383,13 +421,16 @@ func (s *sealRun) tables(ctx context.Context, u sealUser, uv *UserVault, p *user
 			s.report.add(table, c)
 			p.rows += c.Rows + c.Children
 			p.duplicates += c.Duplicates
+			p.hours += c.Hours
 			if p.rows-p.reported >= sealProgressEvery {
 				p.reported = p.rows
 				if err := s.audit(ctx, u, p.detail(false)); err != nil {
 					return err
 				}
 			}
-			s.progress()
+			if err := s.batchDone(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -437,26 +478,46 @@ func Seal(ctx context.Context, v *Vault, pool *pgxpool.Pool, raw rawstore.Store,
 	if err != nil {
 		return SealReport{}, err
 	}
-	for _, u := range users {
-		err := s.sealUser(ctx, u)
-		if errors.Is(err, errUserGone) {
-			continue
-		}
-		if err != nil {
-			return s.report, err
-		}
-	}
-	if len(o.Users) == 0 {
-		// Tenant values: only a run over every user takes them.
-		if err := s.sealResponses(ctx); err != nil {
-			return s.report, err
-		}
+	// Tenant values: only a run over every user takes them.
+	if err := s.all(ctx, users, len(o.Users) == 0); err != nil {
+		return s.report, err
 	}
 	// The gauge of this process; a serving process refreshes its own.
 	if st, err := Status(ctx, pool); err == nil {
 		v.metrics.SetClearRows(st)
 	}
 	return s.report, nil
+}
+
+// all seals what is stored clear of users, one after another, then the tenant
+// values when responses is set.
+func (s *sealRun) all(ctx context.Context, users []sealUser, responses bool) error {
+	var failed []error
+	inARow := 0
+	for _, u := range users {
+		err := s.sealUser(ctx, u)
+		switch {
+		case err == nil:
+			inARow = 0
+			continue
+		case errors.Is(err, errUserGone):
+			continue
+		case !s.o.KeepGoing || ctx.Err() != nil || errors.Is(err, ErrProviderUnavailable):
+			return errors.Join(append(failed, err)...)
+		}
+		slog.WarnContext(ctx, "vault: a user's data was not sealed; going on with the next user",
+			"tenant_id", u.tenant, "user_id", u.user, "error", err)
+		failed = append(failed, err)
+		if inARow++; inARow >= sealMaxFailures {
+			return errors.Join(failed...)
+		}
+	}
+	if responses {
+		if err := s.sealResponses(ctx); err != nil {
+			return errors.Join(append(failed, err)...)
+		}
+	}
+	return errors.Join(failed...)
 }
 
 func (s *sealRun) sealUser(ctx context.Context, u sealUser) error {
@@ -478,15 +539,18 @@ func (s *sealRun) sealUser(ctx context.Context, u sealUser) error {
 	if err != nil {
 		return err
 	}
-	if s.raw != nil {
-		if err := s.sealRawObjects(ctx, u, p); err != nil {
-			return err
-		}
+	if err := s.hours(ctx, u, uv, p); err != nil {
+		return err
 	}
 	if err := s.sealLabels(ctx, u, uv); err != nil {
 		return err
 	}
-	return s.hours(ctx, u, uv, p)
+	// Last: they need the raw store as well, and when it is down everything
+	// in the database is sealed all the same.
+	if s.raw == nil {
+		return nil
+	}
+	return s.sealRawObjects(ctx, u, p)
 }
 
 // sealLabels seals the share labels of u stored clear.
@@ -521,7 +585,7 @@ func (s *sealRun) sealLabels(ctx context.Context, u sealUser, uv *UserVault) err
 		s.report.ShareLabels += int(tag.RowsAffected())
 	}
 	if len(labels) > 0 {
-		s.progress()
+		return s.batchDone(ctx)
 	}
 	return nil
 }
@@ -569,7 +633,9 @@ func (s *sealRun) sealResponses(ctx context.Context) error {
 		}
 		// A row changed under the run is read again as it is now.
 		s.report.IdempotentResponses += done
-		s.progress()
+		if err := s.batchDone(ctx); err != nil {
+			return err
+		}
 	}
 }
 
@@ -594,7 +660,9 @@ func (s *sealRun) hours(ctx context.Context, u sealUser, uv *UserVault, p *userP
 		from = c.Next
 		s.report.Hours += c.Rows
 		p.hours += c.Rows
-		s.progress()
+		if err := s.batchDone(ctx); err != nil {
+			return err
+		}
 	}
 }
 
@@ -680,7 +748,9 @@ func (s *sealRun) sealRawObjects(ctx context.Context, u sealUser, p *userProgres
 			if done {
 				s.report.RawObjects++
 				p.objects++
-				s.progress()
+				if err := s.batchDone(ctx); err != nil {
+					return err
+				}
 			}
 		}
 	}

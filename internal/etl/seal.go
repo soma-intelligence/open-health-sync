@@ -151,6 +151,16 @@ func (q *queuedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Ro
 	return q.Tx.QueryRow(ctx, sql, args...)
 }
 
+// liftDecompressionCap lets the transaction update rows of compressed chunks
+// past timescaledb.max_tuples_decompressed_per_dml_transaction, as the
+// deletions do: a row is updated in place, which decompresses the batch of up
+// to 1,000 rows it is in. Limit bounds the rows of a transaction, not the
+// batches they are spread over.
+func liftDecompressionCap(ctx context.Context, tx TxLike) error {
+	_, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`)
+	return err
+}
+
 // SealClear implements vault.RowSealer.
 func (Sealer) SealClear(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, tenant, user uuid.UUID, table string, from vault.Cursor, limit int) (vault.SealCount, error) {
 	sc := scope{tenant: tenant, user: user, uv: uv}
@@ -159,6 +169,9 @@ func (Sealer) SealClear(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, ten
 		c   vault.SealCount
 		err error
 	)
+	if err := liftDecompressionCap(ctx, q); err != nil {
+		return c, fmt.Errorf("seal %s rows: %w", table, err)
+	}
 	switch {
 	case perPointParents[table].sql != "":
 		c, err = convertPerPoint(ctx, q, sc, table, limit)
@@ -225,6 +238,13 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 		return c, nil
 	}
 	c.Next = nextCursor(table, rows, from)
+	// The hours of the samples get their buckets in this transaction, so a
+	// run stopped anywhere leaves no sealed sample without them, and an hour
+	// that counted a duplicate is counted again without it.
+	var hours hourSet
+	if table == tQuantity {
+		hours = hourSet{}
+	}
 
 	// The sealed rows that already carry the keyed hash of one of these: the
 	// same record stored twice. A table with a dedup unique would refuse the
@@ -313,6 +333,8 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 		return at.Compare(bt)
 	})
 	for _, r := range rows {
+		at, _ := r[timeCol].(time.Time)
+		hours.add(r.text("quantity_type"), at)
 		old := r.text("content_hash")
 		hash := sc.hash(old)
 		k := keyOf(hash, r)
@@ -326,7 +348,6 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 					return c, err
 				}
 				if aliased(table) {
-					at, _ := r["start_date"].(time.Time)
 					if err := rekeyAliases(ctx, tx, sc, table, old, hash, at); err != nil {
 						return c, err
 					}
@@ -347,7 +368,8 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 		}
 		c.Rows++
 	}
-	return c, nil
+	c.Hours = hours.len()
+	return c, recomputeHourSet(ctx, tx, sc, hours)
 }
 
 // deleteStored deletes one row of table, clear or sealed as said, and the
@@ -525,6 +547,9 @@ func (Sealer) Reseal(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, tenant
 		return c, fmt.Errorf("etl: reseal: %s is not a sealed table", table)
 	}
 	q := &queuedTx{Tx: tx, batch: &pgx.Batch{}}
+	if err := liftDecompressionCap(ctx, q); err != nil {
+		return c, fmt.Errorf("reseal %s rows: %w", table, err)
+	}
 	// A sealed row is format (1) || key version (4, big endian) || ...
 	newest := binary.BigEndian.AppendUint32(nil, uv.Version())
 	args := []any{tenant, user, newest}

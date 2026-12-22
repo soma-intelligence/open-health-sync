@@ -241,6 +241,7 @@ var registry = []Setting{
 	{Name: "OHS_VAULT_CACHE_TTL", Label: "Key cache lifetime", Section: "Vault", Type: TypeDuration, Default: "10m", Apply: ApplyBootstrap,
 		Help:     "How long an unwrapped user key stays in memory, for example 10m.",
 		Validate: check(positiveDuration("OHS_VAULT_CACHE_TTL"))},
+	boolSetting("OHS_VAULT_AUTO_SEAL", "Seal older data", "Vault", "Seal in the background what an earlier version stored in clear, at half speed so the server stays responsive. False leaves it to `ohs vault seal`.", "true", ApplyBootstrap),
 }
 
 // withNote says how a derived default is computed.

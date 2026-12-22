@@ -9,6 +9,19 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- What a version before 0.3.0 stored in clear is sealed without a command: the `etl` role converts it in the background
+  after an upgrade, one process at a time and at half speed, resumes after a restart and ends once nothing is left
+  (`OHS_VAULT_AUTO_SEAL`, on by default; `false` leaves it to `ohs vault seal`). Sealed data does not open without the
+  vault's root key: back up `OHS_ENCRYPTION_KEY`, or the root key when it has its own, before the upgrade.
+- `ohs vault compact [--dry-run] [--force] [--table <name>] [--lock-timeout <duration>]` rewrites every chunk of the
+  sealed hypertables, the hourly aggregate and the plain tables that held clear values (`VACUUM FULL`, a compressed
+  chunk compressed again), so the row versions sealing replaced leave the table files. It refuses while anything is
+  stored clear, and waits for the transactions older than itself, which would keep the old versions. WAL archives,
+  replicas and older backups keep what they held:
+  [self-hosting.md](docs/self-hosting.md#remove-the-clear-values-from-disk).
+- The response an `Idempotency-Key` request stores for 24 hours is sealed under a key derived from the tenant key, and a
+  share link's label under the user's data key. Values stored before are read clear until they are converted;
+  `ohs vault status` counts them.
 - App records ([app-records.md](docs/app-records.md)): the JSON documents an app keeps for a user (a journal page, a
   check-in), in collections the app names. `POST /v1/users/{id}/app-records/{collection}` writes changes on top of the
   revision a device last saw and answers each one `applied`, `conflict` or `rejected`; `GET` lists what changed after a
@@ -384,6 +397,12 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- `ohs vault seal` is about 37 times faster on a history in many chunks (35,000 samples over two years in compressed
+  chunks: 404 seconds before, 11 after): each row looked into every chunk of the table instead of its own. It also no
+  longer stops with "tuple decompression limit exceeded by operation" on compressed chunks.
+- An hour that held a record stored twice kept counting it twice in the hourly statistics after `ohs vault seal` removed
+  the second copy. The hours of a batch are now computed in its transaction, which also keeps the statistics fast while
+  a long run goes on.
 - Upgrading an instance with more than 100,000 samples in compressed chunks (older than 30 days) no
   longer stops at migration `0050` with "tuple decompression limit exceeded by operation", which left
   the schema dirty. The migration lifts that TimescaleDB limit for its own transaction.

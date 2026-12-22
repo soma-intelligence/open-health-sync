@@ -52,8 +52,11 @@ DC="docker compose --env-file .env -f deploy/docker-compose.yml"
   `OHS_VAULT_ROOT_KEY`) to 32 random bytes, or a KMS provider with `OHS_VAULT_KEY_PROVIDER`, run
   `ohs vault rotate root` once, then restart every process. Back the root key up apart from the
   database: losing it loses the health data ([self-hosting.md](self-hosting.md)).
-- **Seal what an earlier version stored.** After an upgrade to 0.3.0, run `ohs vault seal` once
-  and check with `ohs vault status --check`.
+- **Check that what an earlier version stored is sealed.** After an upgrade it is sealed in the
+  background (or at full speed with `ohs vault seal`); `ohs vault status --check` exits 0 once
+  nothing is left. Then run `ohs vault compact`, so the clear values also leave the table files,
+  take a new backup, and expire the older ones and the archived WAL, which still hold them
+  ([self-hosting.md](self-hosting.md#remove-the-clear-values-from-disk)).
 - **Set a strong `POSTGRES_PASSWORD`** before the first `up`: `openssl rand -hex 24`, as the
   quickstart does. Since 0.3.0 the compose file has no default and refuses to run without one.
   It only applies when the volume is created; afterwards, and to leave the old default `ohs` of
@@ -79,7 +82,7 @@ DC="docker compose --env-file .env -f deploy/docker-compose.yml"
 
 - **Encrypt the disks** that hold the Postgres volume, the raw store and backups. The vault
   seals health values and raw payloads, but ids, record types, times, units and providers stay
-  in clear, and rows stored before 0.3.0 stay in clear until `ohs vault seal`.
+  in clear, and rows stored before 0.3.0 stay in clear until they are sealed (above).
 - **Keep the raw folder private** to the container user:
   `chown -R 65532:65532 <folder> && chmod 750 <folder>`. Files are created 0600.
 - **On S3, turn on default server-side encryption** and block public access on the bucket,
