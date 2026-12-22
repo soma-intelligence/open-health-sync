@@ -44,7 +44,7 @@ func TestMapDaily(t *testing.T) {
 	for _, s := range res.QuantitySamples {
 		records = append(records, s.Metadata)
 	}
-	require.Len(t, records, 1+len(res.QuantitySamples), "the summary and every sample")
+	require.Len(t, records, 9, "the summary, six day figures and two heart rate readings")
 	for _, md := range records {
 		assert.NotContains(t, md, "average_stress_level")
 		assert.NotContains(t, md, "max_stress_level")

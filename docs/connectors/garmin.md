@@ -323,10 +323,22 @@ distance, energy, floors and resting heart rate samples. They are no longer writ
 re-processing the day again does not remove them, because a copy with the same figures and
 other metadata writes nothing. To drop them, delete the person's Garmin day records, then
 [re-process](../self-hosting.md#operating-notes) their Garmin raw files. This deletes data: run it
-for one user at a time, with the two ids filled in, and only when their Garmin raw files are still
-stored (days older than `OHS_RETENTION_DAYS` are gone from both):
+for one user at a time, with the two ids filled in. First check that their Garmin raw files are
+still stored (days older than `OHS_RETENTION_DAYS` are gone from both). If this count is 0, stop:
 
 ```sql
+SELECT count(*) FROM ohs_sync.raw_objects
+WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>';
+```
+
+Then run the delete and the re-process queue in one transaction, so that either both happen or
+neither does. Samples older than 30 days are compressed, and deleting from them takes the
+`SET LOCAL` line: without it a user with many days fails past TimescaleDB's limit on
+decompressed rows, after the first `DELETE` has been committed.
+
+```sql
+BEGIN;
+SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
 DELETE FROM ohs_data.daily_summaries
 WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>';
 DELETE FROM ohs_data.quantity_samples
@@ -334,12 +346,19 @@ WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>
   AND external_id LIKE 'daily\_%'
   AND quantity_type IN ('step_count', 'distance_walking_running', 'active_energy_burned',
                         'basal_energy_burned', 'flights_climbed', 'resting_heart_rate');
+INSERT INTO ohs_sync.etl_jobs (tenant_id, user_id, provider, key, tier)
+SELECT o.tenant_id, o.user_id, o.provider, o.key, 'standard'
+FROM ohs_sync.raw_objects o
+WHERE o.provider = 'garmin' AND o.tenant_id = '<tenant id>' AND o.user_id = '<user id>'
+  AND NOT EXISTS (SELECT 1 FROM ohs_sync.etl_jobs j
+                  WHERE j.key = o.key AND j.status IN ('pending', 'running'));
+COMMIT;
 ```
 
-Then queue the jobs as in the recipe, with `AND o.provider = 'garmin'` added to its `WHERE`.
-The `dailies` lines in the raw files hold every figure of the day, so the rows come back
-without the two keys. The day's minimum, average and maximum heart rate stay in the metadata, as
-for other connectors.
+The `INSERT` is the re-process query of the recipe with `o.provider = 'garmin'` added. The
+`dailies` lines in the raw files hold every figure of the day, so the rows come back
+without the two keys once the workers have run the jobs. The day's minimum, average and
+maximum heart rate stay in the metadata, as for other connectors.
 
 Not pulled: activity details and FIT files (GPS tracks), Move IQ, health snapshots, women's
 health, enhanced beat-to-beat intervals. Values outside plausible ranges (a heart rate of 0, an
