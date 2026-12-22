@@ -28,17 +28,17 @@ var sessionOwnEvent = map[string]bool{"POST /console/session": true, "PUT /conso
 // installed on the auth slot only when the console is on. An error it returns
 // never holds the token, its hash or the CSRF token: the middleware logs it.
 func (s *server) sessionAuth(r *http.Request, token string) (auth.Principal, error) {
+	// Whatever comes of it, live, ended or refused, this is the console and
+	// not a project.
+	if result := hostedResult(r.Context()); result != nil {
+		result.console = true
+	}
 	sess, err := s.sessions.Lookup(r.Context(), auth.Hash(token))
 	if errors.Is(err, consolesession.ErrNotFound) {
 		return auth.Principal{}, auth.ErrUnauthenticated
 	}
 	if err != nil {
 		return auth.Principal{}, err
-	}
-	// A resolved console session remains a preview even when an origin
-	// check or rate limit rejects it before the auth slot is populated.
-	if result := hostedResult(r.Context()); result != nil {
-		result.console = true
 	}
 	if !sameOrigin(r, s.d.PublicURL) {
 		return auth.Principal{}, &auth.ForbiddenError{Detail: auth.DetailOrigin}

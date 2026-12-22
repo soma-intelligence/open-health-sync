@@ -173,6 +173,7 @@ var registry = []Setting{
 		DefaultNote: "127.0.0.1:8081 for a process without the api role, off with it",
 		Help:        "Serves /healthz, /readyz and /metrics without a credential. off turns it off.",
 		Validate:    anyValue},
+	boolSetting("OHS_HOSTED_READ_METRICS", "Hosted read counts", "Metrics", "For an instance run as a hosted service: count in this database, per project and UTC day, how its keys read samples, and keep the counts 7 days. Nothing is sent, and no user, key or health value is kept.", "false", ApplyRestart),
 
 	// Retention
 	intSetting("OHS_RETENTION_DAYS", "Data retention (days)", "Retention", "Delete raw files and normalized data older than this many days. 0 keeps everything.", "0", 0, math.MaxInt, ApplyLive),

@@ -39,6 +39,10 @@ type Config struct {
 	// /metrics presents. MetricsListen (OHS_METRICS_LISTEN) serves /metrics
 	// on an address of its own instead of the API listener.
 	MetricsToken, MetricsListen string
+	// HostedReadMetrics counts how project keys read samples, in the
+	// database of this instance only (OHS_HOSTED_READ_METRICS, default
+	// false), for an instance run as a hosted service.
+	HostedReadMetrics bool
 	// OpsListen (OHS_OPS_LISTEN) serves /healthz, /readyz and /metrics on an
 	// address of its own, without a credential: the only HTTP a process
 	// without the api role has. Empty is off. Load sets DefaultOpsListen for
@@ -561,6 +565,13 @@ func Load(env func(string) (string, bool), environ []string) (Config, error) {
 		if err := metricsToken(c.MetricsToken); err != nil {
 			return Config{}, err
 		}
+	}
+	if v := get("OHS_HOSTED_READ_METRICS", ""); v != "" {
+		b, err := boolValue("OHS_HOSTED_READ_METRICS")(v)
+		if err != nil {
+			return Config{}, err
+		}
+		c.HostedReadMetrics = b
 	}
 	c.MetricsListen = get("OHS_METRICS_LISTEN", "")
 	if c.MetricsListen != "" && c.MetricsListen == c.Listen {

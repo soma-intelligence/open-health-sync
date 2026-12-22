@@ -53,9 +53,6 @@ type Principal struct {
 	KeyID string
 	// Admin is true for an API key of the instance admin tenant.
 	Admin bool
-	// HostedExternal is assigned only by hosted provisioning. Nil means
-	// unclassified; this flag never grants access.
-	HostedExternal *bool `json:"-"`
 	// KeyScopes are the scopes of the API key (KeyScopes of this package),
 	// or, for a user token, of the key that minted it: a token never does
 	// more than its key. Nil means every scope: a token tied to no key, or

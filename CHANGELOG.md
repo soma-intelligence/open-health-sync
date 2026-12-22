@@ -9,10 +9,12 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
-- Hosted operators can opt in with `OHS_HOSTED_READ_METRICS=true` to local daily samples
-  response classes, empty/nonempty totals and first successful project reads. Only keys
-  provisioned as exclusively external qualify. Collection defaults off; nothing is sent.
-
+- `OHS_HOSTED_READ_METRICS=true`, for an instance run as a hosted service, counts in its own database how
+  project keys read samples: answers by class, empty and nonempty reads, and the first complete read, per project
+  and UTC day. A restart, an outage or a killed process is accounted for, `ohs_hosted_reads_dropped_total` says
+  what was lost, and rows go after 7 days ([observability.md](docs/observability.md#hosted-read-counts)). Off by
+  default; nothing is sent. Migration `0061` adds `ohs_core.hosted_counters`, `hosted_read_events`, `hosted_runs`
+  and `hosted_gaps`.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

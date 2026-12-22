@@ -416,6 +416,11 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 	}
 
 	if cfg.Roles["api"] {
+		// The read counts of a hosted instance (OHS_HOSTED_READ_METRICS), nil
+		// when off. Deferred before the audit writer, so closed after it: the
+		// audit events go first.
+		reads := hostedmetrics.New(pool, cfg.HostedReadMetrics)
+		defer reads.Close()
 		// The audit events of the high volume actions are written in batches.
 		// Closed once every role has stopped, the HTTP server included, and
 		// before the pool (deferred earlier) closes: that writes what is
@@ -468,6 +473,9 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			Audit:                    auditWriter,
 		}
 		apiTuning(cfg, &deps, live)
+		if reads != nil {
+			deps.HostedReads = reads
+		}
 		if cfg.Roles["etl"] {
 			deps.ETLMetrics = etlMetrics
 		}
@@ -507,13 +515,6 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			// process, ended when the server shuts down.
 			deps.Stream = api.NewStreamHub(pool, api.StreamOptions{Max: cfg.StreamMax, MaxPerTenant: cfg.StreamMaxPerTenant})
 			goRole("event stream", func() error { return deps.Stream.Run(ctx) })
-		}
-		if opts.lookup != nil {
-			if enabled, _ := opts.lookup("OHS_HOSTED_READ_METRICS"); enabled == "true" {
-				reads := hostedmetrics.New(pool, true)
-				defer reads.Close()
-				deps.HostedReads = reads
-			}
 		}
 		srv := newHTTPServer(cfg.Listen, api.NewRouter(deps), logger)
 		if deps.Stream != nil {

@@ -91,6 +91,7 @@ listener it is instance wide and refuses every scrape until you open it with
 | `ohs_auth_failures_total` | counter | Well formed API keys and user tokens refused with 401. A steady rise is a client with a stale key, or someone guessing |
 | `ohs_audit_write_failures_total` | counter | [Audit events](audit-log.md) that could not be written; alert when it rises |
 | `ohs_audit_dropped_total` | counter | Audit events of reads and uploads lost after a batch failed three times (a full queue falls back to a synchronous write and loses nothing); alert when it rises |
+| `ohs_hosted_reads_dropped_total` | counter | Reads missing from the [hosted read counts](#hosted-read-counts); absent unless they are on |
 | `ohs_etl_pending_failed_records` | gauge | Records that failed and wait for a replay; alert when above 0 |
 | `ohs_etl_parked_jobs` | gauge | ETL jobs that ran out of attempts |
 | `ohs_etl_unprocessed_objects` | gauge | Raw objects past the grace period with no finished job |
@@ -132,6 +133,28 @@ scrape never waits for the database, and a queue of millions of jobs is not coun
 than that. They are instance wide, so every replica of a role reports the same values: take
 `max`, not `sum`. Label values are fixed sets (queues, tiers, outcomes, provider slugs, tables,
 loops): no tenant, user or job id.
+
+### Hosted read counts
+
+For an instance run as a hosted service, where the operator wants to know that new projects reach
+their first successful call. Off by default; `OHS_HOSTED_READ_METRICS=true` on every `api` process
+turns it on. The counts stay in this database and are deleted after 7 days. Nothing is sent
+anywhere, and no row holds a user, a key, an address or a health value.
+
+Only `GET /v1/users/{id}/samples` counts, and only with a project's own API key: the instance
+admin's key, the console, the admin routes and user tokens are left out. A request with no valid
+credential counts under the nil tenant id (`00000000-0000-0000-0000-000000000000`).
+
+| Table in `ohs_core` | Holds |
+|---|---|
+| `hosted_counters` | Per UTC day and tenant: answers by class (`api_requests`: `2xx`, `3xx`, `4xx`, `5xx`) and complete reads (`api_sample_results`: `empty`, `nonempty`) |
+| `hosted_read_events` | The first complete read of each tenant and UTC day; deleted with the tenant |
+| `hosted_runs` | One row per `api` process and start. Everything it saw before `flushed_through` is stored |
+| `hosted_gaps` | What was lost and between which instants: a process that was killed, one cut off from the database for more than 2 minutes, or more distinct counts than the 10,000 it holds in memory |
+
+A request only adds to counts in memory; each process writes them every 5 seconds and when it
+stops. While the database is away it keeps them and tries again. Compare instants of several
+processes only when the clocks of their hosts are in sync.
 
 ## Traces
 

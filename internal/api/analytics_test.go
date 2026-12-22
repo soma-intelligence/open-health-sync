@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,22 +18,27 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 )
 
-type observedReads struct {
-	status  []int
-	results []bool
-	tenant  uuid.UUID
-	gaps    int
+// observedRead is one ObserveRead call, without its time.
+type observedRead struct {
+	tenant                      uuid.UUID
+	status                      int
+	complete, project, nonempty bool
 }
 
-func (o *observedReads) ObserveRead(id uuid.UUID, _ time.Time, status int, complete, external, nonempty bool) {
-	o.status = append(o.status, status)
-	if status == 200 && complete && external {
-		o.tenant = id
-		o.results = append(o.results, nonempty)
-	}
+type observedReads struct{ got []observedRead }
+
+func (o *observedReads) ObserveRead(id uuid.UUID, _ time.Time, status int, complete, project, nonempty bool) {
+	o.got = append(o.got, observedRead{id, status, complete, project, nonempty})
 }
 
-func (o *observedReads) Gap() { o.gaps++ }
+func (o *observedReads) Dropped() int64 { return 7 }
+
+// take returns what was observed since the last call.
+func (o *observedReads) take() []observedRead {
+	got := o.got
+	o.got = nil
+	return got
+}
 
 type interruptedResponse struct{ http.ResponseWriter }
 
@@ -40,65 +46,123 @@ func (interruptedResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPi
 
 func TestHostedRead(t *testing.T) {
 	key, hash := newKey(t, auth.PrefixSecretKey)
-	p := auth.Principal{TenantID: uuid.New(), KeyID: uuid.NewString(), HostedExternal: new(true)}
+	p := auth.Principal{TenantID: uuid.New(), KeyID: uuid.NewString()}
 	known := map[string]auth.Principal{hash: p}
-	var got observedReads
-	g := newGuardServer(t, known, func(d *Deps) { d.HostedReads = &got })
+	var sink observedReads
 	path := "/v1/users/" + uuid.NewString() + "/samples"
-	var rows []any
-	var queryErr error
-	mux := http.NewServeMux()
-	g.s.tenantRoute(mux, "GET /v1/users/{id}/samples", listRoute(g.s, func(context.Context, read.Querier, uuid.UUID, uuid.UUID, read.Query) (read.Page[any], error) {
-		return read.Page[any]{Records: rows}, queryErr
-	}))
-	h := g.s.instrument(compress(mux))
-	send := func(method string, w http.ResponseWriter) {
-		r := httptest.NewRequest(method, path, nil)
-		r.Header.Set("Authorization", "Bearer "+key)
-		r.Header.Set("Accept-Encoding", "gzip")
-		r.Header.Set("X-External", "true")
-		h.ServeHTTP(w, r)
+	var (
+		rows     []any
+		queryErr error
+		abort    bool
+	)
+	// The real middleware and samples handler, over a query the test decides.
+	serve := func(tweak ...func(*Deps)) func(method, key string, w http.ResponseWriter) {
+		g := newGuardServer(t, known, append(tweak, func(d *Deps) { d.HostedReads = &sink })...)
+		mux := http.NewServeMux()
+		g.s.tenantRoute(mux, samplesPattern, listRoute(g.s, func(context.Context, read.Querier, uuid.UUID, uuid.UUID, read.Query) (read.Page[any], error) {
+			if abort {
+				panic(http.ErrAbortHandler)
+			}
+			return read.Page[any]{Records: rows}, queryErr
+		}))
+		h := g.s.instrument(compress(mux))
+		return func(method, key string, w http.ResponseWriter) {
+			r := httptest.NewRequest(method, path, nil)
+			if key != "" {
+				r.Header.Set("Authorization", "Bearer "+key)
+			}
+			r.Header.Set("Accept-Encoding", "gzip")
+			r.Header.Set("X-External", "true")
+			h.ServeHTTP(w, r)
+		}
 	}
-	send("GET", httptest.NewRecorder())
+	send := serve()
+	one := func(want observedRead) {
+		t.Helper()
+		require.Equal(t, []observedRead{want}, sink.take())
+	}
+	project := func(status int) observedRead { return observedRead{tenant: p.TenantID, status: status, project: true} }
+
+	// A complete answer is a success, empty or not.
+	send("GET", key, httptest.NewRecorder())
+	one(observedRead{p.TenantID, 200, true, true, false})
 	rows = []any{struct{}{}}
-	send("GET", httptest.NewRecorder())
-	send("HEAD", httptest.NewRecorder())
-	send("GET", interruptedResponse{httptest.NewRecorder()})
+	send("GET", key, httptest.NewRecorder())
+	one(observedRead{p.TenantID, 200, true, true, true})
+	// HEAD reads nothing.
+	send("HEAD", key, httptest.NewRecorder())
+	require.Empty(t, sink.take())
+	// A body that does not reach the socket, or does not encode, is a 200
+	// that is no success.
+	send("GET", key, interruptedResponse{httptest.NewRecorder()})
+	one(project(200))
 	rows = []any{make(chan int)}
-	send("GET", httptest.NewRecorder())
-	require.Equal(t, p.TenantID, got.tenant)
-	require.Equal(t, []bool{false, true}, got.results)
-	require.Equal(t, []int{200, 200, 200, 200}, got.status)
+	send("GET", key, httptest.NewRecorder())
+	one(project(200))
 	rows = nil
-	for _, change := range []func(*auth.Principal){
-		func(p *auth.Principal) { p.Admin = true },
-		func(p *auth.Principal) { p.SessionID = uuid.New() },
-		func(p *auth.Principal) { p.ActorTenantID = uuid.New() },
-		func(p *auth.Principal) { p.HostedExternal = new(false) },
-		func(p *auth.Principal) { p.HostedExternal = nil },
+	// An aborted response is neither a success nor a counted class.
+	abort = true
+	require.PanicsWithValue(t, http.ErrAbortHandler, func() { send("GET", key, httptest.NewRecorder()) })
+	require.Empty(t, sink.take())
+	abort = false
+	queryErr = io.ErrShortBuffer
+	send("GET", key, httptest.NewRecorder())
+	one(project(500))
+	queryErr = nil
+
+	// Only the key of a project that is not the instance admin's is a
+	// project read; the others are not anonymous either.
+	for name, change := range map[string]func(*auth.Principal){
+		"admin key":       func(p *auth.Principal) { p.Admin = true },
+		"acting tenant":   func(p *auth.Principal) { p.ActorTenantID = uuid.New() },
+		"console session": func(p *auth.Principal) { p.SessionID = uuid.New() },
+		"user token":      func(p *auth.Principal) { p.UserID = new(uuid.New()) },
 	} {
 		actor := p
 		change(&actor)
 		known[hash] = actor
-		send("GET", httptest.NewRecorder())
+		w := httptest.NewRecorder()
+		send("GET", key, w)
+		require.Empty(t, sink.take(), name)
+		require.Equal(t, name == "user token", w.Code == http.StatusForbidden, name)
 	}
-	g.get("/healthz", "", "")
-	g.get("/mcp", "", "")
-	require.Len(t, got.status, 4)
-	require.Equal(t, 1, got.gaps)
-	known[hash] = p
-	g.get(path, "", "")
-	queryErr = io.ErrShortBuffer
-	send("GET", httptest.NewRecorder())
+
+	// Refusals: the project's own, then those of nobody.
 	p.KeyScopes = []string{}
 	known[hash] = p
-	g.get(path, key, "")
-	g = newGuardServer(t, known, func(d *Deps) {
-		d.HostedReads = &got
-		d.RateLimitAPI = RateLimit{Rate: 0.001, Burst: 1}
-	})
-	g.get(path, key, "")
-	g.get(path, key, "")
-	require.Equal(t, []int{401, 500, 403, 403, 429}, got.status[4:])
-	require.Len(t, got.results, 2)
+	send("GET", key, httptest.NewRecorder())
+	one(project(403))
+	p.KeyScopes = nil
+	known[hash] = p
+	send("GET", "", httptest.NewRecorder())
+	one(observedRead{status: 401})
+	unknown, _ := newKey(t, auth.PrefixSecretKey)
+	send("GET", unknown, httptest.NewRecorder())
+	one(observedRead{status: 401})
+
+	limited := serve(func(d *Deps) { d.RateLimitAPI = RateLimit{Rate: 0.001, Burst: 1} })
+	limited("GET", key, httptest.NewRecorder())
+	limited("GET", key, httptest.NewRecorder())
+	require.Equal(t, []observedRead{{p.TenantID, 200, true, true, false}, project(429)}, sink.take())
+
+	// The other routes tell the recorder nothing.
+	g := newGuardServer(t, known, func(d *Deps) { d.HostedReads = &sink })
+	for _, other := range []string{"/healthz", "/mcp", "/v1/users", "/v1/users/" + uuid.NewString() + "/samples/stats",
+		"/v1/admin/tenants/" + p.TenantID.String() + "/users/" + uuid.NewString() + "/samples"} {
+		g.get(other, key, "")
+		g.get(other, "", "")
+	}
+	require.Empty(t, sink.take())
+}
+
+// The reads a recorder dropped are a metric while it is on, and no metric at
+// all on an instance without it.
+func TestHostedReadsDroppedMetric(t *testing.T) {
+	render := func(tweak ...func(*Deps)) string {
+		var b strings.Builder
+		renderMetrics(&b, newGuardServer(t, nil, tweak...).s.metrics, nil)
+		return b.String()
+	}
+	require.NotContains(t, render(), "hosted")
+	require.Contains(t, render(func(d *Deps) { d.HostedReads = &observedReads{} }), "\nohs_hosted_reads_dropped_total 7\n")
 }

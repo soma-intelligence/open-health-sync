@@ -46,10 +46,6 @@ const DefaultIngestLimit = 8
 
 // Deps is what the router needs.
 type Deps struct {
-	HostedReads interface {
-		ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, externalProjectKey, nonempty bool)
-		Gap()
-	}
 	Pool  *pgxpool.Pool
 	Store *tenant.Store
 	Raw   rawstore.Store
@@ -176,6 +172,15 @@ type Deps struct {
 	// closes it after the HTTP server stopped, which writes what is queued.
 	// Nil writes every event before the request ends, as before.
 	Audit *audit.Writer
+	// HostedReads, when set, is told how each GET /v1/users/{id}/samples of a
+	// project key, or of nobody (no valid credential), ended. It is called
+	// before the request ends, so it must not wait for anything. Dropped is
+	// the total it lost, for /metrics. Nil observes nothing
+	// (OHS_HOSTED_READ_METRICS off).
+	HostedReads interface {
+		ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, externalProjectKey, nonempty bool)
+		Dropped() int64
+	}
 	// CompressionOff leaves every response as it is, for an instance behind
 	// a proxy that compresses. By default JSON, NDJSON, FHIR, CSV and YAML
 	// responses are gzipped for a client that accepts it.
@@ -235,6 +240,9 @@ func newServer(d Deps) *server {
 	s.authFail = newLiveAuthFailures(func() RateLimit { return s.limits().AuthFailures })
 	if d.Audit != nil {
 		s.metrics.auditDropped = d.Audit.Dropped
+	}
+	if d.HostedReads != nil {
+		s.metrics.hostedDropped = d.HostedReads.Dropped
 	}
 	return s
 }
@@ -392,9 +400,6 @@ func (s *server) instrument(next http.Handler) http.Handler {
 		defer func() {
 			v := recover()
 			if v == http.ErrAbortHandler {
-				if result != nil && !result.console && r.Pattern == samplesPattern {
-					s.d.HostedReads.Gap()
-				}
 				span.SetStatus(codes.Error, "")
 				span.End()
 				panic(v)
@@ -410,13 +415,9 @@ func (s *server) instrument(next http.Handler) http.Handler {
 				code = http.StatusOK
 			}
 			s.metrics.count(r.Pattern, code)
-			if result != nil && !result.console && r.Pattern == samplesPattern {
-				p, ok := slot.Principal()
-				if !ok && result.limited != nil {
-					p, ok = *result.limited, true
-				}
+			if result != nil && r.Pattern == samplesPattern {
 				complete := result.encoded && !sw.writeFailed && v == nil && r.Context().Err() == nil
-				s.observeSamples(p, ok, code, complete, result.nonempty)
+				s.observeSamples(result, code, complete)
 			}
 			if p, ok := slot.Principal(); ok {
 				s.audit(r, p, code, slot.MissingScope())
@@ -444,32 +445,39 @@ func (s *server) instrument(next http.Handler) http.Handler {
 }
 
 type sampleResultKey struct{}
+
+// sampleResult is what a samples read leaves for Deps.HostedReads.
 type sampleResult struct {
-	console           bool
+	// caller is who the presented key or token belongs to, set as soon as
+	// the lookup knows, so a request refused after that (429, 403) is not
+	// taken for one of nobody. console is true for a request that presented
+	// the console cookie, live or ended.
+	caller  *auth.Principal
+	console bool
+	// encoded is true once the whole page was written, nonempty when it had
+	// records.
 	encoded, nonempty bool
-	limited           *auth.Principal
 }
 
+// hostedResult is the sampleResult of the request, nil when nothing observes
+// it.
 func hostedResult(ctx context.Context) *sampleResult {
 	result, _ := ctx.Value(sampleResultKey{}).(*sampleResult)
 	return result
 }
 
-func (s *server) observeSamples(p auth.Principal, authenticated bool, code int, complete, nonempty bool) {
-	sink := s.d.HostedReads
-	if !authenticated {
-		// Refused requests contribute only an anonymous response class.
-		sink.ObserveRead(uuid.Nil, time.Now().UTC(), code, false, false, false)
-		return
-	}
-	if p.Admin || p.UserID != nil || p.SessionID != uuid.Nil || p.ActorTenantID != uuid.Nil {
-		return
-	}
-	if p.HostedExternal == nil || p.KeyID == "" || p.TenantID == uuid.Nil {
-		sink.Gap()
-		return
-	}
-	if *p.HostedExternal {
-		sink.ObserveRead(p.TenantID, time.Now().UTC(), code, complete, true, complete && nonempty)
+// observeSamples tells the recorder about a samples read of a project key, or
+// of nobody. What the credential resolved to decides, never something the
+// client says: the instance admin's key, a console session and a user token
+// are not a project reading its data.
+func (s *server) observeSamples(result *sampleResult, code int, complete bool) {
+	p := result.caller
+	switch {
+	case result.console:
+	case p == nil:
+		s.d.HostedReads.ObserveRead(uuid.Nil, time.Now(), code, false, false, false)
+	case p.Admin || p.UserID != nil || p.SessionID != uuid.Nil || p.ActorTenantID != uuid.Nil:
+	default:
+		s.d.HostedReads.ObserveRead(p.TenantID, time.Now(), code, complete, true, complete && result.nonempty)
 	}
 }
