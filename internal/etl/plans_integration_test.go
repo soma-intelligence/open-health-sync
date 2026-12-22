@@ -7,12 +7,15 @@ package etl
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 // joinWaste runs a statement under EXPLAIN ANALYZE and returns how many row
@@ -117,4 +120,37 @@ func TestRangeReadsDoNotNeedPlannerStatistics(t *testing.T) {
 	for name, sql := range map[string]string{"hourSamples": hourSamples, "derivedSamples": derivedSamples, "hourStale": hourStale} {
 		assert.Empty(t, e.joinFilters(sql), name)
 	}
+}
+
+// The ids of new samples follow the order of the upload, whatever plan the
+// statement that skips the stored ones gets: reads break a tie on the start
+// time by id, so another order would change what a list, an export or a FHIR
+// page answers for the same data.
+func TestNewSamplesKeepTheOrderOfTheUpload(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		at := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		// A stored history much larger than the upload, which makes the
+		// planner build its hash table on the upload.
+		e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, source_name, quantity_type, value, unit, start_date, content_hash)
+			SELECT $1, $2, 'oura', 'x', 'step_count', 1, 'count', $3::timestamptz + make_interval(secs => s), 'stored' || s
+			FROM generate_series(0, 49999) s`, e.tenant, e.user, at)
+		e.exec(`ANALYZE ohs_data.quantity_samples`)
+
+		var acc model.MapResult
+		var want, got []string
+		for i := range 500 {
+			id := fmt.Sprintf("new-%03d", i)
+			want = append(want, id)
+			acc.QuantitySamples = append(acc.QuantitySamples, model.QuantitySample{
+				ExternalID: id, SourceName: "x", QuantityType: "step_count", Value: float64(i), Unit: "count",
+				// Ten samples share each start time.
+				StartDate: at.Add(time.Duration(i/10) * 1000 * time.Second), ContentHash: id,
+			})
+		}
+		e.writeMode(e.user, &acc)
+		require.NoError(t, e.pool.QueryRow(context.Background(), `SELECT array_agg(external_id ORDER BY id)
+			FROM ohs_data.quantity_samples WHERE tenant_id = $1 AND user_id = $2 AND external_id LIKE 'new-%'`,
+			e.tenant, e.user).Scan(&got))
+		assert.Equal(t, want, got)
+	})
 }
