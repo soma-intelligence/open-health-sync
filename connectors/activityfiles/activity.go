@@ -43,6 +43,7 @@ type session struct {
 	indoor   bool
 	virtual  bool   // a virtual ride or run: the coordinates are a game map
 	power    string // quantity type of its power readings, "" for none
+	cadence  string // quantity type of its cadence readings, "" for none
 
 	start, end time.Time
 	timerS     float64 // moving time, pauses excluded
@@ -77,6 +78,7 @@ type point struct {
 	speed    float64
 	hr       float64
 	power    float64
+	cadence  float64 // as the file states it: strides per minute of one foot when running
 	sess     int
 }
 
@@ -91,7 +93,7 @@ func sortPoints(pts []point) {
 // newPoint returns a point at t with every figure missing.
 func newPoint(t time.Time) point {
 	n := math.NaN()
-	return point{t: t, lat: n, lon: n, alt: n, speed: n, hr: n, power: n, sess: -1}
+	return point{t: t, lat: n, lon: n, alt: n, speed: n, hr: n, power: n, cadence: n, sess: -1}
 }
 
 func (p point) hasPos() bool {
@@ -196,9 +198,12 @@ func (a *activity) info() Info {
 	res := a.mapResult("")
 	in := Info{Format: a.format, Start: a.start(), Workouts: len(res.Workouts), RoutePoints: len(res.RoutePoints)}
 	for _, s := range res.QuantitySamples {
-		if s.QuantityType == model.QTHeartRate {
+		switch s.QuantityType {
+		case model.QTHeartRate:
 			in.HeartRate++
-		} else {
+		case qtCyclingCadence, qtStepCadence:
+			in.Cadence++
+		default:
 			in.Power++
 		}
 	}

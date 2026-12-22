@@ -27,6 +27,68 @@ release may change the API, the configuration or the database schema.
   unit as sent; a stored value is returned as stored. `GET /v1/users/{id}/labs` and the MCP tool `get_lab_results`
   take `analyte=<key>` (`analyte=cholesterol_total` finds every LOINC code of the analyte); an unknown key is a 400.
   FHIR output does not change.
+- Device scores: Garmin stress level and Body Battery (`garmin_stress_level`, `garmin_body_battery`), Xiaomi stress
+  (`xiaomi_stress_level`), Ultrahuman recovery, movement and metabolic scores (`ultrahuman_recovery_index`,
+  `ultrahuman_movement_index`, `ultrahuman_metabolic_score`) and Oura's `breathing_disturbance_index` (a new
+  `count/h` unit) are stored as samples. Each score is the vendor's own figure, not to be compared with another
+  vendor's. Stress is filed under the `mental` consent category, the breathing index under `respiratory` and the
+  other scores under `other`. Migration `0064` seeds the new names. Days stored before this release are filled in
+  by the re-process recipe in [self-hosting.md](docs/self-hosting.md#operating-notes): the raw lines hold the
+  figures ([garmin.md](docs/connectors/garmin.md), [oura.md](docs/connectors/oura.md),
+  [ultrahuman.md](docs/connectors/ultrahuman.md), [xiaomi.md](docs/connectors/xiaomi.md)).
+- Activity files: FIT and TCX files now store cadence samples (`cycling_cadence` for rides, `step_cadence` for
+  runs, walks and hikes, doubled from the file's strides per minute). GPX files carry none. `ohs import files`
+  prints the cadence samples it found beside the heart rate and power samples. Files imported before
+  this release are filled in by the same re-process recipe
+  ([activity-files.md](docs/connectors/activity-files.md)).
+- Health Connect: 16 more record types are stored, beside the three masses below: VO2 max, basal body temperature,
+  floors climbed, wheelchair pushes, elevation gained, the cadence, power and speed series, skin temperature (a
+  nightly `body_temperature_deviation` and, with a baseline, `skin_temperature` points), activity intensity (as
+  `moderate_activity_time` and `vigorous_activity_time`), mindfulness sessions, menstruation periods, sexual
+  activity, ovulation tests and cervical mucus ([health-connect.md](docs/connectors/health-connect.md)). The
+  title and notes of a mindfulness session are not kept. A menstruation period or a mindfulness session that an
+  app extends under the same record id keeps its latest end. Menstruation periods do not feed the
+  [menstrual cycles](docs/menstrual-cycles.md). Migration `0063` seeds the new names. The Kotlin SDK reads 18
+  more types, the three masses included (40 in all; `ActivityIntensity` waits for a `connect-client` that has the record). An app that
+  passes `HealthConnectSync.allSupportedTypes` now asks the user for 15 more Health Connect permissions after the
+  update, and must declare them in its manifest; cadence and period records come with `READ_STEPS`, `READ_EXERCISE`
+  and `READ_MENSTRUATION`, so an app that already holds those starts sending them with no new prompt. Pass the new
+  `HealthConnectSync.typesBeforeBiomarkers` to keep the 22 earlier types and the same permissions. A type this
+  Health Connect does not offer (skin temperature, mindfulness) is skipped, not an error, and is listed in
+  `SyncReport.typesUnavailable` ([docs/sdks/kotlin.md](docs/sdks/kotlin.md#record-types)).
+  React Native and Flutter name the new types: `vo2Max`, `flightsClimbed`, `leanBodyMass`, `basalBodyTemperature`
+  and `mindfulSession` gain an Android side (Flutter gets these five as new names), and 13 names are new
+  (`boneMass`, `bodyWaterMass`, `wheelchairPushes`, `elevationGained`, `stepsCadence`, `cyclingCadence`,
+  `exercisePower`, `exerciseSpeed`, `skinTemperature`, `menstruationPeriod`, `sexualActivity`, `ovulationTest`,
+  `cervicalMucus`). An Android app that already passes one of the five existing names (for example `vo2Max`)
+  now asks for one more Health Connect permission after the update, and so does an app that reads every type.
+  The Expo plugin declares every Health Connect read permission by default, sexual activity included, each once;
+  list the types you use in its `types` option to declare fewer. The React Native report lists skipped Android types in
+  `unavailableTypes` and the Flutter report in `typesUnavailable`; an older native module that sends neither still
+  parses ([React Native](docs/sdks/react-native.md#data-types), [Flutter](docs/sdks/flutter.md#data-types)).
+- Apple Health: the 26 quantity types and 11 category types of the iOS 27 SDK that were skipped are stored, among
+  them `hrv_rmssd`, `apple_walking_steadiness`, the cycling, rowing and skiing speeds and distances, the workout
+  effort scores, `apple_sleeping_breathing_disturbances`, and the pregnancy, bleeding and menopause categories
+  ([apple-health.md](docs/connectors/apple-health.md#types-of-the-ios-27-sdk)). Their consent categories are
+  set (respiratory, reproductive, blood pressure, sleep, activity, heart). History loaded with
+  `ohs import apple-health` before this release has none of them: run the import again
+  ([self-hosting.md](docs/self-hosting.md)). Migration `0062` seeds the new names and adds the columns
+  `captured_at` and `content_mac` to `ohs_data.category_samples`. An entry of a type that can stay open (pregnancy,
+  lactation, contraceptive, menstrual flow and the three bleeding types) that is still running is stored with
+  `end_date` null and `ongoing` in its metadata. Once it is closed, the closed copy replaces it, whether it comes
+  from the app or from a later Health app export, and whatever the order they arrive in; an older export imported
+  afterwards does not open it again.
+- Swift SDK: `HealthKitSync.allSupportedTypes` reads the same 37 new types, and `HealthKitUnits` knows the
+  `appleEffortScore` unit. An app that passes `allSupportedTypes` to `requestAuthorization` shows its users a new
+  Health permission sheet after the update, since the list grew. To keep the list it had before, pass
+  `HealthKitSync.typesBeforeBiomarkers` (`AppleHealthTypes.identifiersBeforeBiomarkers` is the same list as
+  identifiers) to `requestAuthorization`, `sync` and `enableBackgroundDelivery`
+  ([sdks/swift.md](docs/sdks/swift.md#healthkit-sync)).
+- Swift SDK: `HealthKitSync.sync` and `enableBackgroundDelivery` skip a type the app never asked permission for
+  instead of stopping at it, so an app that syncs `allSupportedTypes` before it asks again keeps syncing the types it
+  already had. `SyncReport.typesWithoutPermission` lists the skipped types until the app asks, and
+  `enableBackgroundDelivery` returns them: turn background delivery on again after asking for more types. The React
+  Native and Flutter reports carry the list on iOS too, under the name they already had.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion
@@ -333,7 +395,25 @@ release may change the API, the configuration or the database schema.
   staying silent for the whole run.
 - The console's script and styles are sent gzipped to a browser that takes it: 197 kB instead of
   549 kB on the first load.
+- Lab results are listed on a Postgres whose collation is a language's (`en_US.UTF-8`, the default of
+  many servers). They were stored, but `labs`, the FHIR reads and the exports answered none of them.
+  The database of the shipped compose files was not affected.
+- A page of `samples` in the merged view (the default) no longer looks up a better ranked record once
+  per record it lists. It reads the page as `view=all` does, with the few records around it, and
+  decides in memory with the code of the exports. On 120 days of demo data from six sources, a page of
+  1,000 step counts went from 1.9 s to 19 ms and one of heart rate from 209 ms to 12 ms (medians, on
+  a loaded laptop). The records and the cursors are the same, with one exception: a record longer than
+  its metric allows for (a night long average of a reading) is now compared with every record it
+  spans, as in the exports, not only with those near its page.
 
+- Garmin: the day's average and maximum stress level are no longer copied into the metadata of the daily
+  summary and of the day's steps, distance, energy, floors and resting heart rate samples. A person who
+  refused the `mental` consent category still had those figures stored there. The stress readings are the
+  `garmin_stress_level` samples. Days stored before this release keep the two keys: a day pulled or
+  re-processed again writes nothing when its figures did not change, so the old metadata stays. To drop them,
+  delete the person's Garmin daily rows and re-process their Garmin raw files, with the SQL in
+  [garmin.md](docs/connectors/garmin.md). The day's heart rate range in the same metadata is
+  unchanged.
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
   library advisories `govulncheck` reports for Go 1.26.11. `golang.org/x/net` moves to 0.64.0 for GO-2026-7052, with

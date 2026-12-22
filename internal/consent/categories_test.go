@@ -36,6 +36,14 @@ func TestOf(t *testing.T) {
 		"menstrual_flow":               Reproductive,
 		"basal_body_temperature":       Reproductive,
 		"mindful_session":              Mental,
+		"menstrual_period":             Reproductive,
+		"ovulation_test_result":        Reproductive,
+		"cervical_mucus_quality":       Reproductive,
+		"sexual_activity":              Reproductive,
+		"body_temperature_deviation":   Body,
+		"skin_temperature":             Body,
+		"moderate_activity_time":       Activity,
+		"vigorous_activity_time":       Activity,
 		"mood":                         Mental,
 		"environmental_audio_exposure": Other,
 		"HEART_RATE":                   Heart,
@@ -50,6 +58,65 @@ func TestOf(t *testing.T) {
 		"lab:loinc:2345-7":             Labs,
 		"lab:local:glucose":            Labs,
 		"lab:loinc:8867-4":             Labs,
+	}
+	// The Apple Health biomarkers, each with the category of the spec.
+	for name, want := range map[string]string{
+		"atrial_fibrillation_burden":            Heart,
+		"heart_rate_recovery_one_minute":        Heart,
+		"peripheral_perfusion_index":            Respiratory,
+		"apple_sleeping_breathing_disturbances": Respiratory,
+		"apple_walking_steadiness":              Activity,
+		"walking_asymmetry_percentage":          Activity,
+		"walking_double_support_percentage":     Activity,
+		"walking_step_length":                   Activity,
+		"six_minute_walk_test_distance":         Activity,
+		"stair_ascent_speed":                    Activity,
+		"stair_descent_speed":                   Activity,
+		"time_in_daylight":                      Activity,
+		"cycling_cadence":                       Activity,
+		"cycling_speed":                         Activity,
+		"cycling_functional_threshold_power":    Activity,
+		"cross_country_skiing_speed":            Activity,
+		"paddle_sports_speed":                   Activity,
+		"rowing_speed":                          Activity,
+		"distance_cross_country_skiing":         Activity,
+		"distance_paddle_sports":                Activity,
+		"distance_rowing":                       Activity,
+		"distance_skating_sports":               Activity,
+		"swimming_stroke_count":                 Activity,
+		"workout_effort_score":                  Activity,
+		"estimated_workout_effort_score":        Activity,
+		"step_cadence":                          Activity,
+		"exercise_power":                        Activity,
+		"exercise_speed":                        Activity,
+		"elevation_gain":                        Activity,
+	} {
+		cases[name] = want
+	}
+	// The device scores: a stress level is Mental, the breathing index Respiratory.
+	// The other scores stay under Other, listed in filedUnderOther.
+	for name, want := range map[string]string{
+		"garmin_stress_level":         Mental,
+		"xiaomi_stress_level":         Mental,
+		"breathing_disturbance_index": Respiratory,
+	} {
+		cases[name] = want
+	}
+	// The Apple Health categories of the iOS 27 SDK.
+	for name, want := range map[string]string{
+		"apple_walking_steadiness_event": Activity,
+		"sleep_apnea_event":              Sleep,
+		"hypertension_event":             BloodPressure,
+		"headphone_audio_exposure_event": Other,
+		"pregnancy":                      Reproductive,
+		"lactation":                      Reproductive,
+		"contraceptive":                  Reproductive,
+		"bleeding_during_pregnancy":      Reproductive,
+		"bleeding_after_pregnancy":       Reproductive,
+		"bleeding_after_menopause":       Reproductive,
+		"menopausal_state":               Reproductive,
+	} {
+		cases[name] = want
 	}
 	for name, want := range cases {
 		assert.Equal(t, want, Of(name), name)
@@ -153,6 +220,7 @@ var filedUnderOther = map[string]bool{
 	"electrodermal_activity":        true,
 	"environmental_audio_exposure":  true,
 	"environmental_sound_reduction": true,
+	"garmin_body_battery":           true,
 	"headphone_audio_exposure":      true,
 	"nike_fuel":                     true,
 	"number_of_alcoholic_beverages": true,
@@ -160,6 +228,9 @@ var filedUnderOther = map[string]bool{
 	"readiness_score":               true,
 	"recovery_high_time":            true,
 	"reported_pain":                 true,
+	"ultrahuman_metabolic_score":    true,
+	"ultrahuman_movement_index":     true,
+	"ultrahuman_recovery_index":     true,
 	"underwater_depth":              true,
 	"uv_exposure":                   true,
 }

@@ -24,8 +24,7 @@ const (
 	DataTypeUserMetrics    = "userMetrics"
 	DataTypeBloodPressures = "bloodPressures"
 	DataTypeSkinTemp       = "skinTemp"
-	// DataTypeStressDetails is stored raw only: stress and Body Battery have
-	// no canonical name.
+	// DataTypeStressDetails: all-day stress level and Body Battery series.
 	DataTypeStressDetails = "stressDetails"
 )
 
@@ -200,6 +199,18 @@ type Respiration struct {
 	StartTimeOffsetInSeconds *int64             `json:"startTimeOffsetInSeconds"`
 	DurationInSeconds        *int64             `json:"durationInSeconds"`
 	TimeOffsetEpochToBreaths map[string]float64 `json:"timeOffsetEpochToBreaths"`
+}
+
+// StressDetails is one day's stress level and Body Battery series: values by
+// offset in seconds from the start of the summary. A negative stress value is
+// a status code (not enough data, off wrist, too much motion), not a level.
+type StressDetails struct {
+	SummaryID                   string             `json:"summaryId"`
+	StartTimeInSeconds          *int64             `json:"startTimeInSeconds"`
+	StartTimeOffsetInSeconds    *int64             `json:"startTimeOffsetInSeconds"`
+	DurationInSeconds           *int64             `json:"durationInSeconds"`
+	TimeOffsetStressLevelValues map[string]float64 `json:"timeOffsetStressLevelValues"`
+	TimeOffsetBodyBatteryValues map[string]float64 `json:"timeOffsetBodyBatteryValues"`
 }
 
 // UserMetrics is one day's user metrics.

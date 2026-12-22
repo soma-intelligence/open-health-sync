@@ -137,6 +137,81 @@ enum HealthDataType {
     healthConnect: ['Hydration'],
   ),
 
+  /// VO2 max. The Android side is `Vo2Max`.
+  vo2Max(
+    healthKit: ['HKQuantityTypeIdentifierVO2Max'],
+    healthConnect: ['Vo2Max'],
+  ),
+
+  /// Flights climbed on HealthKit, floors climbed on Health Connect.
+  flightsClimbed(
+    healthKit: ['HKQuantityTypeIdentifierFlightsClimbed'],
+    healthConnect: ['FloorsClimbed'],
+  ),
+  leanBodyMass(
+    healthKit: ['HKQuantityTypeIdentifierLeanBodyMass'],
+    healthConnect: ['LeanBodyMass'],
+  ),
+  basalBodyTemperature(
+    healthKit: ['HKQuantityTypeIdentifierBasalBodyTemperature'],
+    healthConnect: ['BasalBodyTemperature'],
+  ),
+
+  /// Mindful sessions on HealthKit, mindfulness sessions on Health Connect.
+  mindfulSession(
+    healthKit: ['HKCategoryTypeIdentifierMindfulSession'],
+    healthConnect: ['MindfulnessSession'],
+  ),
+
+  /// Health Connect only.
+  boneMass(healthConnect: ['BoneMass']),
+
+  /// Health Connect only.
+  bodyWaterMass(healthConnect: ['BodyWaterMass']),
+
+  /// Wheelchair pushes: HealthKit's push count.
+  wheelchairPushes(
+    healthKit: ['HKQuantityTypeIdentifierPushCount'],
+    healthConnect: ['WheelchairPushes'],
+  ),
+
+  /// Health Connect only.
+  elevationGained(healthConnect: ['ElevationGained']),
+
+  /// Health Connect only.
+  stepsCadence(healthConnect: ['StepsCadence']),
+
+  /// Cycling cadence on HealthKit, pedaling cadence on Health Connect.
+  cyclingCadence(
+    healthKit: ['HKQuantityTypeIdentifierCyclingCadence'],
+    healthConnect: ['CyclingPedalingCadence'],
+  ),
+
+  /// Health Connect only: the power of an exercise, in watts.
+  exercisePower(healthConnect: ['Power']),
+
+  /// Health Connect only: the speed of an exercise.
+  exerciseSpeed(healthConnect: ['Speed']),
+
+  /// Health Connect only.
+  skinTemperature(healthConnect: ['SkinTemperature']),
+
+  /// Health Connect only. Menstruation periods do not feed the menstrual
+  /// cycles of the server.
+  menstruationPeriod(healthConnect: ['MenstruationPeriod']),
+  sexualActivity(
+    healthKit: ['HKCategoryTypeIdentifierSexualActivity'],
+    healthConnect: ['SexualActivity'],
+  ),
+  ovulationTest(
+    healthKit: ['HKCategoryTypeIdentifierOvulationTestResult'],
+    healthConnect: ['OvulationTest'],
+  ),
+  cervicalMucus(
+    healthKit: ['HKCategoryTypeIdentifierCervicalMucusQuality'],
+    healthConnect: ['CervicalMucus'],
+  ),
+
   /// HealthKit only: ECG recordings with their voltages.
   electrocardiogram(healthKit: ['HKDataTypeIdentifierElectrocardiogram']),
 
@@ -183,14 +258,19 @@ enum HealthDataType {
   static Set<HealthDataType> supportedOn(HealthPlatform platform) =>
       values.where((type) => type.isSupportedOn(platform)).toSet();
 
-  /// The types that stand for the native type [identifier] on [platform].
-  /// Groups (`@quantities` and the like) are not looked into.
+  /// The types that stand for the native type [identifier] on [platform],
+  /// [nutrition] for a dietary one included. The groups of every quantity
+  /// and every category ([healthKitQuantities], [healthKitCategories]) are
+  /// not looked into.
   static Set<HealthDataType> fromNative(
     HealthPlatform platform,
     String identifier,
   ) {
+    final dietary = platform == HealthPlatform.healthKit &&
+        identifier.startsWith('HKQuantityTypeIdentifierDietary');
     bool matches(HealthDataType type) =>
-        type.identifiersOn(platform).contains(identifier);
+        type.identifiersOn(platform).contains(identifier) ||
+        (dietary && type == nutrition);
     return values.where(matches).toSet();
   }
 }

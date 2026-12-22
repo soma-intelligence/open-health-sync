@@ -21,6 +21,15 @@ func (m *mapper) registerCategoryHandlers() {
 	}
 }
 
+// bleedingLabels are the values of HKCategoryValueVaginalBleeding.
+var bleedingLabels = map[int]string{
+	1: "unspecified",
+	2: "light",
+	3: "medium",
+	4: "heavy",
+	5: "none",
+}
+
 // categoryValueLabels maps category types to their value label lookups.
 // Only populated for types where the integer value has a meaningful label.
 var categoryValueLabels = map[string]map[int]string{
@@ -53,11 +62,51 @@ var categoryValueLabels = map[string]map[int]string{
 		2: "positive",
 		3: "indeterminate",
 	},
+	"apple_walking_steadiness_event": {
+		1: "initial_low",
+		2: "initial_very_low",
+		3: "repeat_low",
+		4: "repeat_very_low",
+	},
+	"contraceptive": {
+		1: "unspecified",
+		2: "implant",
+		3: "injection",
+		4: "intrauterine_device",
+		5: "intravaginal_ring",
+		6: "oral",
+		7: "patch",
+	},
+	"headphone_audio_exposure_event": {
+		1: "seven_day_limit",
+	},
+	"menopausal_state": {
+		1: "menopause",
+		2: "perimenopause",
+		3: "none",
+	},
+	"bleeding_during_pregnancy": bleedingLabels,
+	"bleeding_after_pregnancy":  bleedingLabels,
+	"bleeding_after_menopause":  bleedingLabels,
 	"progesterone_test_result": {
 		1: "negative",
 		2: "positive",
 		3: "indeterminate",
 	},
+}
+
+// openEnd is the end HealthKit gives a sample that is still running
+// (Date.distantFuture, see HKSample.hasUndeterminedDuration): a pregnancy, a
+// lactation or a contraceptive entry the person has not closed.
+var openEnd = time.Date(4001, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// closedLater are the categories HealthKit lets stay open until the person
+// closes them (hasUndeterminedDuration). Their samples are Replaceable: the
+// copy with an end takes the place of the one without, also from a Health app
+// export, which holds no deletion.
+var closedLater = map[string]bool{
+	"pregnancy": true, "lactation": true, "contraceptive": true, "menstrual_flow": true,
+	"bleeding_during_pregnancy": true, "bleeding_after_pregnancy": true, "bleeding_after_menopause": true,
 }
 
 // mapCategory transforms a raw Apple Health category record into a canonical CategorySample.
@@ -93,6 +142,11 @@ func (m *mapper) mapCategory(record map[string]any, userID string) (*model.MapRe
 		metadata["timezone"] = tz
 	}
 
+	if !endDate.Before(openEnd) {
+		endDate = time.Time{} // stored without an end
+		metadata["ongoing"] = true
+	}
+
 	sample := model.CategorySample{
 		UserID:       userID,
 		Provider:     "apple_health",
@@ -104,6 +158,7 @@ func (m *mapper) mapCategory(record map[string]any, userID string) (*model.MapRe
 		SourceName:   stringField(record, "sourceName"),
 		ExternalID:   sampleExternalID(record),
 		Metadata:     metadata,
+		Replaceable:  closedLater[canonicalType],
 	}
 
 	sample.ContentHash = model.ComputeContentHash(map[string]string{

@@ -73,10 +73,11 @@ Stored in `ohs_data.category_samples`.
 | `ValueInt` | `int` |  |
 | `ValueLabel` | `string` |  |
 | `StartDate` | `time.Time` |  |
-| `EndDate` | `time.Time` |  |
+| `EndDate` | `time.Time` | Null when the source gives no end: an entry that is still running. |
 | `SourceName` | `string` |  |
 | `ContentHash` | `string` | De-duplication identity of the source record. Part of the unique key with the time column. |
 | `Metadata` | `map[string]any` | Provider fields kept as sent, plus `timezone` (IANA name) when the provider gives one. |
+| `Replaceable` | `bool` | Writer instruction, not a column: a later copy of an interval replaces the stored one, but a copy without an end never replaces one that has it. |
 
 ### SleepSession
 
@@ -348,8 +349,11 @@ stored as 0 to 100, not as fractions.
 | `active_energy_burned_intraday` | `kcal` |
 | `apple_exercise_time` | `min` |
 | `apple_move_time` | `min` |
+| `apple_sleeping_breathing_disturbances` | `count` |
 | `apple_sleeping_wrist_temperature` | `celsius` |
 | `apple_stand_time` | `min` |
+| `apple_walking_steadiness` | `percent` |
+| `atrial_fibrillation_burden` | `percent` |
 | `basal_body_temperature` | `celsius` |
 | `basal_energy_burned` | `kcal` |
 | `basal_metabolic_rate` | `kcal/d` |
@@ -364,21 +368,37 @@ stored as 0 to 100, not as fractions.
 | `body_temperature` | `celsius` |
 | `body_temperature_deviation` | `celsius` |
 | `bone_mass` | `kg` |
+| `breathing_disturbance_index` | `count/h` |
+| `cross_country_skiing_speed` | `m/s` |
+| `cycling_cadence` | `count/min` |
+| `cycling_functional_threshold_power` | `W` |
 | `cycling_power` | `W` |
+| `cycling_speed` | `m/s` |
+| `distance_cross_country_skiing` | `m` |
 | `distance_cycling` | `m` |
 | `distance_downhill_snow_sports` | `m` |
+| `distance_paddle_sports` | `m` |
+| `distance_rowing` | `m` |
+| `distance_skating_sports` | `m` |
 | `distance_swimming` | `m` |
 | `distance_walking_running` | `m` |
 | `distance_walking_running_intraday` | `m` |
 | `distance_wheelchair` | `m` |
 | `electrodermal_activity` | `uS` |
+| `elevation_gain` | `m` |
 | `environmental_audio_exposure` | `dBASPL` |
 | `environmental_sound_reduction` | `dBASPL` |
+| `estimated_workout_effort_score` | `score` |
+| `exercise_power` | `W` |
+| `exercise_speed` | `m/s` |
 | `flights_climbed` | `count` |
 | `forced_expiratory_volume_1` | `L` |
 | `forced_vital_capacity` | `L` |
+| `garmin_body_battery` | `score` |
+| `garmin_stress_level` | `score` |
 | `headphone_audio_exposure` | `dBASPL` |
 | `heart_rate` | `bpm` |
+| `heart_rate_recovery_one_minute` | `bpm` |
 | `height` | `cm` |
 | `hrv_rmssd` | `ms` |
 | `hrv_sdnn` | `ms` |
@@ -391,7 +411,9 @@ stored as 0 to 100, not as fractions.
 | `number_of_alcoholic_beverages` | `count` |
 | `number_of_times_fallen` | `count` |
 | `oxygen_saturation` | `percent` |
+| `paddle_sports_speed` | `m/s` |
 | `peak_expiratory_flow_rate` | `L/min` |
+| `peripheral_perfusion_index` | `percent` |
 | `physical_effort` | `kcal/kg/h` |
 | `pulse_wave_velocity` | `m/s` |
 | `push_count` | `count` |
@@ -408,18 +430,28 @@ stored as 0 to 100, not as fractions.
 | `reported_stress` | `score` |
 | `respiratory_rate` | `bpm` |
 | `resting_heart_rate` | `bpm` |
+| `rowing_speed` | `m/s` |
 | `running_ground_contact_time` | `ms` |
 | `running_power` | `W` |
 | `running_speed` | `m/s` |
 | `running_stride_length` | `m` |
 | `running_vertical_oscillation` | `cm` |
+| `six_minute_walk_test_distance` | `m` |
 | `skin_temperature` | `celsius` |
 | `sleep_score` | `score` |
+| `stair_ascent_speed` | `m/s` |
+| `stair_descent_speed` | `m/s` |
+| `step_cadence` | `count/min` |
 | `step_count` | `count` |
 | `step_count_intraday` | `count` |
 | `strain` | `index` |
 | `stress_high_time` | `min` |
+| `swimming_stroke_count` | `count` |
+| `time_in_daylight` | `min` |
 | `total_energy_burned` | `kcal` |
+| `ultrahuman_metabolic_score` | `score` |
+| `ultrahuman_movement_index` | `score` |
+| `ultrahuman_recovery_index` | `score` |
 | `underwater_depth` | `m` |
 | `uv_exposure` | `index` |
 | `vascular_age` | `years` |
@@ -427,8 +459,13 @@ stored as 0 to 100, not as fractions.
 | `visceral_fat_rating` | `index` |
 | `vo2_max` | `mL/kg/min` |
 | `waist_circumference` | `cm` |
+| `walking_asymmetry_percentage` | `percent` |
+| `walking_double_support_percentage` | `percent` |
 | `walking_heart_rate_average` | `bpm` |
 | `walking_speed` | `m/s` |
+| `walking_step_length` | `m` |
 | `water_mass` | `kg` |
 | `water_temperature` | `celsius` |
+| `workout_effort_score` | `score` |
 | `workout_strain` | `index` |
+| `xiaomi_stress_level` | `score` |

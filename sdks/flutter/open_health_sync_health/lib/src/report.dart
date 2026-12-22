@@ -113,6 +113,7 @@ class SyncReport {
     this.skippedRecords = 0,
     this.typesWithoutPermission = const {},
     this.expiredTokenTypes = const {},
+    this.typesUnavailable = const {},
     this.unsupportedTypes = const {},
     this.uploadError,
   });
@@ -135,6 +136,7 @@ class SyncReport {
       skippedRecords: _int(map['skippedRecords']),
       typesWithoutPermission: _types(map['typesWithoutPermission'], platform),
       expiredTokenTypes: _types(map['expiredTokenTypes'], platform),
+      typesUnavailable: _types(map['typesUnavailable'], platform),
       unsupportedTypes: unsupportedTypes,
       uploadError: _error(map['uploadError']),
     );
@@ -170,12 +172,22 @@ class SyncReport {
   /// Records left out: a type or a value the server does not store.
   final int skippedRecords;
 
-  /// Android: types not read because their read permission is not granted.
+  /// Types not read for their read permission. Android: it is not granted.
+  /// iOS: the app never asked for it; HealthKit does not tell a refusal, so a
+  /// declined type is not listed. A native type that only
+  /// [HealthDataType.healthKitQuantities] or
+  /// [HealthDataType.healthKitCategories] covers is left out.
   final Set<HealthDataType> typesWithoutPermission;
 
   /// Android: types whose changes token had expired and that were read again
   /// over a time window.
   final Set<HealthDataType> expiredTokenTypes;
+
+  /// Android: types skipped because the installed Health Connect does not
+  /// have them (skin temperature and mindfulness need a recent version). It
+  /// is not an error, and the next sync tries them again. Empty on iOS and
+  /// when the native side sends no list.
+  final Set<HealthDataType> typesUnavailable;
 
   /// The types asked for that this platform does not have.
   final Set<HealthDataType> unsupportedTypes;

@@ -35,7 +35,7 @@ var (
 // container is started per test process; each call gets its own database in it.
 // OHS_TEST_DATABASE_URL, when set, names a running TimescaleDB server to use
 // instead of a container (a machine without Docker); its user needs CREATEDB.
-func TestDB(t *testing.T) string {
+func TestDB(t testing.TB) string {
 	t.Helper()
 	ctx := context.Background()
 

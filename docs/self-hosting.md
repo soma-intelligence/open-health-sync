@@ -681,6 +681,12 @@ archive, a cron example, the S3 raw store, restore steps and how to verify a bac
   removed: if the fix changes what identifies a record (its type name, its value after
   conversion), the old row stays beside the new one until you delete it. Drop the `user_id`
   condition to re-process a whole tenant.
+
+  This SQL does not bring back the types a release maps later for history loaded with
+  `ohs import apple-health`: the importer never sent them, so no raw file holds them. Run the
+  import again on the same file with the new version. The parts already received answer
+  `already stored`. If a part is refused with 409, pass a new `--batch`: records are still
+  de-duplicated by content.
 - **Rotating a provider secret.** The Withings client secret also signs the notification URLs
   registered with Withings. After a rotation every connected user has to be subscribed again, or
   their notifications are refused (pulls keep working every 6 hours). See

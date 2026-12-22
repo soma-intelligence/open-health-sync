@@ -190,6 +190,7 @@ func Types() []string {
 		prefixCategory+"HeadphoneAudioExposureEvent", prefixCategory+"LowCardioFitnessEvent", prefixCategory+"MenstrualFlow",
 		prefixCategory+"IntermenstrualBleeding", prefixCategory+"OvulationTestResult", prefixCategory+"CervicalMucusQuality",
 		prefixCategory+"SexualActivity", prefixCategory+"AppleWalkingSteadinessEvent")
+	out = append(out, rareCategories...)
 	for _, s := range symptomTypes {
 		out = append(out, prefixCategory+s)
 	}
@@ -658,6 +659,10 @@ func (g *Generator) day(typ string, d synth.Day, fn func(Sample)) {
 			x.CatRaw, x.CatName = 0, "HKCategoryValueNotApplicable"
 		}
 		fn(x)
+	case prefixCategory + "SleepApneaEvent", prefixCategory + "HypertensionEvent", prefixCategory + "Pregnancy",
+		prefixCategory + "Lactation", prefixCategory + "Contraceptive", prefixCategory + "BleedingDuringPregnancy",
+		prefixCategory + "BleedingAfterPregnancy", prefixCategory + "BleedingAfterMenopause", prefixCategory + "MenopausalState":
+		g.rareCategory(typ, d, fn)
 	case prefixCorrelation + "BloodPressure":
 		for _, b := range tl.BPs {
 			if b.At.Before(d.Start) || !b.At.Before(d.End) {
@@ -953,6 +958,84 @@ func (g *Generator) workouts(r *synth.Rand, d synth.Day, fn func(Sample)) {
 			x.UserEntered = true
 			x.Workout = &WorkoutData{Activity: prefixWorkout + a, Duration: 5 * time.Minute, OldStyle: true, TotalEnergyKcal: 30}
 			fn(x)
+		}
+	}
+}
+
+// rareCategories are the categories that few people log: events a persona
+// seldom has, and the entries of a person who tracks a cycle. They draw from
+// a random stream of their own, so no other type changes.
+var rareCategories = []string{
+	prefixCategory + "SleepApneaEvent", prefixCategory + "HypertensionEvent", prefixCategory + "Pregnancy",
+	prefixCategory + "Lactation", prefixCategory + "Contraceptive", prefixCategory + "BleedingDuringPregnancy",
+	prefixCategory + "BleedingAfterPregnancy", prefixCategory + "BleedingAfterMenopause", prefixCategory + "MenopausalState",
+}
+
+// rareCategory writes the samples of one of the rareCategories for day d. A
+// sleep apnea event falls on one night in ninety for the sedentary and the
+// hypertensive persona, a hypertension event once in a hundred days for the
+// hypertensive one. A persona with a cycle logs the pill on the first day of
+// each cycle, and each of the other entries once, on a fixed day.
+func (g *Generator) rareCategory(typ string, d synth.Day, fn func(Sample)) {
+	tl := g.TL
+	r := synth.NewRand(tl.Opt.Seed, "apple_health_categories/"+typ+"/"+d.Date+fmt.Sprint(d.Index))
+	name := strings.TrimPrefix(typ, prefixCategory)
+	entry := func(at, end time.Time, raw int, valueName string) {
+		x := g.mk(r, KindCategory, typ, at, end, g.Health)
+		x.CatRaw, x.CatName = raw, "HKCategoryValue"+valueName
+		x.UserEntered = true
+		fn(x)
+	}
+	switch name {
+	case "SleepApneaEvent":
+		if (tl.P.Persona == synth.PersonaSedentary || tl.P.Persona == synth.PersonaHypertensive) && d.Index%90 == 44 {
+			s := synth.AtLocal(d, 3).Truncate(time.Second)
+			x := g.mk(r, KindCategory, typ, s, s.Add(10*time.Hour), g.Watch)
+			x.CatRaw, x.CatName = 0, "HKCategoryValueNotApplicable"
+			fn(x)
+		}
+	case "HypertensionEvent":
+		if tl.P.Persona == synth.PersonaHypertensive && d.Index%100 == 60 {
+			s := synth.AtLocal(d, 9).Truncate(time.Second)
+			x := g.mk(r, KindCategory, typ, s, s, g.Watch)
+			x.CatRaw, x.CatName = 0, "HKCategoryValueNotApplicable"
+			fn(x)
+		}
+	default:
+		if tl.P.CycleDays == 0 {
+			return
+		}
+		s := synth.AtLocal(d, 8).Truncate(time.Second)
+		day := func(n int) bool { return d.Index == n }
+		switch name {
+		case "Contraceptive":
+			if d.Index%tl.P.CycleDays == 0 {
+				entry(s, s.Add(24*time.Hour), 6, "ContraceptiveOral")
+			}
+		case "Pregnancy":
+			if day(20) {
+				entry(s, s.Add(24*time.Hour), 0, "NotApplicable")
+			}
+		case "Lactation":
+			if day(21) {
+				entry(s, s.Add(24*time.Hour), 0, "NotApplicable")
+			}
+		case "BleedingDuringPregnancy":
+			if day(22) {
+				entry(s, s, 2, "VaginalBleedingLight")
+			}
+		case "BleedingAfterPregnancy":
+			if day(23) {
+				entry(s, s, 2, "VaginalBleedingLight")
+			}
+		case "BleedingAfterMenopause":
+			if day(24) {
+				entry(s, s, 5, "VaginalBleedingNone")
+			}
+		case "MenopausalState":
+			if day(25) {
+				entry(s, s, 3, "MenopausalStateNone")
+			}
 		}
 	}
 }

@@ -80,6 +80,13 @@ type CategorySample struct {
 	SourceName   string
 	ContentHash  string
 	Metadata     map[string]any
+
+	// Replaceable: see QuantitySample.Replaceable. For an interval the source
+	// saves while it still runs and saves again once it ends or its end moves,
+	// whose ContentHash therefore leaves the end out: the later copy replaces
+	// the end, the value, the label, the source name and the metadata. A copy
+	// without an EndDate never replaces a stored one that has it.
+	Replaceable bool
 }
 
 // SleepSession represents a structured sleep record with duration breakdowns.

@@ -113,10 +113,11 @@ provider: read one provider for the period both cover.
 
 ## What the import does not give
 
-Stress, HRV (Xiaomi does not say whether its value is RMSSD or SDNN), skin and body temperature,
+HRV (Xiaomi does not say whether its value is RMSSD or SDNN), skin and body temperature,
 blood pressure, daily aggregates and GPS tracks are stored raw and not mapped yet. Zero figures
 are placeholders in the copy and give no record. The full mapping is in the
-[Xiaomi connector guide](../connectors/xiaomi.md).
+[Xiaomi connector guide](../connectors/xiaomi.md). The stress figure is stored as
+`xiaomi_stress_level`, Xiaomi's own score.
 
 ## Related
 

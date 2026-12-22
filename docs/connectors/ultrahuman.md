@@ -137,11 +137,22 @@ third-party integrations, not by Ultrahuman)**.
 | `sleep_rhr` `value`, else `night_rhr` `avg` | `resting_heart_rate`, one per local day | bpm | |
 | `temperature_deviation` `value` | `body_temperature_deviation`, one per local day | celsius | deviation from the user's baseline |
 | `vo2_max` `value` | `vo2_max`, one per local day | mL/kg/min | |
+| `recovery_index` `value` | `ultrahuman_recovery_index`, one per local day | score | Ultrahuman's own recovery figure, 0 to 100 |
+| `movement_index` `value` | `ultrahuman_movement_index`, one per local day | score | Ultrahuman's own movement figure, 0 to 100 |
+| `metabolic_score` `value` | `ultrahuman_metabolic_score`, one per local day | score | Ultrahuman's own metabolic figure, 0 to 100. A null value gives nothing |
 | `glucose` `values` | `blood_glucose` samples | mg/dL | M1 CGM, about one reading every 5 minutes. mmol/L readings are converted (× 18.0182); without a `unit` the value is read as mg/dL, the unit Ultrahuman's field list gives, and flagged `unit_assumed`. The glucose entry's exact shape is **(to confirm)** |
 | `Sleep` | one `SleepSession` per date, with phases | | `bedtime_start`/`bedtime_end`; deep, light, REM and awake seconds from `sleep_stages`; total sleep from `quick_metrics` `total_sleep` (else deep + light + REM); average HRV from `avg_sleep_hrv`; resting HR; average SpO2 from `spo2`; phases from `sleep_graph` intervals (`deep_sleep`, `light_sleep`, `rem_sleep`, `awake`; other kinds dropped) |
 
+**Ultrahuman scores.** The recovery, movement and metabolic figures are Ultrahuman's own day
+scores, each from 0 to 100. Their names carry the vendor because they are not comparable with
+another vendor's recovery or readiness figure, and this connector does not know how Ultrahuman
+calculates them. A day pulled again replaces its figures. They are filed under the `other`
+consent category. They are readings for your own trends, not a medical measurement. Days stored
+before this release are filled in by the re-process recipe in
+[self-hosting.md](../self-hosting.md#operating-notes): the raw lines hold the figures.
+
 **Raw only** (stored in the raw line, no canonical record, because no canonical name exists):
-`recovery_index`, `movement_index`, `metabolic_score`, `active_minutes`, `inactive_time`,
+`active_minutes`, `inactive_time`,
 `weekly_active_minutes`, `movements`, `morning_alertness`, the CGM daily summaries
 (`average_glucose`, `glucose_variability`, `time_in_target`, `hba1c`), the sleep summary
 scores, toss-and-turn count and sleep cycles. A re-map after a canonical name is added picks them

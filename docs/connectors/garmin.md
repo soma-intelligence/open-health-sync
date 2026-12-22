@@ -296,7 +296,7 @@ specification). Garmin times are Unix seconds plus an offset to local time
 
 | Garmin summary (raw data type) | Canonical records |
 |---|---|
-| Dailies (`dailies`) | `DailySummary` (`StepCount`, `DistanceM`, `ActiveKcal`, `TotalKcal` = active + BMR, `FloorsClimbed`, `RestingHR`); samples `step_count`, `distance_walking_running` (m), `active_energy_burned` (kcal), `basal_energy_burned` (kcal), `flights_climbed`, `resting_heart_rate` (bpm), all replaced while the day is open; `timeOffsetHeartRateSamples` as `heart_rate` (bpm). Stress figures stay in metadata |
+| Dailies (`dailies`) | `DailySummary` (`StepCount`, `DistanceM`, `ActiveKcal`, `TotalKcal` = active + BMR, `FloorsClimbed`, `RestingHR`); samples `step_count`, `distance_walking_running` (m), `active_energy_burned` (kcal), `basal_energy_burned` (kcal), `flights_climbed`, `resting_heart_rate` (bpm), all replaced while the day is open; `timeOffsetHeartRateSamples` as `heart_rate` (bpm). The day's average and maximum stress level are not kept in these records: the stress readings are the `garmin_stress_level` samples, and the raw line keeps the day's figures |
 | Epochs (`epochs`) | `step_count_intraday`, `distance_walking_running_intraday` (m), `active_energy_burned_intraday` (kcal) per 15 minute slice. Garmin sends one epoch per activity type of a slice; each is its own sample |
 | Sleeps (`sleeps`) | `SleepSession` (deep, light, REM, awake seconds; total = deep + light + REM; `overallSleepScore.value` as score; averages of the night's SpO2 and respiration) and `SleepPhase` rows from `sleepLevelsMap` (`deep`, `light`, `rem`, `awake`) |
 | Activities (`activities`) | `Workout` (duration, distance, active kcal, average and max heart rate, average speed, elevation gain), keyed by `activityId`, with `deviceName` as the device (`Garmin forerunner955`). `activityType` goes through a mapping table (`RUNNING` → `running`, `LAP_SWIMMING` → `swimming`, ...); an unknown type is `other`, with Garmin's name in metadata |
@@ -307,7 +307,58 @@ specification). Garmin times are Unix seconds plus an offset to local time
 | User metrics (`userMetrics`) | `vo2Max` as `vo2_max` (mL/kg/min) over the calendar date; fitness age in metadata |
 | Blood pressure (`bloodPressures`) | `blood_pressure_systolic`, `blood_pressure_diastolic` (mmHg), `pulse` as `heart_rate` (bpm) |
 | Skin temperature (`skinTemp`) | `avgDeviationCelsius` as `body_temperature_deviation` (celsius) |
-| Stress details, Body Battery (`stressDetails`) | **Raw only**: no canonical names for stress or Body Battery |
+| Stress details, Body Battery (`stressDetails`) | `timeOffsetStressLevelValues` as `garmin_stress_level` and `timeOffsetBodyBatteryValues` as `garmin_body_battery`, one sample per value (unit `score`, 0 to 100). Garmin sends negative stress values as status codes, not as levels; they are skipped, and a stress level of 0 is kept |
+
+**Garmin scores.** The stress level is Garmin's own all-day stress figure, from 0 to 100.
+Body Battery is Garmin's own energy figure, from 0 to 100. Both names carry the vendor, because
+they are Garmin's scores: this connector does not know how Garmin calculates them, and they must
+not be compared with another vendor's stress or energy figure. Open Health Sync files the stress
+level under the `mental` consent category and Body Battery under `other`. They are readings for
+your own trends, not a medical measurement. Days stored before this release are filled in by the re-process recipe in [self-hosting.md](../self-hosting.md#operating-notes): the raw lines hold the figures.
+
+**Stress figures in older day records.** Before this release the day's `average_stress_level` and
+`max_stress_level` were also copied into the metadata of the daily summary and of the day's steps,
+distance, energy, floors and resting heart rate samples. They are no longer written, so the
+`mental` consent choice covers them. A day stored before this release keeps them: pulling or
+re-processing the day again does not remove them, because a copy with the same figures and
+other metadata writes nothing. To drop them, delete the person's Garmin day records, then
+[re-process](../self-hosting.md#operating-notes) their Garmin raw files. This deletes data: run it
+for one user at a time, with the two ids filled in. First check that their Garmin raw files are
+still stored (days older than `OHS_RETENTION_DAYS` are gone from both). If this count is 0, stop:
+
+```sql
+SELECT count(*) FROM ohs_sync.raw_objects
+WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>';
+```
+
+Then run the delete and the re-process queue in one transaction, so that either both happen or
+neither does. Samples older than 30 days are compressed, and deleting from them takes the
+`SET LOCAL` line: without it a user with many days fails past TimescaleDB's limit on
+decompressed rows, after the first `DELETE` has been committed.
+
+```sql
+BEGIN;
+SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
+DELETE FROM ohs_data.daily_summaries
+WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>';
+DELETE FROM ohs_data.quantity_samples
+WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>'
+  AND external_id LIKE 'daily\_%'
+  AND quantity_type IN ('step_count', 'distance_walking_running', 'active_energy_burned',
+                        'basal_energy_burned', 'flights_climbed', 'resting_heart_rate');
+INSERT INTO ohs_sync.etl_jobs (tenant_id, user_id, provider, key, tier)
+SELECT o.tenant_id, o.user_id, o.provider, o.key, 'standard'
+FROM ohs_sync.raw_objects o
+WHERE o.provider = 'garmin' AND o.tenant_id = '<tenant id>' AND o.user_id = '<user id>'
+  AND NOT EXISTS (SELECT 1 FROM ohs_sync.etl_jobs j
+                  WHERE j.key = o.key AND j.status IN ('pending', 'running'));
+COMMIT;
+```
+
+The `INSERT` is the re-process query of the recipe with `o.provider = 'garmin'` added. The
+`dailies` lines in the raw files hold every figure of the day, so the rows come back
+without the two keys once the workers have run the jobs. The day's minimum, average and
+maximum heart rate stay in the metadata, as for other connectors.
 
 Not pulled: activity details and FIT files (GPS tracks), Move IQ, health snapshots, women's
 health, enhanced beat-to-beat intervals. Values outside plausible ranges (a heart rate of 0, an

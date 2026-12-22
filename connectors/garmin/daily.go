@@ -48,8 +48,6 @@ func mapDaily(line []byte, userID string) (*model.MapResult, error) {
 
 	md := dayMeta(d.SummaryID, d.StartTimeOffsetInSeconds)
 	md["date"] = date
-	setIf(md, "average_stress_level", d.AverageStressLevel)
-	setIf(md, "max_stress_level", d.MaxStressLevel)
 	setIf(md, "min_heart_rate", d.MinHeartRate)
 	setIf(md, "average_heart_rate", d.AverageHeartRate)
 	setIf(md, "max_heart_rate", d.MaxHeartRate)

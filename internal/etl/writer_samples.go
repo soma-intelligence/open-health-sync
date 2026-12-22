@@ -362,8 +362,13 @@ func mergeUpserts(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, t
 		}
 		for _, st := range copies {
 			at, known := st["captured_at"].(time.Time)
-			if ordered && known && captured.Before(at) {
-				// Stale: the stored copy came from a newer object.
+			if ordered && known && captured.Before(at) && !s.closes(b, st) {
+				// Stale: the stored copy came from a newer object. A copy that
+				// ends a running entry is never stale.
+				m.unchanged++
+				continue
+			}
+			if s.reopens(b, st) {
 				m.unchanged++
 				continue
 			}
@@ -547,24 +552,81 @@ func copyOrInsert[T any](ctx context.Context, w *Writer, tx TxLike, sc scope, s 
 
 var categorySampleColumns = []string{
 	"tenant_id", "user_id", "provider", "source_slug", "source_name", "external_id", "category_type",
-	"value_int", "value_label", "start_date", "end_date", "content_hash", "metadata",
+	"value_int", "value_label", "start_date", "end_date", "content_hash", "metadata", "captured_at",
 }
 
-var categoryShape = newShape(tCategory, categorySampleColumns, tzPromoted, deriveTZ)
+var categoryShape = newShape(tCategory, categorySampleColumns, tzPromoted, deriveTZ).keepingEnd()
+
+// categoryFigures are the columns a Replaceable category sample replaces.
+var categoryFigures = []string{"value_int", "value_label", "end_date", "source_name"}
+
+var (
+	categoryLatestWins = latestWinsFresh(tCategory, hyperConflict("start_date"), categoryFigures, tzPromoted,
+		categoryShape.fresh(tCategory, "EXCLUDED")) +
+		categoryShape.endGuard(tCategory, "EXCLUDED")
+	categoryLatestWinsSealed = categoryShape.latestWinsSealed(hyperConflict("start_date"), categoryFigures)
+)
 
 func categorySampleRow(sc scope, s model.CategorySample, hash string) []any {
 	p := sc.providerOr(s.Provider)
 	return []any{
 		sc.tenant, sc.user, p, sourceSlugOrProvider("", p), s.SourceName, s.ExternalID, s.CategoryType,
-		s.ValueInt, s.ValueLabel, s.StartDate, nullTime(s.EndDate), hash, normalizeMetadata(s.Metadata),
+		s.ValueInt, s.ValueLabel, s.StartDate, nullTime(s.EndDate), hash, normalizeMetadata(s.Metadata), sc.capturedAt(),
 	}
 }
 
 // writeCategorySamples writes category samples, switching to COPY above the
 // threshold: sleep analysis alone makes this a high-volume table on a backfill.
+// A duplicate is skipped, except a Replaceable sample, whose stored end,
+// value, label, source name and metadata the new copy replaces.
 func (w *Writer) writeCategorySamples(ctx context.Context, tx TxLike, sc scope, samples []model.CategorySample) (written, skipped int, err error) {
-	return copyOrInsert(ctx, w, tx, sc, categoryShape, hyperConflict("start_date"), samples, categorySampleRow,
+	samples, reopened := dropReopened(samples)
+	insertOnly, upsert, superseded := replaceableSplit(samples,
+		func(s model.CategorySample) bool { return s.Replaceable }, categoryKey)
+	written, skipped, err = copyOrInsert(ctx, w, tx, sc, categoryShape, hyperConflict("start_date"), insertOnly, categorySampleRow,
 		func(s model.CategorySample) (string, time.Time) { return s.ContentHash, s.StartDate })
+	if err != nil {
+		return written, skipped, err
+	}
+	rows := make([][]any, len(upsert))
+	for i, s := range upsert {
+		rows[i] = categorySampleRow(sc, s, s.ContentHash)
+	}
+	n, k, err := w.writeGroups(ctx, tx, sc, categoryShape, "start_date", "timestamptz", hyperConflict("start_date"),
+		categoryFigures, categoryLatestWins, categoryLatestWinsSealed, nil, rows)
+	return written + n, skipped + k + reopened + superseded, err
+}
+
+// categoryKey is the identity of a category sample in one batch.
+func categoryKey(s model.CategorySample) copyDedupeKey {
+	return copyDedupeKey{hash: s.ContentHash, stamp: s.StartDate.UnixNano()}
+}
+
+// dropReopened leaves out the Replaceable samples without an end of which the
+// batch also has a copy with one, and counts them: the last copy of a batch
+// wins (replaceableSplit), but none opens an entry again (shape.reopens).
+func dropReopened(samples []model.CategorySample) ([]model.CategorySample, int) {
+	closed, open := map[copyDedupeKey]bool{}, false
+	for _, s := range samples {
+		switch {
+		case !s.Replaceable:
+		case s.EndDate.IsZero():
+			open = true
+		default:
+			closed[categoryKey(s)] = true
+		}
+	}
+	if !open || len(closed) == 0 {
+		return samples, 0
+	}
+	out := make([]model.CategorySample, 0, len(samples))
+	for _, s := range samples {
+		if s.Replaceable && s.EndDate.IsZero() && closed[categoryKey(s)] {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out, len(samples) - len(out)
 }
 
 // --- nutrition_logs ---
@@ -813,8 +875,9 @@ func (w *Writer) writeDailySummaries(ctx context.Context, tx TxLike, sc scope, s
 // wins) and its Replaceable rows (latest wins: clearWins in SQL without keys;
 // with keys merged in Go by mergeUpserts, then sealedWins). Either way a copy
 // from an older object than the stored row changes nothing, and a newer copy
-// that changes nothing still moves the stored capture time forward. The rows
-// are base rows of s.
+// that changes nothing still moves the stored capture time forward; one that
+// would open a closed row again does neither (shape.reopens). The rows are base
+// rows of s.
 func (w *Writer) writeGroups(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, timeType, conflict string,
 	figures []string, clearWins, sealedWins string, insertOnly, upsert [][]any) (written, skipped int, err error) {
 	columns := s.columns(sc)
@@ -831,7 +894,7 @@ func (w *Writer) writeGroups(ctx context.Context, tx TxLike, sc scope, s *shape,
 		if rows, err = s.finishAll(sc, upsert); err != nil {
 			return written, skipped, err
 		}
-		n, k, err := w.upsertBatches(ctx, tx, sc, s.t.Name, head, clearWins, advanceCapture(s.t.Name, conflict), len(columns), rows)
+		n, k, err := w.upsertBatches(ctx, tx, sc, s.t.Name, head, clearWins, advanceCapture(s.t.Name, conflict)+s.endGuard(s.t.Name, "EXCLUDED"), len(columns), rows)
 		return written + n, skipped + k, err
 	}
 	m, err := mergeUpserts(ctx, tx, sc, s, timeCol, timeType, "", upsert, figures)

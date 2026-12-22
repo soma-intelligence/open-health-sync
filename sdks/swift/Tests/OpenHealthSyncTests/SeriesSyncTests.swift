@@ -452,8 +452,20 @@ final class HealthKitTypeTableTests: XCTestCase {
             XCTAssertFalse(missing.contains(identifier), identifier)
         }
         if #available(macOS 15.0, iOS 18.0, watchOS 11.0, *) {
-            // The server lists one name HealthKit does not use.
-            XCTAssertEqual(missing, ["HKCategoryTypeIdentifierEnvironmentalAudioExposureEvent"])
+            // The server lists one name HealthKit does not use, and the types of an OS newer
+            // than this one are missing too.
+            var expected: Set<String> = ["HKCategoryTypeIdentifierEnvironmentalAudioExposureEvent"]
+            if #unavailable(macOS 27.0, iOS 27.0, watchOS 27.0) {
+                expected.formUnion([
+                    "HKQuantityTypeIdentifierHeartRateVariabilityRMSSD",
+                    "HKCategoryTypeIdentifierBleedingAfterMenopause",
+                    "HKCategoryTypeIdentifierMenopausalState",
+                ])
+            }
+            if #unavailable(macOS 26.2, iOS 26.2, watchOS 26.2) {
+                expected.insert("HKCategoryTypeIdentifierHypertensionEvent")
+            }
+            XCTAssertEqual(Set(missing), expected)
         }
         XCTAssertNil(HealthKitSync.sampleType(forIdentifier: "HKQuantityTypeIdentifierMadeUp"))
     }
@@ -472,6 +484,47 @@ final class HealthKitTypeTableTests: XCTestCase {
             .union(HealthKitSync.heartRhythmTypes)
         XCTAssertTrue(groups.isSubset(of: all))
         XCTAssertEqual(HealthKitSync.heartRhythmTypes.count, 2)
+    }
+
+    func testTypesBeforeBiomarkers() {
+        let all = HealthKitSync.allSupportedTypes
+        let before = HealthKitSync.typesBeforeBiomarkers
+        XCTAssertTrue(before.isSubset(of: all))
+        XCTAssertTrue(before.contains(HKObjectType.quantityType(forIdentifier: .heartRate)!))
+        XCTAssertFalse(before.contains { $0.identifier == "HKQuantityTypeIdentifierAppleWalkingSteadiness" })
+        let added = Set(all.subtracting(before).map { $0.identifier })
+        XCTAssertFalse(added.isEmpty)
+        let biomarkers = Set(AppleHealthTypes.allIdentifiers).subtracting(AppleHealthTypes.identifiersBeforeBiomarkers)
+        XCTAssertTrue(added.isSubset(of: biomarkers), "only the 37 added types: \(added.subtracting(biomarkers))")
+    }
+
+    func testEffortScoreUnit() {
+        if #available(macOS 15.0, iOS 18.0, watchOS 11.0, *) {
+            XCTAssertEqual(HealthKitUnits.unit(forWire: "appleEffortScore"), HKUnit.appleEffortScore())
+        } else {
+            XCTAssertNil(HealthKitUnits.unit(forWire: "appleEffortScore"))
+        }
+    }
+
+    // A valid unit the type does not accept makes the sync drop every sample of that type
+    // without an error, so each type is asked whether it takes its unit.
+    func testEveryQuantityTypeAcceptsItsUnit() {
+        for identifier in AppleHealthUnits.quantityTypeIdentifiers {
+            guard let wire = AppleHealthUnits.wireUnit(forQuantityType: identifier) else {
+                XCTFail("no wire unit for \(identifier)")
+                continue
+            }
+            guard let unit = HealthKitUnits.unit(forWire: wire) else {
+                // A unit newer than this OS (appleEffortScore): its type is missing too.
+                XCTAssertNil(HealthKitSync.sampleType(forIdentifier: identifier), "no HKUnit for \(wire)")
+                continue
+            }
+            // A type this OS does not have is not in the sync either.
+            guard let type = HealthKitSync.sampleType(forIdentifier: identifier) as? HKQuantityType else {
+                continue
+            }
+            XCTAssertTrue(type.is(compatibleWith: unit), "\(identifier) does not accept \(wire)")
+        }
     }
 
     func testAuthorizationReplacesCorrelationsByTheirMembers() throws {

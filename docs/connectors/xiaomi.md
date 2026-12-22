@@ -96,10 +96,18 @@ zone in `Metadata["timezone"]`, which files the record under its local day.
 | `fitness_data` / `calories` | `time`, `calories` (kcal) | `active_energy_burned` over one minute |
 | `fitness_data` / `weight` | `weight` (kg), `body_fat_rate` (%) | `body_mass` (kg), `body_fat_percentage` |
 | `fitness_data` / `vo2_max` | `time`, `vo2_max` | `vo2_max` (mL/kg/min) |
+| `fitness_data` / `stress` | `time`, `stress` | `xiaomi_stress_level` (score, 1 to 100) |
 | `fitness_data` / `sleep`, `watch_night_sleep`, `watch_daytime_sleep` | `bedtime`, `wake_up_time`, `items` (`start_time`, `end_time`, `state`), stage minutes, `sleep_score`, `avg_hr`; a daily report holds its sleeps in `segment_details` | one sleep session per sleep, with phases: `state` 2 deep, 3 light, 4 REM, 5 awake. Without `items`, the stage minutes give the totals |
 | `sport_record` / any sport key | `start_time`, `end_time`, `duration` (s), `distance` (m), `calories` (kcal), `avg_hrm`, `max_hrm`, `rise_height` (m), `vo2_max` | a workout; `outdoor_running` is `running`, `outdoor_walking` `walking`, `outdoor_riding` `cycling`, `pool_swimming` `swimming`, `dumbbell_training` `traditional_strength_training`; other keys are kept as they are |
 
-Not mapped yet, stored raw: stress, HRV (`avg_hrv` of a sleep: Xiaomi does not say whether it is
+`xiaomi_stress_level` is Mi Fitness's own stress figure, from 1 to 100. It is not comparable with
+another vendor's stress figure, and this connector does not know how Xiaomi
+calculates it. It is filed under the `mental` consent category, and it is a reading for your own
+trends, not a medical measurement. Days stored before this release are filled in by the
+re-process recipe in [self-hosting.md](../self-hosting.md#operating-notes): the raw lines hold
+the figures.
+
+Not mapped yet, stored raw: HRV (`avg_hrv` of a sleep: Xiaomi does not say whether it is
 RMSSD or SDNN, and the two never share a key), skin and body temperature, blood pressure, the
 calories of a steps row (the `calories` key carries them), daily aggregates, GPS tracks (the copy
 holds only expiring download links).

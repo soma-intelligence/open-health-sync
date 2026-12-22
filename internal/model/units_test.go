@@ -430,3 +430,41 @@ func TestToStorageUnit_USUnitsOfAnAppleExport(t *testing.T) {
 		assert.Equal(t, c.to, u, "%s in %s", c.qt, c.unit)
 	}
 }
+
+// TestToStorageUnit_AppleHealthBiomarkers pins the unit traps of the Apple Health
+// names declared with the biomarkers: 0..1 fractions spelled "%", lengths in cm or
+// in, durations in ms or s, the effort score's own unit, and a cadence that must
+// not fall into the bpm alias.
+func TestToStorageUnit_AppleHealthBiomarkers(t *testing.T) {
+	for _, tc := range []struct {
+		qt, unit string
+		in, want float64
+		to       string
+	}{
+		{"atrial_fibrillation_burden", "fraction", 0.02, 2, "percent"},
+		{"peripheral_perfusion_index", "fraction", 0.05, 5, "percent"},
+		{"apple_walking_steadiness", "fraction", 0.97, 97, "percent"},
+		{"walking_asymmetry_percentage", "fraction", 0.04, 4, "percent"},
+		{"walking_double_support_percentage", "fraction", 0.28, 28, "percent"},
+		{"walking_step_length", "cm", 72, 0.72, "m"},
+		{"walking_step_length", "in", 30, 0.762, "m"},
+		{"time_in_daylight", "ms", 90000, 1.5, "min"},
+		{"time_in_daylight", "s", 90, 1.5, "min"},
+		{"workout_effort_score", "appleEffortScore", 7, 7, "score"},
+		{"estimated_workout_effort_score", "appleEffortScore", 7, 7, "score"},
+		{"cycling_cadence", "bpm", 85, 85, "count/min"},
+		{"cycling_cadence", "count/min", 85, 85, "count/min"},
+		{"height", "cm", 180, 180, "cm"},
+	} {
+		v, u, err := ToStorageUnit(tc.qt, tc.in, tc.unit)
+		require.NoErrorf(t, err, "%s %s", tc.qt, tc.unit)
+		assert.InDeltaf(t, tc.want, v, 1e-9, "%s %s", tc.qt, tc.unit)
+		assert.Equalf(t, tc.to, u, "%s %s", tc.qt, tc.unit)
+	}
+
+	// Heart rate keeps its alias: count/min is still bpm there.
+	v, u, err := ToStorageUnit(QTHeartRate, 60, "count/min")
+	require.NoError(t, err)
+	assert.InDelta(t, 60.0, v, 1e-9)
+	assert.Equal(t, "bpm", u)
+}

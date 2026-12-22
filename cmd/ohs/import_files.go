@@ -47,6 +47,7 @@ type filesSummary struct {
 	routePoints int
 	heartRate   int
 	power       int
+	cadence     int
 	repeated    int            // the same file seen again in this import
 	notActivity map[string]int // by format
 	unreadable  map[string]int // by format
@@ -181,6 +182,7 @@ func runImportFiles(path string, f filesFlags, out io.Writer) error {
 		sum.routePoints += in.RoutePoints
 		sum.heartRate += in.HeartRate
 		sum.power += in.Power
+		sum.cadence += in.Cadence
 		if f.dryRun {
 			progress()
 		}
@@ -276,6 +278,7 @@ func (s *filesSummary) print(out io.Writer, dryRun bool) {
 	row("route points", s.routePoints)
 	row("heart rate samples", s.heartRate)
 	row("power samples", s.power)
+	row("cadence samples", s.cadence)
 	if !dryRun {
 		// Each file sent is new to the server, one a previous run already
 		// stored, or refused.

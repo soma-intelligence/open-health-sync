@@ -4,23 +4,35 @@ import Foundation
 import XCTest
 @testable import OpenHealthSync
 @testable import OpenHealthSyncHealthKit
+#if canImport(HealthKit)
+import HealthKit
+#endif
 
 /// Answers the anchored queries from a queue and records the anchors asked for.
 final class FakeChangeSource: AnchoredChangeSource {
     var rounds: [AnchoredChanges]
     var anchorsAsked: [Data?] = []
+    /// What every query fails with, when set.
+    let failure: Error?
 
-    init(_ rounds: [AnchoredChanges]) {
+    init(_ rounds: [AnchoredChanges], failing failure: Error? = nil) {
         self.rounds = rounds
+        self.failure = failure
     }
 
     func changes(of typeIdentifier: String, after anchor: Data?, limit: Int) async throws -> AnchoredChanges {
         anchorsAsked.append(anchor)
+        if let failure = failure {
+            throw failure
+        }
         return rounds.isEmpty ? AnchoredChanges() : rounds.removeFirst()
     }
 }
 
 struct UploadFailed: Error {}
+
+/// Stands for HealthKit's answer on a type the app never asked permission for.
+struct NeverAsked: Error {}
 
 /// Records the parts it is given; fails the calls whose index is in `failing`. Its answers
 /// list `features` (nil: a server older than the field).
@@ -41,6 +53,8 @@ final class FakeUploader: AppleHealthPartUploader {
 
 final class AnchoredSyncTests: XCTestCase {
     let type = "HKQuantityTypeIdentifierBodyMass"
+    let heartRate = "HKQuantityTypeIdentifierHeartRate"
+    let steps = "HKQuantityTypeIdentifierStepCount"
     let paris = TimeZone(identifier: "Europe/Paris")!
 
     func weight(_ kg: Double, at iso: String, uuid: String) -> QuantityLine {
@@ -228,4 +242,84 @@ final class AnchoredSyncTests: XCTestCase {
         XCTAssertFalse(old.acceptsDeletionLines)
         XCTAssertNil(old.features)
     }
+
+    /// Syncs body mass, heart rate and steps in that order; the query of heart rate fails
+    /// with `error`. Returns the types left out and the anchors.
+    func syncThreeTypes(
+        heartRateFails error: Error, uploader: FakeUploader, anchors: AnchorStore,
+        neverAsked: (Error) -> Bool = { $0 is NeverAsked }
+    ) async throws -> [String] {
+        let sources = [
+            type: FakeChangeSource([AnchoredChanges(
+                lines: [weight(78.0, at: "2026-03-01T07:00:00Z", uuid: "NEW-1")], newAnchor: Data("a1".utf8))]),
+            heartRate: FakeChangeSource([], failing: error),
+            steps: FakeChangeSource([AnchoredChanges(
+                lines: [QuantityLine(
+                    quantityType: steps, startDate: RFC3339.parse("2026-03-01T07:00:00Z")!,
+                    endDate: RFC3339.parse("2026-03-01T07:05:00Z")!, value: 40, unit: "count")],
+                newAnchor: Data("c1".utf8))]),
+        ]
+        var report = SyncReport()
+        return try await forEachType([type, heartRate, steps], neverAsked: neverAsked) { identifier in
+            try await makeSync(sources[identifier]!, uploader, anchors).sync(identifier, report: &report)
+        }
+    }
+
+    // An app that syncs a longer list than the one it asked for keeps syncing the types it
+    // has: the ones never asked for are left out and named, and start from no anchor later.
+    func testATypeNeverAskedForIsLeftOut() async throws {
+        let uploader = FakeUploader()
+        let anchors = InMemoryAnchorStore()
+        let left = try await syncThreeTypes(heartRateFails: NeverAsked(), uploader: uploader, anchors: anchors)
+        XCTAssertEqual(left, [heartRate])
+        XCTAssertEqual(uploader.calls.map { $0.map(\.type) }, [[type], [steps]])
+        XCTAssertEqual(anchors.anchorData(for: type), Data("a1".utf8))
+        XCTAssertNil(anchors.anchorData(for: heartRate))
+        XCTAssertEqual(anchors.anchorData(for: steps), Data("c1".utf8))
+    }
+
+    func testAnyOtherErrorStopsTheTypes() async throws {
+        let uploader = FakeUploader()
+        let anchors = InMemoryAnchorStore()
+        do {
+            _ = try await syncThreeTypes(heartRateFails: UploadFailed(), uploader: uploader, anchors: anchors)
+            XCTFail("the error must reach the caller")
+        } catch is UploadFailed {}
+        XCTAssertEqual(uploader.calls.map { $0.map(\.type) }, [[type]], "the types before it are synced")
+        XCTAssertNil(anchors.anchorData(for: steps))
+    }
+
+    #if canImport(HealthKit)
+    // HealthKit's own errors: only "not determined" leaves a type out.
+    func testOnlyNotDeterminedMeansNeverAsked() async throws {
+        guard #available(macOS 13.0, *) else { throw XCTSkip("HealthKit needs macOS 13") }
+        let left = try await syncThreeTypes(
+            heartRateFails: HKError(.errorAuthorizationNotDetermined), uploader: FakeUploader(),
+            anchors: InMemoryAnchorStore(), neverAsked: HealthKitSync.neverAsked)
+        XCTAssertEqual(left, [heartRate])
+
+        for code in [HKError.Code.errorAuthorizationDenied, .errorDatabaseInaccessible, .errorHealthDataUnavailable] {
+            do {
+                _ = try await syncThreeTypes(
+                    heartRateFails: HKError(code), uploader: FakeUploader(),
+                    anchors: InMemoryAnchorStore(), neverAsked: HealthKitSync.neverAsked)
+                XCTFail("HealthKit error \(code.rawValue) must reach the caller")
+            } catch let error as HKError {
+                XCTAssertEqual(error.code, code)
+            }
+        }
+        XCTAssertFalse(HealthKitSync.neverAsked(NSError(domain: NSURLErrorDomain, code: 5)))
+    }
+
+    // Which types were skipped is decided by `forEachType`, tested above; no Health store
+    // answers here, so this only holds the caller's side: a list, which may be ignored.
+    func testBackgroundDeliverySaysWhatItSkipped() async throws {
+        guard #available(macOS 13.0, *) else { throw XCTSkip("HealthKit needs macOS 13") }
+        let sync = HealthKitSync(
+            store: HKHealthStore(), client: makeClient(FakeTransport([])), anchors: InMemoryAnchorStore())
+        let skipped: [String] = try await sync.enableBackgroundDelivery(for: [])
+        XCTAssertEqual(skipped, [])
+        try await sync.enableBackgroundDelivery(for: [])
+    }
+    #endif
 }

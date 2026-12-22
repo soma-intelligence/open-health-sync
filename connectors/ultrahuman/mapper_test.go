@@ -93,10 +93,18 @@ func TestMap_Day(t *testing.T) {
 	require.Equal(t, "mg/dL", gl[0].Unit)
 	require.Equal(t, utc("2026-03-09T09:00:00Z"), gl[0].StartDate)
 
-	// Scores have no canonical name: raw only.
-	for _, qt := range []string{"recovery_index", "movement_index", "metabolic_score", model.QTReadinessScore} {
-		require.Empty(t, got[qt], qt)
+	// Recovery and movement index are the vendor's day scores; the null
+	// metabolic score gives nothing.
+	for qt, want := range map[string]float64{"ultrahuman_recovery_index": 80, "ultrahuman_movement_index": 60} {
+		sc := got[qt]
+		require.Len(t, sc, 1, qt)
+		require.Equal(t, want, sc[0].Value, qt)
+		require.Equal(t, "score", sc[0].Unit, qt)
+		require.Equal(t, utc("2026-03-08T23:00:00Z"), sc[0].StartDate, qt)
+		require.True(t, sc[0].Replaceable, qt)
 	}
+	require.Empty(t, got["ultrahuman_metabolic_score"], "a null score is not a reading")
+	require.Empty(t, got[model.QTReadinessScore])
 
 	// Sleep.
 	require.Len(t, res.SleepSessions, 1)
@@ -298,7 +306,7 @@ func TestMap_UnknownTypeIsEmpty(t *testing.T) {
 
 	// A day holding only raw-only types maps to nothing.
 	res, err = mapFields(t, map[string]any{"date": "2026-03-09", "body": map[string]any{"data": map[string]any{"metric_data": []any{
-		map[string]any{"type": "recovery_index", "object": map[string]any{"value": 80}},
+		map[string]any{"type": "active_minutes", "object": map[string]any{"value": 80}},
 		map[string]any{"type": "brand_new_metric", "object": map[string]any{"value": 1}},
 	}}}})
 	require.NoError(t, err)

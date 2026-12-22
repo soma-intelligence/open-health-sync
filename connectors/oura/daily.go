@@ -128,9 +128,10 @@ func mapDailyReadiness(line []byte, userID string) (*model.MapResult, error) {
 }
 
 // mapDailySpO2 turns one daily_spo2 document into an oxygen_saturation
-// sample: the night's average, in percent. The document carries no
-// timestamp, so its day is a UTC day. The breathing disturbance index stays
-// in metadata.
+// sample (the night's average, in percent) and a breathing_disturbance_index
+// sample (events per hour of sleep). Each is stored when present, an index of
+// 0 included. The document carries no timestamp, so its day is a UTC day. The
+// index also stays in the metadata of the SpO2 sample.
 func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	var s DailySpO2
 	if err := decode(DataTypeDailySpO2, line, &s); err != nil {
@@ -141,13 +142,18 @@ func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.SpO2Percentage == nil || s.SpO2Percentage.Average == nil {
-		return nil, nil
-	}
 	if s.BreathingDisturbanceIndex != nil {
 		md["breathing_disturbance_index"] = *s.BreathingDisturbanceIndex
 	}
-	return &model.MapResult{QuantitySamples: []model.QuantitySample{
-		dailySample(userID, s.Day, model.QTOxygenSaturation, "percent", *s.SpO2Percentage.Average, start, end, md),
-	}}, nil
+	var out []model.QuantitySample
+	if s.SpO2Percentage != nil && s.SpO2Percentage.Average != nil {
+		out = append(out, dailySample(userID, s.Day, model.QTOxygenSaturation, "percent", *s.SpO2Percentage.Average, start, end, copyMetadata(md)))
+	}
+	if s.BreathingDisturbanceIndex != nil {
+		out = append(out, dailySample(userID, s.Day, "breathing_disturbance_index", "count/h", *s.BreathingDisturbanceIndex, start, end, copyMetadata(md)))
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return &model.MapResult{QuantitySamples: out}, nil
 }

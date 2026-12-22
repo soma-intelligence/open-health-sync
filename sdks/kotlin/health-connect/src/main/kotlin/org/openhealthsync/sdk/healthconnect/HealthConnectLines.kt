@@ -1,31 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+@file:OptIn(ExperimentalMindfulnessSessionApi::class)
+
 package org.openhealthsync.sdk.healthconnect
 
+import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BasalBodyTemperatureRecord
 import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.BodyTemperatureMeasurementLocation
 import androidx.health.connect.client.records.BodyTemperatureRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.BoneMassRecord
+import androidx.health.connect.client.records.CervicalMucusRecord
+import androidx.health.connect.client.records.CyclingPedalingCadenceRecord
 import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ElevationGainedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.HydrationRecord
 import androidx.health.connect.client.records.IntermenstrualBleedingRecord
+import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.MealType
 import androidx.health.connect.client.records.MenstruationFlowRecord
+import androidx.health.connect.client.records.MenstruationPeriodRecord
+import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.OvulationTestRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
+import androidx.health.connect.client.records.PowerRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.SexualActivityRecord
+import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.records.SpeedRecord
+import androidx.health.connect.client.records.StepsCadenceRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.WheelchairPushesRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.Mass
@@ -59,6 +80,17 @@ public object HealthConnectLines {
         var finite = true
         fun JsonObjectBuilder.number(name: String, value: Double) {
             if (value.isNaN() || value.isInfinite()) finite = false else put(name, value)
+        }
+        /** The `samples` of a series record: each point is a time and one number named [field]. */
+        fun JsonObjectBuilder.points(field: String, points: List<Pair<Instant, Double>>) = putJsonArray("samples") {
+            for ((time, value) in points) {
+                add(
+                    buildJsonObject {
+                        put("time", time.toString())
+                        number(field, value)
+                    },
+                )
+            }
         }
         val line = buildJsonObject {
             put("recordType", type.wireName)
@@ -143,6 +175,47 @@ public object HealthConnectLines {
                     }
                 }
                 is HydrationRecord -> number("volumeLiters", record.volume.inLiters)
+                is Vo2MaxRecord -> {
+                    number("vo2MillilitersPerMinuteKilogram", record.vo2MillilitersPerMinuteKilogram)
+                    put("measurementMethod", vo2MaxMethod(record.measurementMethod))
+                }
+                is LeanBodyMassRecord -> number("massKilograms", record.mass.inKilograms)
+                is BoneMassRecord -> number("massKilograms", record.mass.inKilograms)
+                is BodyWaterMassRecord -> number("massKilograms", record.mass.inKilograms)
+                is BasalBodyTemperatureRecord -> {
+                    number("temperatureCelsius", record.temperature.inCelsius)
+                    known(bodyTemperatureLocation(record.measurementLocation))?.let { put("measurementLocation", it) }
+                }
+                is FloorsClimbedRecord -> number("floors", record.floors)
+                is WheelchairPushesRecord -> put("count", record.count)
+                is ElevationGainedRecord -> number("elevationMeters", record.elevation.inMeters)
+                is StepsCadenceRecord -> points("rate", record.samples.map { it.time to it.rate })
+                is CyclingPedalingCadenceRecord -> points("revolutionsPerMinute", record.samples.map { it.time to it.revolutionsPerMinute })
+                is PowerRecord -> points("powerWatts", record.samples.map { it.time to it.power.inWatts })
+                is SpeedRecord -> points("speedMetersPerSecond", record.samples.map { it.time to it.speed.inMetersPerSecond })
+                is SkinTemperatureRecord -> {
+                    record.baseline?.let { number("baselineCelsius", it.inCelsius) }
+                    putJsonArray("deltas") {
+                        for (delta in record.deltas) {
+                            add(
+                                buildJsonObject {
+                                    put("time", delta.time.toString())
+                                    number("deltaCelsius", delta.delta.inCelsius)
+                                },
+                            )
+                        }
+                    }
+                    known(skinTemperatureLocation(record.measurementLocation))?.let { put("measurementLocation", it) }
+                }
+                // The title and the notes are free text of the person: the server does not keep them.
+                is MindfulnessSessionRecord -> put("mindfulnessSessionType", mindfulnessSessionType(record.mindfulnessSessionType))
+                is MenstruationPeriodRecord -> Unit
+                is SexualActivityRecord -> put("protectionUsed", protectionUsed(record.protectionUsed))
+                is OvulationTestRecord -> put("result", ovulationResult(record.result))
+                is CervicalMucusRecord -> {
+                    put("appearance", cervicalMucusAppearance(record.appearance))
+                    put("sensation", cervicalMucusSensation(record.sensation))
+                }
             }
         }
         return if (finite) line else null
@@ -191,6 +264,24 @@ public object HealthConnectLines {
         is IntermenstrualBleedingRecord -> Timing(record.time, record.zoneOffset)
         is NutritionRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
         is HydrationRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is Vo2MaxRecord -> Timing(record.time, record.zoneOffset)
+        is LeanBodyMassRecord -> Timing(record.time, record.zoneOffset)
+        is BoneMassRecord -> Timing(record.time, record.zoneOffset)
+        is BodyWaterMassRecord -> Timing(record.time, record.zoneOffset)
+        is BasalBodyTemperatureRecord -> Timing(record.time, record.zoneOffset)
+        is FloorsClimbedRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is WheelchairPushesRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is ElevationGainedRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is StepsCadenceRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is CyclingPedalingCadenceRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is PowerRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is SpeedRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is SkinTemperatureRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is MindfulnessSessionRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is MenstruationPeriodRecord -> Timing(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+        is SexualActivityRecord -> Timing(record.time, record.zoneOffset)
+        is OvulationTestRecord -> Timing(record.time, record.zoneOffset)
+        is CervicalMucusRecord -> Timing(record.time, record.zoneOffset)
         else -> null
     }
 
@@ -348,6 +439,63 @@ public object HealthConnectLines {
         MenstruationFlowRecord.FLOW_LIGHT -> "light"
         MenstruationFlowRecord.FLOW_MEDIUM -> "medium"
         MenstruationFlowRecord.FLOW_HEAVY -> "heavy"
+        else -> UNKNOWN
+    }
+
+    /** The measurement method of a VO2 max reading; `other` is the value for any the table lacks. */
+    internal fun vo2MaxMethod(value: Int): String = when (value) {
+        Vo2MaxRecord.MEASUREMENT_METHOD_METABOLIC_CART -> "metabolic_cart"
+        Vo2MaxRecord.MEASUREMENT_METHOD_HEART_RATE_RATIO -> "heart_rate_ratio"
+        Vo2MaxRecord.MEASUREMENT_METHOD_COOPER_TEST -> "cooper_test"
+        Vo2MaxRecord.MEASUREMENT_METHOD_MULTISTAGE_FITNESS_TEST -> "multistage_fitness_test"
+        Vo2MaxRecord.MEASUREMENT_METHOD_ROCKPORT_FITNESS_TEST -> "rockport_fitness_test"
+        else -> "other"
+    }
+
+    internal fun skinTemperatureLocation(value: Int): String = when (value) {
+        SkinTemperatureRecord.MEASUREMENT_LOCATION_FINGER -> "finger"
+        SkinTemperatureRecord.MEASUREMENT_LOCATION_TOE -> "toe"
+        SkinTemperatureRecord.MEASUREMENT_LOCATION_WRIST -> "wrist"
+        else -> UNKNOWN
+    }
+
+    internal fun mindfulnessSessionType(value: Int): String = when (value) {
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MEDITATION -> "meditation"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_BREATHING -> "breathing"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MUSIC -> "music"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MOVEMENT -> "movement"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_UNGUIDED -> "unguided"
+        else -> UNKNOWN
+    }
+
+    internal fun protectionUsed(value: Int): String = when (value) {
+        SexualActivityRecord.PROTECTION_USED_PROTECTED -> "protected"
+        SexualActivityRecord.PROTECTION_USED_UNPROTECTED -> "unprotected"
+        else -> UNKNOWN
+    }
+
+    internal fun ovulationResult(value: Int): String = when (value) {
+        OvulationTestRecord.RESULT_INCONCLUSIVE -> "inconclusive"
+        OvulationTestRecord.RESULT_POSITIVE -> "positive"
+        OvulationTestRecord.RESULT_HIGH -> "high"
+        OvulationTestRecord.RESULT_NEGATIVE -> "negative"
+        else -> UNKNOWN
+    }
+
+    internal fun cervicalMucusAppearance(value: Int): String = when (value) {
+        CervicalMucusRecord.APPEARANCE_DRY -> "dry"
+        CervicalMucusRecord.APPEARANCE_STICKY -> "sticky"
+        CervicalMucusRecord.APPEARANCE_CREAMY -> "creamy"
+        CervicalMucusRecord.APPEARANCE_WATERY -> "watery"
+        CervicalMucusRecord.APPEARANCE_EGG_WHITE -> "egg_white"
+        CervicalMucusRecord.APPEARANCE_UNUSUAL -> "unusual"
+        else -> UNKNOWN
+    }
+
+    internal fun cervicalMucusSensation(value: Int): String = when (value) {
+        CervicalMucusRecord.SENSATION_LIGHT -> "light"
+        CervicalMucusRecord.SENSATION_MEDIUM -> "medium"
+        CervicalMucusRecord.SENSATION_HEAVY -> "heavy"
         else -> UNKNOWN
     }
 

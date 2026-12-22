@@ -118,7 +118,11 @@ export interface SyncReport {
   deletionsPendingByType: Record<string, number>;
   /** Records left out because the server does not store them as they are. */
   skippedRecords: number;
-  /** Android: types skipped because their read permission is not granted. */
+  /**
+   * Types skipped for their read permission. Android: it is not granted. iOS: the app never
+   * asked for it; HealthKit does not tell a refusal, so a declined type is not listed. A
+   * native type that no name of `HEALTH_DATA_TYPES` stands for is left out.
+   */
   typesWithoutPermission: HealthDataType[];
   /** Android: types read again over a window because their changes token had expired. */
   expiredChangesTokenTypes: HealthDataType[];
@@ -127,7 +131,11 @@ export interface SyncReport {
    * turn. Their anchors did not move, so `flush` or the next `sync` sends them.
    */
   pendingTypes: string[];
-  /** Requested native type names this OS version does not have. */
+  /**
+   * Requested native type names this OS version does not have: a HealthKit type of a newer iOS,
+   * or on Android a record type the installed Health Connect does not offer (for example
+   * `SkinTemperature`). They are skipped, not an error. An older native module sends none.
+   */
   unavailableTypes: string[];
   /** Why the upload stopped with data left behind; null when everything went up. */
   uploadError: UploadError | null;

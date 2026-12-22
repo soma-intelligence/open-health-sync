@@ -2,8 +2,10 @@
 package org.openhealthsync.sdk.healthconnect
 
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.changes.UpsertionChange
+import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.request.ChangesTokenRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -45,6 +47,12 @@ public interface HealthConnectReader {
     /** The Health Connect permissions the user granted this app. */
     public suspend fun grantedPermissions(): Set<String>
 
+    /**
+     * Whether this device's Health Connect offers [type]. A few types sit behind a feature that
+     * older versions lack; such a type cannot be granted or read, and [HealthConnectSync] skips it.
+     */
+    public suspend fun isAvailable(type: HealthConnectRecordType): Boolean = true
+
     /** A token from which the later changes of [type] can be read. */
     public suspend fun changesToken(type: HealthConnectRecordType): String
 
@@ -69,6 +77,16 @@ public class ClientHealthConnectReader(
     }
 
     override suspend fun grantedPermissions(): Set<String> = client.permissionController.getGrantedPermissions()
+
+    @OptIn(ExperimentalMindfulnessSessionApi::class)
+    override suspend fun isAvailable(type: HealthConnectRecordType): Boolean {
+        val feature = when (type) {
+            HealthConnectRecordType.SKIN_TEMPERATURE -> HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE
+            HealthConnectRecordType.MINDFULNESS_SESSION -> HealthConnectFeatures.FEATURE_MINDFULNESS_SESSION
+            else -> return true
+        }
+        return client.features.getFeatureStatus(feature) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    }
 
     override suspend fun changesToken(type: HealthConnectRecordType): String =
         client.getChangesToken(ChangesTokenRequest(recordTypes = setOf(type.recordClass)))
