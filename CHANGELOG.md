@@ -41,7 +41,8 @@ release may change the API, the configuration or the database schema.
   `exercisePower`, `exerciseSpeed`, `skinTemperature`, `menstruationPeriod`, `sexualActivity`, `ovulationTest`,
   `cervicalMucus`). An Android app that already passes one of the five existing names (for example `vo2Max`)
   now asks for one more Health Connect permission after the update, and so does an app that reads every type.
-  The Expo plugin declares the new permissions, each once. The React Native report lists skipped Android types in
+  The Expo plugin declares every Health Connect read permission by default, sexual activity included, each once;
+  list the types you use in its `types` option to declare fewer. The React Native report lists skipped Android types in
   `unavailableTypes` and the Flutter report in `typesUnavailable`; an older native module that sends neither still
   parses ([React Native](docs/sdks/react-native.md#data-types), [Flutter](docs/sdks/flutter.md#data-types)).
 - Apple Health: the 26 quantity types and 11 category types of the iOS 27 SDK that were skipped are stored, among

@@ -370,6 +370,14 @@ ask.launch(HealthConnectSync.authorizationPermissions(types, background = true))
 sync.sync(types)
 ```
 
+`hasPermissions()` with no argument means every supported type, so an app that gates its sync
+on it reads `false` after the update until the 15 new permissions are granted. Pass the types
+you use: `hasPermissions(types)`.
+
+Upgrade the server before the app. An older server accepts the new lines and skips them, and the
+phone does not send them again. The re-process recipe in
+[self-hosting](../self-hosting.md#operating-notes) repairs it, since the raw lines are kept.
+
 A type that is new to the app reads its last 30 days at its first sync (more with the history
 permission). The types the app already syncs keep their changes token and are not read again.
 
@@ -397,7 +405,7 @@ client upgrade that brings it.
 | `HealthConnectLines.line(record)`, `HealthConnectLines.day(record, zone)` | One record as its upload line, and the local day of its part |
 
 To test your own code without a device, build `HealthConnectSync` from its parts: a
-`HealthConnectReader` (the four Health Connect calls it makes), a `HealthConnectPartUploader`,
+`HealthConnectReader` (the five Health Connect calls it makes), a `HealthConnectPartUploader`,
 an `InMemoryChangesTokenStore` and an `UploadQueue` on a temporary directory.
 
 Not verified on a device yet: the library is built and unit tested on the JVM against a fake

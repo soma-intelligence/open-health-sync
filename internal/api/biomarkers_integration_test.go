@@ -576,6 +576,8 @@ func TestHealthConnectResend(t *testing.T) {
 	deviation = quantitySamples(t, url, key, user, "body_temperature_deviation")
 	require.Len(t, deviation, 1, "the edit replaces the stored deviation")
 	assert.InDelta(t, 0.7, deviation[0].Value, 1e-9)
+	assert.Len(t, quantitySamples(t, url, key, user, "skin_temperature"), 4,
+		"the edited points are new rows beside the old ones, as a heart rate series is")
 }
 
 // TestHealthConnectPeriodExtended: an app extends a menstruation period day by

@@ -217,8 +217,8 @@ next to `activity`.
 
 | Record | IG measure |
 |---|---|
-| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day |
-| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day |
+| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
+| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
 | workout | LOINC 55411-3 (exercise duration), with the activity (73985-4), mean heart rate (55425-3) and maximum heart rate (55426-1) as components |
 | daily summary | its `total_kcal` component is LOINC 41979-6 (calories burned in 24 hours), its `step_count` 41950-7 and its `resting_hr` 40443-4 |
 
