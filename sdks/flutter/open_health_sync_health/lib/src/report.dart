@@ -113,6 +113,7 @@ class SyncReport {
     this.skippedRecords = 0,
     this.typesWithoutPermission = const {},
     this.expiredTokenTypes = const {},
+    this.typesUnavailable = const {},
     this.unsupportedTypes = const {},
     this.uploadError,
   });
@@ -135,6 +136,7 @@ class SyncReport {
       skippedRecords: _int(map['skippedRecords']),
       typesWithoutPermission: _types(map['typesWithoutPermission'], platform),
       expiredTokenTypes: _types(map['expiredTokenTypes'], platform),
+      typesUnavailable: _types(map['typesUnavailable'], platform),
       unsupportedTypes: unsupportedTypes,
       uploadError: _error(map['uploadError']),
     );
@@ -180,6 +182,12 @@ class SyncReport {
   /// Android: types whose changes token had expired and that were read again
   /// over a time window.
   final Set<HealthDataType> expiredTokenTypes;
+
+  /// Android: types skipped because the installed Health Connect does not
+  /// have them (skin temperature and mindfulness need a recent version). It
+  /// is not an error, and the next sync tries them again. Empty on iOS and
+  /// when the native side sends no list.
+  final Set<HealthDataType> typesUnavailable;
 
   /// The types asked for that this platform does not have.
   final Set<HealthDataType> unsupportedTypes;

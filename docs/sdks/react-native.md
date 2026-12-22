@@ -391,15 +391,45 @@ table).
 | `totalEnergy` | no | `TotalCaloriesBurned` |
 | `basalMetabolicRate` | no | `BasalMetabolicRate` |
 | `basalEnergy` | `BasalEnergyBurned` | no |
-| `walkingHeartRateAverage`, `vo2Max`, `flightsClimbed`, `distanceCycling`, `distanceSwimming`, `exerciseTime`, `standTime` | the quantity of that name | no |
-| `bodyMassIndex`, `leanBodyMass`, `waistCircumference`, `basalBodyTemperature`, `wristTemperature` | the quantity of that name | no |
-| `environmentalAudioExposure`, `headphoneAudioExposure`, `mindfulSession`, `audiogram` | the type of that name | no |
+| `vo2Max` | `VO2Max` | `Vo2Max` |
+| `flightsClimbed` | `FlightsClimbed` | `FloorsClimbed` |
+| `leanBodyMass` | `LeanBodyMass` | `LeanBodyMass` |
+| `basalBodyTemperature` | `BasalBodyTemperature` | `BasalBodyTemperature` |
+| `mindfulSession` | `MindfulSession` (category) | `MindfulnessSession` |
+| `boneMass`, `bodyWaterMass` | no | `BoneMass`, `BodyWaterMass` |
+| `wheelchairPushes` | `PushCount` | `WheelchairPushes` |
+| `elevationGained`, `stepsCadence` | no | `ElevationGained`, `StepsCadence` |
+| `cyclingCadence` | `CyclingCadence` | `CyclingPedalingCadence` |
+| `exercisePower`, `exerciseSpeed` | no | `Power`, `Speed` |
+| `skinTemperature`, `menstruationPeriod` | no | `SkinTemperature`, `MenstruationPeriod` |
+| `sexualActivity` | `SexualActivity` (category) | `SexualActivity` |
+| `ovulationTest` | `OvulationTestResult` (category) | `OvulationTest` |
+| `cervicalMucus` | `CervicalMucusQuality` (category) | `CervicalMucus` |
+| `walkingHeartRateAverage`, `distanceCycling`, `distanceSwimming`, `exerciseTime`, `standTime` | the quantity of that name | no |
+| `bodyMassIndex`, `waistCircumference`, `wristTemperature` | the quantity of that name | no |
+| `environmentalAudioExposure`, `headphoneAudioExposure`, `audiogram` | the type of that name | no |
 | `heartRhythm` | ECG recordings and heartbeat series | no |
 | `stateOfMind` | iOS 18 and later | no |
 
 `heartRateVariability` is SDNN on iOS and RMSSD on Android: two measures, each stored under its
 own name. `supportedTypes("ios" | "android")` and `isTypeSupported(type, platform)` read the
 table; `HEALTH_DATA_TYPES` is the table itself.
+
+**Health Connect names added.** Android now reads 40 record types, the same as the
+[Kotlin SDK](kotlin.md#record-types) (which also lists the permission of each). Five names that
+were iOS only now have an Android side: `vo2Max`, `flightsClimbed`, `leanBodyMass`,
+`basalBodyTemperature` and `mindfulSession`. An Android app that already passes one of them
+(`vo2Max`, say) asks the user for one more Health Connect permission after the update, and the
+Expo plugin declares it with the other permissions. Thirteen names are new, listed in the table
+above. A few types share a permission: `stepsCadence` is read with `READ_STEPS`,
+`cyclingCadence` with `READ_EXERCISE` and `menstruationPeriod` with `READ_MENSTRUATION`, so the
+plugin declares each permission once, and an app that holds the first of a pair starts to send
+the second with no new prompt.
+
+Leaving the list out (`EVERY_TYPE`), and the iOS groups of the Swift SDK (`@quantities`,
+`@categories`), now cover more types, on iOS and on Android. An app that does this shows its
+users a new permission request after the update. An app that passes a list of names reads and
+asks for just those names, as before.
 
 ### API
 
@@ -459,7 +489,7 @@ nothing.
 | `typesWithoutPermission` | Types skipped for their permission. Android: not granted. iOS: never asked for (HealthKit does not tell a refusal). `workouts`, `nutrition` and `heartRhythm` are listed when one of their types was skipped. A HealthKit type that no name of the [table](#data-types) stands for is skipped too, but not listed |
 | `expiredChangesTokenTypes` | Android: types read again over a window after a long gap |
 | `pendingTypes` | iOS: type identifiers not synced because an upload failed before their turn |
-| `unavailableTypes` | Requested types this OS version does not have |
+| `unavailableTypes` | Native names of requested types this OS version does not have: a newer HealthKit type on iOS, a record type the installed Health Connect lacks on Android (`SkinTemperature`, `MindfulnessSession`). They are skipped, not an error, and `complete` ignores them. Empty when the native module sends none |
 | `uploadError` | `{ code, message, status?, requestId? }` or `null`; `code` is `network`, `unauthorized`, `forbidden`, `rate_limited`, `server`, `api` or `unknown` |
 | `complete` | `true` when nothing is left behind |
 

@@ -357,6 +357,7 @@ never tells an app whether read access was granted. A declined type just returns
 | `partsPending`, `partsDropped`, `uploadError` | 0, 0, null: there is no queue | The [offline queue](kotlin.md#offline-queue-and-retries) |
 | `typesWithoutPermission` | Types the app never asked for (HealthKit does not tell a refusal). `nutrition` is listed when one of its types was skipped. A HealthKit type that only `healthKitQuantities` or `healthKitCategories` covers is skipped too, but not listed | Types whose permission is not granted |
 | `expiredTokenTypes` | Empty: anchors do not expire | Types read again over a window |
+| `typesUnavailable` | Empty | Types skipped because the installed Health Connect does not have them (`skinTemperature`, `mindfulSession`). Not an error |
 | `unsupportedTypes` | The types asked for that the platform does not have | Same |
 
 ### Data types
@@ -391,6 +392,20 @@ is left out and reported (`unsupported`, `unsupportedTypes`).
 | `intermenstrualBleeding` | `IntermenstrualBleeding` | `IntermenstrualBleeding` |
 | `nutrition` | every dietary quantity type | `Nutrition` |
 | `hydration` | `DietaryWater` | `Hydration` |
+| `vo2Max` | `VO2Max` | `Vo2Max` |
+| `flightsClimbed` | `FlightsClimbed` | `FloorsClimbed` |
+| `leanBodyMass` | `LeanBodyMass` | `LeanBodyMass` |
+| `basalBodyTemperature` | `BasalBodyTemperature` | `BasalBodyTemperature` |
+| `mindfulSession` | `MindfulSession` (category) | `MindfulnessSession` |
+| `boneMass`, `bodyWaterMass` | none | `BoneMass`, `BodyWaterMass` |
+| `wheelchairPushes` | `PushCount` | `WheelchairPushes` |
+| `elevationGained`, `stepsCadence` | none | `ElevationGained`, `StepsCadence` |
+| `cyclingCadence` | `CyclingCadence` | `CyclingPedalingCadence` |
+| `exercisePower`, `exerciseSpeed` | none | `Power`, `Speed` |
+| `skinTemperature`, `menstruationPeriod` | none | `SkinTemperature`, `MenstruationPeriod` |
+| `sexualActivity` | `SexualActivity` (category) | `SexualActivity` |
+| `ovulationTest` | `OvulationTestResult` (category) | `OvulationTest` |
+| `cervicalMucus` | `CervicalMucusQuality` (category) | `CervicalMucus` |
 | `electrocardiogram` | ECG recordings | none |
 | `heartbeatSeries` | heartbeat series | none |
 | `audiogram` | audiograms | none |
@@ -402,6 +417,20 @@ The last two, and `nutrition`, are groups: the Swift SDK resolves them from its 
 (`HealthKitSync.quantityTypes`, `categoryTypes`, `nutritionTypes`), so the plugin never lists
 those identifiers a second time. `sync()` without `types` is everything on either platform
 (`allSupportedTypes` of the native SDK).
+
+**Health Connect names added.** Android now reads 40 record types, the same as the
+[Kotlin SDK](kotlin.md#record-types), which also lists the permission of each; declare the
+permission of every type you sync in the manifest. Five names are new to this plugin and have
+both sides: `vo2Max`, `flightsClimbed`, `leanBodyMass`, `basalBodyTemperature` and
+`mindfulSession`. Thirteen more are listed in the table above. A few types share a permission:
+`stepsCadence` is read with `READ_STEPS`, `cyclingCadence` with `READ_EXERCISE` and
+`menstruationPeriod` with `READ_MENSTRUATION`, so an app that holds the first of a pair starts to
+send the second with no new prompt.
+
+`sync()` or `requestAuthorization()` without `types`, `healthKitQuantities` and
+`healthKitCategories` now cover more types, so an app that uses them shows its users a new
+permission request after the update (on Android, 15 more permissions, to declare in the
+manifest first). A set of names stays as it was: it asks for more only when it holds one of the new names.
 
 ### Credentials
 

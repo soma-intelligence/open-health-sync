@@ -52,6 +52,11 @@ private class FakeReader : HealthConnectReader {
     val changesByToken = HashMap<String, HealthConnectChanges>()
     var failRead: Exception? = null
 
+    /** The types this Health Connect does not offer (a feature it lacks). */
+    val unavailable = HashSet<HealthConnectRecordType>()
+
+    override suspend fun isAvailable(type: HealthConnectRecordType): Boolean = type !in unavailable
+
     override suspend fun grantedPermissions(): Set<String> = granted
 
     override suspend fun changesToken(type: HealthConnectRecordType): String {
@@ -278,6 +283,35 @@ class HealthConnectSyncTest {
     }
 
     @Test
+    fun typesUnavailableIsTheLastFieldOfTheReport() {
+        // Destructuring code written before the field existed keeps its positions.
+        val report = SyncReport(typesUnavailable = setOf(HealthConnectRecordType.SKIN_TEMPERATURE), uploadError = null)
+        assertEquals(setOf(HealthConnectRecordType.SKIN_TEMPERATURE), report.component12())
+        assertNull(report.component11())
+        assertEquals(emptySet<HealthConnectRecordType>(), report.component10())
+    }
+
+    @Test
+    fun aTypeThisHealthConnectDoesNotOfferIsSkippedAndTheOthersAreRead() = runTest {
+        val h = Harness()
+        val skin = HealthConnectRecordType.SKIN_TEMPERATURE
+        val mindful = HealthConnectRecordType.MINDFULNESS_SESSION
+        h.reader.unavailable += setOf(skin, mindful)
+        // The user can never grant what the provider does not offer.
+        h.reader.granted = setOf(STEPS.readPermission, WEIGHT.readPermission)
+        h.reader.windows[STEPS] = listOf(listOf(steps("st-1")))
+        h.reader.windows[WEIGHT] = listOf(listOf(weight("w-1")))
+        assertTrue(h.sync.hasPermissions(setOf(STEPS, WEIGHT, skin, mindful)))
+        val report = h.sync.sync(setOf(skin, STEPS, mindful, WEIGHT))
+        assertEquals(setOf(skin, mindful), report.typesUnavailable)
+        assertEquals(emptySet(), report.typesWithoutPermission)
+        assertEquals(mapOf("Steps" to 1, "Weight" to 1), report.linesByType)
+        assertNull(h.tokens.token("SkinTemperature"))
+        assertNull(h.tokens.token("MindfulnessSession"))
+        assertTrue(h.reader.log.none { it.contains("SkinTemperature") || it.contains("MindfulnessSession") })
+    }
+
+    @Test
     fun offlinePartsWaitOnDiskAndGoUpLater() = runTest {
         val h = Harness()
         h.reader.windows[STEPS] = listOf(listOf(steps("st-1"), steps("st-2", "2026-03-04T08:00:00Z")))
@@ -423,7 +457,9 @@ class HealthConnectSyncTest {
     @Test
     fun permissionsForTheTypes() {
         val all = HealthConnectSync.authorizationPermissions()
-        assertEquals(22, all.size)
+        // 40 types, 37 permissions: the cadences and the menstruation period share one with a sibling.
+        assertEquals(40, HealthConnectSync.allSupportedTypes.size)
+        assertEquals(37, all.size)
         assertTrue(all.all { it.startsWith("android.permission.health.READ_") })
         val some = HealthConnectSync.authorizationPermissions(setOf(STEPS, WEIGHT), background = true, history = true)
         assertEquals(

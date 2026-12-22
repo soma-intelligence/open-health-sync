@@ -44,8 +44,8 @@ describe("health data types", () => {
       assert.equal(seen.get(name), undefined, `${name} is named by ${seen.get(name)} and ${type}`);
       seen.set(name, type);
     }
-    // The 22 record types of the Kotlin SDK's HealthConnectRecordType.
-    assert.equal(seen.size, 22);
+    // The 40 record types of the Kotlin SDK's HealthConnectRecordType.
+    assert.equal(seen.size, 40);
   });
 
   it("uses HealthKit identifiers or a group the Swift SDK expands on iOS", () => {
@@ -80,7 +80,39 @@ describe("health data types", () => {
   it("maps a native name back to its data types", () => {
     assert.deepEqual(dataTypesOfNativeName("Weight", "android"), ["weight"]);
     assert.deepEqual(dataTypesOfNativeName("HKQuantityTypeIdentifierBloodPressureDiastolic", "ios"), ["bloodPressure"]);
-    assert.deepEqual(dataTypesOfNativeName("Vo2Max", "android"), []);
+    assert.deepEqual(dataTypesOfNativeName("Vo2Max", "android"), ["vo2Max"]);
+    assert.deepEqual(dataTypesOfNativeName("PlannedExerciseSession", "android"), []);
+  });
+
+  it("gives the five iOS names an Android side and names the new types on both", () => {
+    const android = (t: HealthDataType) => HEALTH_DATA_TYPES[t].android;
+    assert.equal(android("vo2Max"), "Vo2Max");
+    assert.equal(android("flightsClimbed"), "FloorsClimbed");
+    assert.equal(android("leanBodyMass"), "LeanBodyMass");
+    assert.equal(android("basalBodyTemperature"), "BasalBodyTemperature");
+    assert.equal(android("mindfulSession"), "MindfulnessSession");
+
+    const added: Record<string, [string[] | null, string]> = {
+      boneMass: [null, "BoneMass"],
+      bodyWaterMass: [null, "BodyWaterMass"],
+      wheelchairPushes: [["HKQuantityTypeIdentifierPushCount"], "WheelchairPushes"],
+      elevationGained: [null, "ElevationGained"],
+      stepsCadence: [null, "StepsCadence"],
+      cyclingCadence: [["HKQuantityTypeIdentifierCyclingCadence"], "CyclingPedalingCadence"],
+      exercisePower: [null, "Power"],
+      exerciseSpeed: [null, "Speed"],
+      skinTemperature: [null, "SkinTemperature"],
+      menstruationPeriod: [null, "MenstruationPeriod"],
+      sexualActivity: [["HKCategoryTypeIdentifierSexualActivity"], "SexualActivity"],
+      ovulationTest: [["HKCategoryTypeIdentifierOvulationTestResult"], "OvulationTest"],
+      cervicalMucus: [["HKCategoryTypeIdentifierCervicalMucusQuality"], "CervicalMucus"],
+    };
+    for (const [name, [ios, droid]] of Object.entries(added)) {
+      const s = (HEALTH_DATA_TYPES as Record<string, { ios: readonly string[] | null; android: string | null }>)[name];
+      assert.ok(s !== undefined, name);
+      assert.deepEqual(s.ios === null ? null : [...s.ios], ios, name);
+      assert.equal(s.android, droid, name);
+    }
   });
 
   it("maps a member of an iOS group back to the group's data type", () => {
@@ -221,7 +253,7 @@ describe("sync", () => {
     linesByType: { Steps: 40, HeartRate: 900 },
     deletionsByType: { Steps: 2 },
     skippedRecords: 4,
-    typesWithoutPermission: ["Weight", "Vo2Max"],
+    typesWithoutPermission: ["Weight", "PlannedExerciseSession"],
     expiredTokenTypes: ["HeartRate"],
     uploadError: { code: "unauthorized", message: "Open Health Sync API error 401", status: 401, requestId: "req_1" },
   };
@@ -276,6 +308,14 @@ describe("sync", () => {
     assert.equal(report.partsPending, 0);
     assert.equal(report.uploadError, null);
     assert.equal(report.complete, true);
+  });
+
+  it("lists the Android types this Health Connect does not offer, and reads an older module that sends none", () => {
+    const report = decodeSyncReport(JSON.stringify({ unavailableTypes: ["SkinTemperature", "MindfulnessSession"] }), "android");
+    assert.deepEqual(report.unavailableTypes, ["SkinTemperature", "MindfulnessSession"]);
+    // Skipping them is not a failure: nothing is left behind.
+    assert.equal(report.complete, true);
+    assert.deepEqual(decodeSyncReport("{}", "android").unavailableTypes, []);
   });
 
   it("is not complete while iOS types wait for their turn", () => {

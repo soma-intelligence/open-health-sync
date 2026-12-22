@@ -115,6 +115,10 @@ var activity = map[string]bool{
 	"swimming_stroke_count":              true,
 	"workout_effort_score":               true,
 	"estimated_workout_effort_score":     true,
+	"step_cadence":                       true,
+	"exercise_power":                     true,
+	"exercise_speed":                     true,
+	"elevation_gain":                     true,
 }
 
 // physicalActivityMeasures are the quantity types whose LOINC code is one of

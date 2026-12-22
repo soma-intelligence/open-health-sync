@@ -384,9 +384,12 @@ stored as 0 to 100, not as fractions.
 | `distance_walking_running_intraday` | `m` |
 | `distance_wheelchair` | `m` |
 | `electrodermal_activity` | `uS` |
+| `elevation_gain` | `m` |
 | `environmental_audio_exposure` | `dBASPL` |
 | `environmental_sound_reduction` | `dBASPL` |
 | `estimated_workout_effort_score` | `score` |
+| `exercise_power` | `W` |
+| `exercise_speed` | `m/s` |
 | `flights_climbed` | `count` |
 | `forced_expiratory_volume_1` | `L` |
 | `forced_vital_capacity` | `L` |
@@ -435,6 +438,7 @@ stored as 0 to 100, not as fractions.
 | `sleep_score` | `score` |
 | `stair_ascent_speed` | `m/s` |
 | `stair_descent_speed` | `m/s` |
+| `step_cadence` | `count/min` |
 | `step_count` | `count` |
 | `step_count_intraday` | `count` |
 | `strain` | `index` |

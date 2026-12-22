@@ -7,7 +7,7 @@ Two modules:
 - **`open-health-sync-health-connect`** ([`health-connect/`](health-connect)): an Android library
   that reads Health Connect and uploads what changed to `POST /v1/ingest/health-connect`:
   permissions, incremental sync with changes tokens, an upload queue on disk with retries, and a
-  WorkManager job for the background. It covers the 22 record types the server stores.
+  WorkManager job for the background. It covers 40 of the record types the server stores.
 
 ```sh
 ./gradlew build       # both modules: compile, unit tests, Android lint

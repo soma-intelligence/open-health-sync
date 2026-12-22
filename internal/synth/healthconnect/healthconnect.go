@@ -131,6 +131,37 @@ var shapes = map[string]synth.Shape{
 	"Nutrition": shape(true, map[string][2]float64{"energyKilocalories": {0, 100000}, "proteinGrams": {0, 100000},
 		"totalCarbohydrateGrams": {0, 100000}, "sodiumGrams": {0, 100000}}, "mealType"),
 	"Hydration": shape(true, map[string][2]float64{"volumeLiters": {0, 100}}),
+
+	"Vo2Max":                 shape(false, map[string][2]float64{"vo2MillilitersPerMinuteKilogram": {1, 100}}, "measurementMethod"),
+	"LeanBodyMass":           shape(false, map[string][2]float64{"massKilograms": {0, 1000}}),
+	"BoneMass":               shape(false, map[string][2]float64{"massKilograms": {0, 1000}}),
+	"BodyWaterMass":          shape(false, map[string][2]float64{"massKilograms": {0, 1000}}),
+	"BasalBodyTemperature":   shape(false, map[string][2]float64{"temperatureCelsius": {0, 100}}, "measurementLocation"),
+	"FloorsClimbed":          shape(true, map[string][2]float64{"floors": {0, 1e5}}),
+	"WheelchairPushes":       shape(true, map[string][2]float64{"count": {0, 1e6}}),
+	"ElevationGained":        shape(true, map[string][2]float64{"elevationMeters": {0, 1e5}}),
+	"StepsCadence":           shape(true, map[string][2]float64{"samples.0.rate": {1, 400}}),
+	"CyclingPedalingCadence": shape(true, map[string][2]float64{"samples.0.revolutionsPerMinute": {1, 300}}),
+	"Power":                  shape(true, map[string][2]float64{"samples.0.powerWatts": {0, 3000}}),
+	"Speed":                  shape(true, map[string][2]float64{"samples.0.speedMetersPerSecond": {0, 100}}),
+	"SkinTemperature":        skinTemperatureShape(),
+	"ActivityIntensity":      shape(true, nil, "activityIntensityType"),
+	"MindfulnessSession":     shape(true, nil, "mindfulnessSessionType"),
+	"MenstruationPeriod":     shape(true, nil),
+	"SexualActivity":         shape(false, nil, "protectionUsed"),
+	"OvulationTest":          shape(false, nil, "result"),
+	"CervicalMucus":          shape(false, nil, "appearance", "sensation"),
+}
+
+// skinTemperatureShape is the shape of a SkinTemperature record: the baseline
+// is optional (Health Connect sends it when the app knows it), the deltas are
+// not.
+func skinTemperatureShape() synth.Shape {
+	sh := shape(true, map[string][2]float64{"baselineCelsius": {0, 50}, "deltas.0.deltaCelsius": {-15, 15}}, "measurementLocation")
+	sh.Required = slices.DeleteFunc(sh.Required, func(k string) bool { return k == "baselineCelsius" })
+	sh.Required = append(sh.Required, "deltas")
+	sh.Optional = append(sh.Optional, "baselineCelsius", "measurementLocation")
+	return sh
 }
 
 // The ranges above are the ones the record classes document (HeartRate
@@ -152,13 +183,21 @@ type renderer struct {
 	tl *synth.Timeline
 	e  *synth.Emitter
 	r  *synth.Rand
-	n  int
+	// bio is the stream of the biomarker records, apart from r so that the
+	// records written before them stay as they were.
+	bio *synth.Rand
+	n   int
 }
 
 // meta builds a record's metadata.
 func (g *renderer) meta(origin, method, devType, maker, model string, modified time.Time) synth.Doc {
+	return g.metaFrom(g.r, origin, method, devType, maker, model, modified)
+}
+
+// metaFrom builds a record's metadata, its id drawn from r.
+func (g *renderer) metaFrom(r *synth.Rand, origin, method, devType, maker, model string, modified time.Time) synth.Doc {
 	g.n++
-	m := synth.Doc{"id": g.r.UUID(), "dataOrigin": origin, "lastModifiedTime": instant(modified), "recordingMethod": method}
+	m := synth.Doc{"id": r.UUID(), "dataOrigin": origin, "lastModifiedTime": instant(modified), "recordingMethod": method}
 	if devType != "" {
 		m["device"] = synth.Doc{"type": devType, "manufacturer": maker, "model": model}
 	}
@@ -189,8 +228,9 @@ type watch struct{ origin, devType, maker, model string }
 
 // Lines renders tl as Health Connect upload lines.
 func Lines(tl *synth.Timeline) []synth.Line {
-	g := &renderer{tl: tl, e: synth.NewEmitter(tl, Slug), r: synth.NewRand(tl.Opt.Seed, "health_connect")}
-	g.e.UnknownType = "MindfulnessSession"
+	g := &renderer{tl: tl, e: synth.NewEmitter(tl, Slug), r: synth.NewRand(tl.Opt.Seed, "health_connect"),
+		bio: synth.NewRand(tl.Opt.Seed, "health_connect_biomarkers")}
+	g.e.UnknownType = "PlannedExerciseSession"
 	now := tl.Opt.Now
 	watches := []watch{{samsung, "watch", "Samsung", "Galaxy Watch7"}}
 	if tl.Opt.Has(synth.MultiDevice) {
@@ -250,6 +290,7 @@ func Lines(tl *synth.Timeline) []synth.Line {
 	}
 	g.body(now)
 	g.food(now)
+	g.biomarkers(now)
 	return g.e.Lines()
 }
 
@@ -358,5 +399,202 @@ func (g *renderer) food(now time.Time) {
 		}
 		g.intervalRec("Hydration", d.At, d.At.Add(time.Minute), g.meta(samsung, "manual", "", "", "", d.At),
 			synth.Doc{"volumeLiters": synth.Round(d.ML/1000, 3)})
+	}
+}
+
+// Origins of the apps that write the biomarker records no watch writes.
+const (
+	cycles = "com.example.cycles"
+	calm   = "com.example.calm"
+)
+
+// biomarkers writes the records of the biomarkers work, from their own random
+// stream. A record only comes from a persona it fits: the cycle records from
+// the one that tracks a cycle.
+func (g *renderer) biomarkers(now time.Time) {
+	g.bodyComposition(now)
+	g.dayFigures(now)
+	g.workoutSeries(now)
+	g.nightSkin(now)
+	g.mindful(now)
+	g.cycle(now)
+}
+
+// bioMeta is the metadata of a biomarker record.
+func (g *renderer) bioMeta(origin, method, devType, maker, model string, modified time.Time) synth.Doc {
+	return g.metaFrom(g.bio, origin, method, devType, maker, model, modified)
+}
+
+// bodyComposition writes the masses the scale reports with the weight. As the
+// Withings app does, LeanBodyMass is the muscle mass: the bone is not in it.
+func (g *renderer) bodyComposition(now time.Time) {
+	tl := g.tl
+	for _, w := range tl.Weighs {
+		if w.At.After(now) {
+			continue
+		}
+		m := func() synth.Doc {
+			return g.bioMeta(withings, "automatic", "scale", "Withings", "Body Smart", w.At.Add(time.Minute))
+		}
+		bone := w.WeightKG * 0.04
+		g.instantRec("LeanBodyMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(w.WeightKG*(1-w.BodyFat)-bone, 2)})
+		g.instantRec("BoneMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(bone, 2)})
+		g.instantRec("BodyWaterMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(w.WeightKG*0.55, 2)})
+	}
+}
+
+// dayFigures writes what the watch reports once a day: the VO2 max each week,
+// the floors and the elevation, and the minutes of moderate and vigorous
+// activity.
+func (g *renderer) dayFigures(now time.Time) {
+	tl := g.tl
+	for i, d := range tl.Days {
+		if d.Missing || d.End.After(now) {
+			continue
+		}
+		tot := tl.Totals(d)
+		m := func() synth.Doc {
+			return g.bioMeta(samsung, "automatic", "watch", "Samsung", "Galaxy Watch7", d.End)
+		}
+		if i%7 == 0 {
+			g.instantRec("Vo2Max", synth.AtLocal(d, 9), m(), synth.Doc{
+				"vo2MillilitersPerMinuteKilogram": synth.Round(tl.P.VO2Max+g.bio.Norm(0, 1), 1),
+				"measurementMethod":               "heart_rate_ratio"})
+		}
+		if tot.FloorsUp > 0 {
+			g.intervalRec("FloorsClimbed", d.Start, d.End, m(), synth.Doc{"floors": synth.Round(tot.FloorsUp, 1)})
+			g.intervalRec("ElevationGained", d.Start, d.End, m(), synth.Doc{"elevationMeters": synth.Round(tot.FloorsUp*3, 1)})
+		}
+		at := synth.AtLocal(d, 12)
+		for _, x := range []struct {
+			kind string
+			min  float64
+		}{{"moderate", tot.ModerateMin}, {"vigorous", tot.VigorousMin}} {
+			if mins := time.Duration(x.min * float64(time.Minute)).Truncate(time.Minute); mins > 0 {
+				g.intervalRec("ActivityIntensity", at, at.Add(mins), m(), synth.Doc{"activityIntensityType": x.kind})
+			}
+		}
+		if tl.P.Persona == synth.PersonaSedentary {
+			g.intervalRec("WheelchairPushes", at, at.Add(time.Hour), m(), synth.Doc{"count": int64(g.bio.Range(80, 400))})
+		}
+	}
+}
+
+// workoutSeries writes the cadence, power and speed of the recorded workouts,
+// one point a minute.
+func (g *renderer) workoutSeries(now time.Time) {
+	tl := g.tl
+	for _, w := range tl.Recorded() {
+		if w.End.After(now) {
+			continue
+		}
+		times := tl.Every(w.Start, w.End, time.Minute)
+		m := func() synth.Doc {
+			return g.bioMeta(samsung, "active", "watch", "Samsung", "Galaxy Watch7", w.End)
+		}
+		series := func(kind, field string, mean, sd float64, dec int) {
+			points := make([]any, 0, len(times))
+			for _, t := range times {
+				points = append(points, synth.Doc{"time": instant(t), field: synth.Round(max(mean+g.bio.Norm(0, sd), 1), dec)})
+			}
+			g.intervalRec(kind, w.Start, w.End, m(), synth.Doc{"samples": points})
+		}
+		if w.Steps > 0 && w.AvgCadence > 0 {
+			series("StepsCadence", "rate", w.AvgCadence, 3, 0)
+		}
+		if w.AvgPowerW > 0 {
+			series("CyclingPedalingCadence", "revolutionsPerMinute", w.AvgCadence, 3, 0)
+			series("Power", "powerWatts", w.AvgPowerW, 15, 0)
+		}
+		if secs := w.Moving().Seconds(); w.Sport.Moves() && w.DistanceM > 0 && secs > 0 {
+			series("Speed", "speedMetersPerSecond", w.DistanceM/secs, 0.2, 2)
+		}
+	}
+}
+
+// nightSkin writes the skin temperature the ring measures over each night: a
+// delta every half hour from a baseline.
+func (g *renderer) nightSkin(now time.Time) {
+	tl := g.tl
+	for i, d := range tl.Days {
+		s, ok := tl.NightOf(i)
+		if !ok || d.Missing || s.End.After(now) {
+			continue
+		}
+		var deltas []any
+		for _, t := range tl.Every(s.Start, s.End, 30*time.Minute) {
+			deltas = append(deltas, synth.Doc{"time": instant(t), "deltaCelsius": synth.Round(s.TempDelta+g.bio.Norm(0, 0.1), 2)})
+		}
+		g.intervalRec("SkinTemperature", s.Start, s.End, g.bioMeta(oura, "automatic", "ring", "Oura", "Ring 4", s.End), synth.Doc{
+			"baselineCelsius": 33.0, "measurementLocation": "finger", "deltas": deltas})
+	}
+}
+
+// mindful writes the sessions of the timeline as MindfulnessSession records.
+func (g *renderer) mindful(now time.Time) {
+	for _, iv := range g.tl.Mindful {
+		if iv.End.After(now) {
+			continue
+		}
+		g.intervalRec("MindfulnessSession", iv.Start, iv.End, g.bioMeta(calm, "manual", "", "", "", iv.End), synth.Doc{
+			"mindfulnessSessionType": synth.Pick(g.bio, "meditation", "breathing", "unknown"), "title": nil, "notes": nil})
+	}
+}
+
+// cycle writes what a person tracking a cycle logs: the period, the basal
+// temperature, the cervical mucus, the ovulation tests and sexual activity.
+func (g *renderer) cycle(now time.Time) {
+	tl := g.tl
+	n := tl.P.CycleDays
+	if n == 0 {
+		return
+	}
+	// A period runs from its first flow day to the end of its last, up to now.
+	var periods []synth.Interval
+	for _, f := range tl.Flows {
+		if f.Start.After(now) {
+			continue
+		}
+		end := f.Start.Add(24 * time.Hour)
+		if end.After(now) {
+			end = now
+		}
+		if f.First {
+			periods = append(periods, synth.Interval{Start: f.Start, End: end})
+		} else if len(periods) > 0 {
+			periods[len(periods)-1].End = end
+		}
+	}
+	for _, p := range periods {
+		g.intervalRec("MenstruationPeriod", p.Start, p.End, g.bioMeta(cycles, "manual", "", "", "", p.Start), nil)
+	}
+	for i, d := range tl.Days {
+		if d.Missing || d.End.After(now) {
+			continue
+		}
+		cd := i % n
+		m := func(at time.Time) synth.Doc { return g.bioMeta(cycles, "manual", "", "", "", at) }
+		at := synth.AtLocal(d, 6.5)
+		temp := 36.4 + g.bio.Norm(0, 0.05)
+		if cd >= n/2 {
+			temp += 0.3
+		}
+		g.instantRec("BasalBodyTemperature", at, m(at), synth.Doc{"temperatureCelsius": synth.Round(temp, 2), "measurementLocation": "mouth"})
+		if cd >= 5 && cd < 20 {
+			appearances := []string{"dry", "sticky", "creamy", "watery", "egg_white"}
+			a := appearances[min((cd-5)/3, len(appearances)-1)]
+			g.instantRec("CervicalMucus", at, m(at), synth.Doc{"appearance": a, "sensation": synth.Pick(g.bio, "light", "medium", "heavy")})
+		}
+		if cd >= n/2-4 && cd < n/2 {
+			result := "negative"
+			if cd >= n/2-2 {
+				result = "positive"
+			}
+			g.instantRec("OvulationTest", at, m(at), synth.Doc{"result": result})
+		}
+		if g.bio.Chance(0.15) {
+			night := synth.AtLocal(d, 22)
+			g.instantRec("SexualActivity", night, m(night), synth.Doc{"protectionUsed": synth.Pick(g.bio, "protected", "unprotected", "unknown")})
+		}
 	}
 }

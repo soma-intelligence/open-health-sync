@@ -217,8 +217,8 @@ next to `activity`.
 
 | Record | IG measure |
 |---|---|
-| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day |
-| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day |
+| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
+| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
 | workout | LOINC 55411-3 (exercise duration), with the activity (73985-4), mean heart rate (55425-3) and maximum heart rate (55426-1) as components |
 | daily summary | its `total_kcal` component is LOINC 41979-6 (calories burned in 24 hours), its `step_count` 41950-7 and its `resting_hr` 40443-4 |
 
@@ -226,8 +226,8 @@ These Observations pass the IG's activity measure profile
 (`pa-observation-activity-measure`) in CI (see [Validation](#validation)), but `meta.profile`
 does not claim it: the IG derives from US Core 3.1.1 and requires a US Core Patient (a name and
 a gender), which the [Patient](#patient) does not carry. The moderate and vigorous minutes are
-each provider's own classes (Oura's medium and high activity, Withings' moderate and intense),
-kept apart, not summed.
+each provider's own classes (Oura's medium and high activity, Withings' moderate and intense,
+Health Connect's moderate and vigorous activity intensity), kept apart, not summed.
 
 ### Glucose from a CGM
 

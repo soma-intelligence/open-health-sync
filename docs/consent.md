@@ -14,7 +14,7 @@ chose. Open Health Sync does not show consent screens itself.
 
 | Category | What it covers |
 |---|---|
-| `activity` | Steps, distances, energy, floors, workouts, daily summaries, speed and power, walking steadiness and gait, reported exertion and muscle soreness |
+| `activity` | Steps, distances, energy, floors, workouts, daily summaries, speed, power and cadence, walking steadiness and gait, reported exertion and muscle soreness |
 | `location` | Workout GPS routes |
 | `heart` | Heart rate, resting and walking heart rate, HRV, RR intervals, rhythm events |
 | `ecg` | Electrocardiograms and their voltage samples |
@@ -24,8 +24,8 @@ chose. Open Health Sync does not show consent screens itself.
 | `body` | Weight, height, body composition, body and skin temperature |
 | `sleep` | Sleep sessions, phases and scores, sleep apnea events, reported sleep quality |
 | `nutrition` | Food, drinks, water, caffeine |
-| `reproductive` | Menstrual cycle, ovulation, basal body temperature, sexual activity, contraception, pregnancy, lactation, bleeding, menopause |
-| `mental` | Mindfulness, state of mind, mood, stress, reported feeling, mood, stress and energy |
+| `reproductive` | Menstrual cycle and menstruation periods, ovulation, basal body temperature, sexual activity, contraception, pregnancy, lactation, bleeding, menopause |
+| `mental` | Mindfulness and mindfulness sessions, state of mind, mood, stress, reported feeling, mood, stress and energy |
 | `labs` | Lab results uploaded to `POST /v1/users/{id}/labs` ([labs.md](labs.md)) |
 | `other` | Anything no category above describes, reported pain included |
 

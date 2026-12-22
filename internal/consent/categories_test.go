@@ -36,6 +36,14 @@ func TestOf(t *testing.T) {
 		"menstrual_flow":               Reproductive,
 		"basal_body_temperature":       Reproductive,
 		"mindful_session":              Mental,
+		"menstrual_period":             Reproductive,
+		"ovulation_test_result":        Reproductive,
+		"cervical_mucus_quality":       Reproductive,
+		"sexual_activity":              Reproductive,
+		"body_temperature_deviation":   Body,
+		"skin_temperature":             Body,
+		"moderate_activity_time":       Activity,
+		"vigorous_activity_time":       Activity,
 		"mood":                         Mental,
 		"environmental_audio_exposure": Other,
 		"HEART_RATE":                   Heart,
@@ -78,6 +86,10 @@ func TestOf(t *testing.T) {
 		"swimming_stroke_count":                 Activity,
 		"workout_effort_score":                  Activity,
 		"estimated_workout_effort_score":        Activity,
+		"step_cadence":                          Activity,
+		"exercise_power":                        Activity,
+		"exercise_speed":                        Activity,
+		"elevation_gain":                        Activity,
 	} {
 		cases[name] = want
 	}

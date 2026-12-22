@@ -156,6 +156,13 @@ var storageUnits = map[string]string{
 	"workout_effort_score":                  "score",
 	"estimated_workout_effort_score":        "score",
 
+	// Health Connect names for records that do not name a sport. count/min is the
+	// declared spelling, as for cycling_cadence.
+	"step_cadence":   "count/min",
+	"exercise_power": "W",
+	"exercise_speed": "m/s",
+	"elevation_gain": "m",
+
 	// Dimensionless provider indices. Declared so a provider cannot start
 	// shipping them with a unit that implies a physical quantity.
 	QTReadinessHRVBalance: "index",
