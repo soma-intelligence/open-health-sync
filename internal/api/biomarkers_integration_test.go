@@ -627,7 +627,8 @@ func TestHealthConnectPeriodExtended(t *testing.T) {
 // deviceScoreLines is one raw line of each provider that stores a device score:
 // the data type the connector pulls or receives, and the line as stored. A
 // line in also is stored in the same raw object: a control reading of the
-// provider that no consent state used here refuses.
+// provider that no consent state used here refuses. Only Xiaomi has one; an Oura
+// object holds a single data type, so its control is an object of its own.
 var deviceScoreLines = []struct{ provider, dataType, line, also string }{
 	{"garmin", "stressDetails", `{"summaryId":"sd-1","calendarDate":"2026-03-01","startTimeInSeconds":1772319600,` +
 		`"startTimeOffsetInSeconds":3600,"timeOffsetStressLevelValues":{"0":25,"180":30,"360":-1},` +
@@ -673,6 +674,20 @@ func storeDeviceScoreLines(t *testing.T, e *env, raw rawstore.Store, user uuid.U
 		require.NoError(t, tx.Commit(ctx))
 	}
 	drain()
+
+	// Every object stored above has a job that finished: a refused or missing score
+	// proves nothing about a line that was never processed.
+	var done, other, spo2Done int
+	require.NoError(t, e.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE j.status = 'done'),
+		       count(*) FILTER (WHERE j.status <> 'done'),
+		       count(*) FILTER (WHERE j.status = 'done' AND o.data_type = 'daily_spo2')
+		FROM ohs_sync.raw_objects o
+		JOIN ohs_sync.etl_jobs j ON j.tenant_id = o.tenant_id AND j.user_id = o.user_id AND j.key = o.key
+		WHERE o.tenant_id = $1 AND o.user_id = $2`, e.tenantA, user).Scan(&done, &other, &spo2Done))
+	assert.Equal(t, len(deviceScoreLines), done, "an ETL job finished for every stored raw object")
+	assert.Zero(t, other, "no job is pending, running or parked")
+	assert.Equal(t, 1, spo2Done, "the daily_spo2 object was processed")
 }
 
 func TestDeviceScoresRoundTrip(t *testing.T) {
