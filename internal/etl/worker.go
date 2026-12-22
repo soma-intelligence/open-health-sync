@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -80,13 +79,6 @@ func WithConsentRequiredFunc(f func() bool) WorkerOption {
 // count (the unqualified table name, "quantity_samples").
 func WithRowsWritten(fn func(table string, rows int)) WorkerOption {
 	return func(w *Worker) { w.rowsWritten = fn }
-}
-
-// WithStored tells fn of every object that stored records, in the transaction
-// that stored them (Options.Stored), unless wanted says no
-// (Options.StoredWanted). Nil is not asked, and not told.
-func WithStored(wanted func(job queue.ETLJob) bool, fn func(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error) WorkerOption {
-	return func(w *Worker) { w.opts.StoredWanted, w.opts.Stored = wanted, fn }
 }
 
 // WithVault gives every job the user's keys at its start (Options.Vault).

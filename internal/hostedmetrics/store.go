@@ -34,24 +34,15 @@ func (r *Recorder) register(ctx context.Context) error {
 	if g == nil {
 		g = &gap{}
 	}
-	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		// With the row of the run, which moves the watermark past what synced
-		// while no run was open.
-		if err := queueLiveSyncs(ctx, tx); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `
-			WITH started AS (
-				INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through) VALUES ($1, $2, $2)
-				ON CONFLICT DO NOTHING RETURNING 1
-			), over AS (
-				UPDATE ohs_core.hosted_runs SET closed_at = $2 WHERE run_id = $3 AND closed_at IS NULL)
-			INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason, dropped)
-			SELECT $3, $4, $5, 'cut_off', $6 FROM started WHERE $7`,
-			r.run.id, started, g.run, g.from, g.through, g.dropped, r.run.cutOff != nil)
-		return err
-	})
-	if err != nil {
+	if _, err := r.pool.Exec(ctx, `
+		WITH started AS (
+			INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through) VALUES ($1, $2, $2)
+			ON CONFLICT DO NOTHING RETURNING 1
+		), over AS (
+			UPDATE ohs_core.hosted_runs SET closed_at = $2 WHERE run_id = $3 AND closed_at IS NULL)
+		INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason, dropped)
+		SELECT $3, $4, $5, 'cut_off', $6 FROM started WHERE $7`,
+		r.run.id, started, g.run, g.from, g.through, g.dropped, r.run.cutOff != nil); err != nil {
 		return err
 	}
 	r.run.registered, r.run.started, r.run.through = true, started, started
@@ -93,9 +84,6 @@ func (r *Recorder) write(ctx context.Context, b *batch) error {
 			return err
 		}
 		if err := writeFirsts(ctx, tx, b.firsts); err != nil {
-			return err
-		}
-		if err := queueLiveSyncs(ctx, tx); err != nil {
 			return err
 		}
 		if b.dropped > 0 {
@@ -159,25 +147,6 @@ func writeFirsts(ctx context.Context, tx pgx.Tx, firsts map[firstKey]time.Time) 
 		FOR KEY SHARE OF t
 		ON CONFLICT (tenant_id, kind, day) DO UPDATE SET occurred_at = excluded.occurred_at
 		WHERE excluded.occurred_at < e.occurred_at`, tenants, days, read)
-	return err
-}
-
-// queueLiveSyncs moves the first live syncs that wait into hosted_events, each
-// with its own instant, also when that is behind the watermark a reader has
-// seen: the event itself says what was missing. A tenant that is being deleted
-// is left for the next time.
-func queueLiveSyncs(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, `
-		WITH waiting AS (
-			SELECT s.tenant_id, s.synced_at FROM ohs_core.hosted_live_syncs s JOIN ohs_core.tenants t ON t.id = s.tenant_id
-			WHERE s.synced_at IS NOT NULL
-			FOR UPDATE OF s SKIP LOCKED
-			FOR KEY SHARE OF t SKIP LOCKED
-		), queued AS (
-			INSERT INTO ohs_core.hosted_events (tenant_id, kind, day, occurred_at)
-			SELECT tenant_id, 'first_live_sync', (synced_at AT TIME ZONE 'UTC')::date, synced_at FROM waiting
-			ON CONFLICT DO NOTHING)
-		UPDATE ohs_core.hosted_live_syncs s SET synced_at = NULL FROM waiting w WHERE s.tenant_id = w.tenant_id`)
 	return err
 }
 

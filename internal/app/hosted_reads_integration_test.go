@@ -156,8 +156,8 @@ const (
 )
 
 // The api role and the etl role run in two processes, each with the setting of
-// its own: the worker notes the first live sync, the api process publishes it.
-// A project that a worker without the setting has served before has none.
+// its own: the worker finds the first live sync, the api process publishes it.
+// A project that synced before any worker had the setting has none.
 func TestRunLiveSync(t *testing.T) {
 	url := db.TestDB(t)
 	pool, err := db.Open(t.Context(), url)
@@ -189,7 +189,7 @@ func TestRunLiveSync(t *testing.T) {
 	h.eventually(processed, old.id)
 	h.eventually(published, fresh.id)
 	stop()
-	h.eventually(`SELECT synced_at IS NULL FROM ohs_core.hosted_live_syncs WHERE tenant_id = $1`, old.id)
+	h.eventually(`SELECT count(*) = 1 FROM ohs_core.hosted_live_syncs WHERE tenant_id = $1`, old.id)
 	h.eventually(`SELECT count(*) = 0 FROM ohs_core.hosted_events WHERE tenant_id = $1`, old.id)
 }
 

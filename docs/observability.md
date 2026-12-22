@@ -138,10 +138,9 @@ loops): no tenant, user or job id.
 
 For an instance run as a hosted service, where the operator wants to know that new projects reach
 their first live sync and their first successful call. Off by default;
-`OHS_HOSTED_READ_METRICS=true` on every `api` and `etl` process turns it on. The counts stay in
-this database and are deleted after 7 days. Nothing is sent anywhere, and no row holds a key, an
-address or a health value. User ids are only in `hosted_live_sync_notes`, for as long as a sync is
-being decided on.
+`OHS_HOSTED_READ_METRICS=true` turns it on. Give it to the `etl` processes first, then to every
+`api` process. The counts stay in this database and are deleted after 7 days. Nothing is sent
+anywhere, and no row holds a user, a key, an address or a health value.
 
 Only `GET /v1/users/{id}/samples` counts, and only with a project's own API key: the instance
 admin's key, the console, the admin routes and user tokens are left out. A request whose caller
@@ -164,17 +163,20 @@ when the records were stored, or when their pull succeeded if that came later. T
   succeeds when it is tried again counts.
 
 A project that had real data before collection started never gets one. Collection starts with the
-first `etl` process that runs with the setting, and starts over when none has for more than a day:
-what was stored meanwhile counts as earlier data, and that time leaves a `cut_off` gap.
+first `etl` process that runs with the setting: a project that first syncs before that, for example
+while only the `api` processes have it, is taken for one with earlier data. One `etl` process with
+the setting is enough, since it reads the log that all of them write. When none has run for more
+than 14 days, collection starts over: what was stored more than 7 days ago counts as earlier data
+then, and that time leaves an `expired` gap.
 
 | Table in `ohs_core` | Holds |
 |---|---|
 | `hosted_counters` | Per UTC day and tenant: answers by class (`api_requests`: `2xx`, `3xx`, `4xx`, `5xx`) and complete reads (`api_sample_results`: `empty`, `nonempty`) |
 | `hosted_events` | The first complete read of each tenant and UTC day, and its first live sync. A deleted tenant takes its events along, delivered or not, and leaves no gap: a gap would say that the counts of every other project are incomplete |
 | `hosted_live_syncs` | The tenants that have synced. Not deleted after 7 days but with the tenant, so that none has a second first sync |
-| `hosted_live_sync_notes`, `hosted_live_sync_search` | What stored records for a project that has not synced yet, until an `etl` process has decided on it or the user is deleted, and how far they have looked for what was stored without a note |
+| `hosted_live_sync_search` | One row: when collection of the first live syncs started, and how far the `etl` processes have looked for them |
 | `hosted_runs` | One row per `api` process and start. Everything it saw before `flushed_through` is stored |
-| `hosted_gaps` | What was lost and between which instants: a process that was killed, one cut off from the database for more than 2 minutes, or whose last commits the database lost in a failover or a restore, more distinct counts than the 10,000 a process holds in memory, a time in which no `etl` process could look for first live syncs, and events that expired before a [forwarder](#read-them-from-another-process) acknowledged them |
+| `hosted_gaps` | What was lost and between which instants: a process that was killed, one cut off from the database for more than 2 minutes, or whose last commits the database lost in a failover or a restore, more distinct counts than the 10,000 a process holds in memory, and events that expired before an `etl` process looked for them or a [forwarder](#read-them-from-another-process) acknowledged them |
 
 A request only adds to counts in memory; each process writes them every 5 seconds and when it
 stops. While the database is away it keeps them and tries again. What to know before relying on
@@ -183,16 +185,14 @@ them:
 - Keep the clocks of the `api` hosts in sync. One minute of difference is allowed for. More than
   two minutes apart, the processes take each other for dead and lose counts, inside gaps.
 - A process killed before the database accepted its first write leaves only a log line, no gap.
-- The `etl` processes decide on the first live syncs every 5 seconds, apart from the writes of the
-  health data. When that fails they log a warning and try again: the records are stored all the
-  same, and no start waits for it. The next write of an `api` process puts the sync into
-  `hosted_events`, always with its own instant. After trouble with the database that can be behind
-  the `watermark` a forwarder has seen. That is no gap: nothing is missing once the event is there.
-- A pull that ran out of attempts, then succeeds when it is retried by hand without bringing
-  anything new, counts once the project next stores records.
+- The `etl` processes look for first live syncs every 5 seconds, in the log that every pull and
+  every write of health data leaves anyway (`ohs_sync.sync_log`). No write and no start waits for
+  it. When a look fails they log a warning and try again. The event always has the instant of the
+  sync. After trouble with the database, or a write that took minutes, that can be behind the
+  `watermark` a forwarder has seen. That is no gap: nothing is missing once the event is there.
 - Rows expire only while the setting is on: the `api` processes delete them. After turning it off,
-  clear the tables yourself. Leave the three `hosted_live_sync` tables alone if you may turn it on
-  again:
+  clear the tables yourself. Leave `hosted_live_syncs` and `hosted_live_sync_search` alone if you
+  may turn it on again:
 
 ```sql
 TRUNCATE ohs_core.hosted_counters, ohs_core.hosted_events, ohs_core.hosted_runs, ohs_core.hosted_gaps;
@@ -221,7 +221,7 @@ the backup until then.
 
 | In `ohs_hosted` | Shows |
 |---|---|
-| `state` | One row, always. Everything earlier than `watermark` is stored and final, but for a `first_live_sync` that was noted late; NULL before the first run. `collecting_since` is the start of the first run still known |
+| `state` | One row, always. Everything earlier than `watermark` is stored and final, but for a `first_live_sync` that was found late; NULL before the first run. `collecting_since` is the start of the first run still known |
 | `events` | `event_id`, `tenant_id`, `name` and `occurred_at` of the events that are final and not acknowledged. `name` is `api_read_succeeded` or `first_live_sync` |
 | `counters` | `day`, `tenant_id`, `metric`, `dimensions` and the `value` so far of that UTC day |
 | `gaps` | `gap_from`, `gap_through` (not included) and `reason` of each interval in which something may be missing: `abandoned`, `cut_off`, `dropped`, `expired`, and `no_run` when no process counted for more than 60 seconds. They may overlap |

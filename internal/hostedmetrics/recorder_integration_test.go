@@ -127,7 +127,7 @@ func (f *fixture) exec(sql string, args ...any) {
 func (f *fixture) empty() {
 	f.Helper()
 	f.exec(`TRUNCATE ohs_core.hosted_events, ohs_core.hosted_counters, ohs_core.hosted_runs, ohs_core.hosted_gaps,
-		ohs_core.hosted_live_syncs, ohs_core.hosted_live_sync_notes, ohs_core.hosted_live_sync_search`)
+		ohs_core.hosted_live_syncs, ohs_core.hosted_live_sync_search`)
 }
 
 func (f *fixture) tenant() uuid.UUID {

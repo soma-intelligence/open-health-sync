@@ -241,9 +241,6 @@ type batchWrite struct {
 	// days are the days the chunks written so far touched (touchedDays),
 	// with the first zone seen for each.
 	days map[dayKey]*time.Location
-	// stored is how many records of the object itself the whole write stored,
-	// without its deletions and what was derived. Set by finish.
-	stored int
 }
 
 // begin starts the write of one object for sc in tx: it takes the alias lock
@@ -416,7 +413,6 @@ func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResul
 	if err := bw.writeRecords(ctx, tx, acc); err != nil {
 		return nil, err
 	}
-	bw.stored = c.TotalWritten() - c[tDeleted].Written
 	if err := recomputeHourSet(ctx, tx, sc, sc.hours); err != nil {
 		return nil, err
 	}

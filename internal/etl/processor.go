@@ -47,15 +47,6 @@ type Options struct {
 	// any job of a user who is not active; an active user with no keys
 	// fails the job, which the queue retries and then parks.
 	Vault *vault.Vault
-	// Stored, when set, is called in the write transaction of an object that
-	// stored at least one record it holds, as the last thing before the
-	// commit: not for one that held nothing new, or only deletions. It gets
-	// a savepoint, storedLockTimeout for a lock and storedTimeout for a
-	// statement. An error undoes what it wrote and nothing else.
-	Stored func(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error
-	// StoredWanted, when set, is asked before Stored. It must not use the
-	// database: false saves the round trips of the savepoint and of Stored.
-	StoredWanted func(job queue.ETLJob) bool
 }
 
 // consentRequired is the value in force now.
@@ -249,7 +240,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 			return Counts{}, "", true, nil
 		}
 
-		counts, stored := Counts{}, 0
+		counts := Counts{}
 		// The failures written at the end of the transaction: all of them,
 		// unless the object is streamed, which writes them as it goes.
 		failed := parseFailed
@@ -269,7 +260,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 			if err != nil {
 				return nil, "", false, fmt.Errorf("write records: %w", err)
 			}
-			counts, stored = c, bw.stored
+			counts = c
 			if days := bw.touched(rest); len(days) > 0 {
 				n, k, err := deriveDailySummaries(ctx, tx, sc, days)
 				if err != nil {
@@ -327,11 +318,6 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		if err := enqueueWebhooks(ctx, tx, sc, counts, covEntries); err != nil {
 			return nil, "", false, err
 		}
-		if stored > 0 && opts.Stored != nil && (opts.StoredWanted == nil || opts.StoredWanted(job)) {
-			if err := tellStored(ctx, tx, job, opts.Stored); err != nil {
-				return nil, "", false, fmt.Errorf("undo the note of the stored records: %w", err)
-			}
-		}
 		if err := tx.Commit(ctx); err != nil {
 			return nil, "", false, fmt.Errorf("commit transaction: %w", err)
 		}
@@ -375,33 +361,6 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		"chunked", plan.spilled,
 		"duration_ms", time.Since(start).Milliseconds())
 	return counts, nil
-}
-
-// What Options.Stored may wait for: it runs while the write holds its locks.
-const (
-	storedLockTimeout = "100ms"
-	storedTimeout     = "2s"
-)
-
-// tellStored calls fn in a savepoint of tx. It returns an error only when tx
-// itself is lost.
-func tellStored(ctx context.Context, tx pgx.Tx, job queue.ETLJob, fn func(context.Context, pgx.Tx, queue.ETLJob) error) error {
-	sp, err := tx.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = sp.Exec(ctx, `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`, storedLockTimeout, storedTimeout)
-	if err == nil {
-		err = fn(ctx, sp, job)
-	}
-	if err == nil {
-		// The commit has no such limit.
-		_, err = sp.Exec(ctx, `SET LOCAL lock_timeout TO DEFAULT; SET LOCAL statement_timeout TO DEFAULT`)
-	}
-	if err != nil {
-		return sp.Rollback(ctx)
-	}
-	return sp.Commit(ctx)
 }
 
 // mapRecord calls the connector, turning a panic into a mapping error so one

@@ -2,10 +2,9 @@
 --
 -- Local counts of GET /v1/users/{id}/samples, and the first live sync of each project, for an
 -- instance run as a hosted service (OHS_HOSTED_READ_METRICS, off by default; written by
--- internal/hostedmetrics). Nothing leaves the database, and no row names a key, an address or a
--- health value, nor a user, but for the notes of the etl processes (hosted_live_sync_notes). Every
--- api process adds what it saw every few seconds. Rows go after 7 days, but for the note that a
--- project has synced.
+-- internal/hostedmetrics). Nothing leaves the database, and no row names a user, a key, an address or
+-- a health value. Every api process adds what it saw every few seconds. Rows go after 7 days, but for
+-- the note that a project has synced.
 
 -- What happened to a project for the first time. api_read_succeeded: its first complete read on a
 -- UTC day. first_live_sync: the first time a real source stored records for it, at most one ever
@@ -23,38 +22,20 @@ CREATE TABLE ohs_core.hosted_events (
     UNIQUE (tenant_id, kind, day)
 );
 
--- The projects that have synced, kept as long as they exist. synced_at is when their first live
--- sync succeeded, until the next flush of an api process puts it in hosted_events, then NULL. It
--- is NULL from the start for a project that had real data before collection started: it never has
--- the event.
+-- The projects that have synced, kept as long as they exist: with their event in hosted_events, or
+-- without one when they had real data before collection started.
 CREATE TABLE ohs_core.hosted_live_syncs (
-    tenant_id uuid        PRIMARY KEY REFERENCES ohs_core.tenants (id) ON DELETE CASCADE,
-    synced_at timestamptz
+    tenant_id uuid PRIMARY KEY REFERENCES ohs_core.tenants (id) ON DELETE CASCADE
 );
-CREATE INDEX hosted_live_syncs_waiting ON ohs_core.hosted_live_syncs (tenant_id) WHERE synced_at IS NOT NULL;
 
--- The raw objects of real sources that stored records for a project that has no row above yet: the
--- etl process writes one with the records. The etl processes turn them into that row a few seconds
--- later, those of a pull once the pull has succeeded, and delete them. The deletion worker removes
--- those of a deleted user. No key, unique index or constraint: the write of health data that adds a
--- row must not wait for another transaction.
-CREATE TABLE ohs_core.hosted_live_sync_notes (
-    tenant_id     uuid        NOT NULL,
-    user_id       uuid        NOT NULL,
-    raw_object_id bigint      NOT NULL,
-    pull_job_id   bigint,
-    stored_at     timestamptz NOT NULL
-);
-CREATE INDEX hosted_live_sync_notes_object ON ohs_core.hosted_live_sync_notes (tenant_id, raw_object_id);
-
--- One row, from the first etl process that notes live syncs. Real data stored before since is from
--- before collection. marked says that every project that had some is in hosted_live_syncs, and
--- everything stored before searched_through without a note was looked for.
+-- One row: how far the etl processes have looked for first live syncs. Real data stored before since
+-- is from before collection. Everything logged in ohs_sync.sync_log before searched_through was looked
+-- at. The projects up to marked_through were checked for data from before collection.
 CREATE TABLE ohs_core.hosted_live_sync_search (
     only_row         boolean     PRIMARY KEY DEFAULT true CHECK (only_row),
     since            timestamptz NOT NULL,
-    marked           boolean     NOT NULL DEFAULT false,
-    searched_through timestamptz NOT NULL
+    searched_through timestamptz NOT NULL,
+    marked_through   uuid        NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'
 );
 
 -- What `ohs import` sent, by its own word (X-OHS-Import): an operator who moves files in, not a
@@ -90,10 +71,10 @@ CREATE TABLE ohs_core.hosted_runs (
 
 -- What was lost, and between which instants, both included. abandoned: a process went without
 -- closing its run. cut_off: it was still there, but the database had closed or forgotten its
--- run; with the nil UUID as run_id, the etl processes could not look for first live syncs in time.
--- dropped: more distinct counts than it holds in memory. expired: events deleted after 7 days
+-- run. dropped: more distinct counts than it holds in memory. expired: events deleted after 7 days
 -- that no forwarder had acknowledged, one row for each day that had any; run_id is the run that
--- deleted them. dropped is how many reads or events were lost, NULL when nobody can know.
+-- deleted them, or the nil UUID for first live syncs that no etl process looked for in time.
+-- dropped is how many reads or events were lost, NULL when nobody can know.
 CREATE TABLE ohs_core.hosted_gaps (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id      uuid        NOT NULL,
@@ -115,7 +96,7 @@ CREATE SCHEMA ohs_hosted;
 
 -- One row, always. Everything earlier than watermark is stored and will not change: every open
 -- run has flushed later than that, or, with none open, the last one stopped there. Only a
--- first_live_sync that was noted late can still follow. The minute is for hosts whose clocks
+-- first_live_sync that was found late can still follow. The minute is for hosts whose clocks
 -- differ. In whole milliseconds, for a reader that has no finer clock.
 CREATE VIEW ohs_hosted.state AS
 SELECT date_trunc('milliseconds', coalesce(min(flushed_through) FILTER (WHERE closed_at IS NULL), max(flushed_through))
