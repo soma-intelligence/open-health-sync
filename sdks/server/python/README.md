@@ -41,7 +41,7 @@ for day in ohs.iter_daily(user_id, start="2026-01-01", end="2026-02-01"):
 Every operation of the API is a method named after its `operationId` in snake_case; every
 cursor list also has an `iter_...` method that follows `next_cursor`. Responses are plain
 dicts, typed as TypedDicts in `models.py`. Errors are raised as `OhsError` (`status`, `title`,
-`detail`, `request_id`). See [docs/server-sdks.md](../../../docs/server-sdks.md).
+`detail`, `request_id`, and `retry_after_seconds` on a 429 or a 503). See [docs/server-sdks.md](../../../docs/server-sdks.md).
 
 ## Test
 

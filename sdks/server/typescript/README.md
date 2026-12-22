@@ -41,7 +41,7 @@ for await (const day of ohs.iterDaily(userId, { start: "2026-01-01", end: "2026-
 
 Every operation of the API is a method named after its `operationId`; every cursor list also
 has an `iter...` method that follows `next_cursor`. Errors are thrown as `OhsError` (`status`,
-`title`, `detail`, `requestId`). See [docs/server-sdks.md](../../../docs/server-sdks.md).
+`title`, `detail`, `requestId`, and `retryAfterSeconds` on a 429 or a 503). See [docs/server-sdks.md](../../../docs/server-sdks.md).
 
 ## Test
 

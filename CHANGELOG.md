@@ -405,6 +405,20 @@ release may change the API, the configuration or the database schema.
   a loaded laptop). The records and the cursors are the same, with one exception: a record longer than
   its metric allows for (a night long average of a reading) is now compared with every record it
   spans, as in the exports, not only with those near its page.
+- The FHIR Observation search, `$everything`, the Open mHealth data points, the archives and the health
+  links decide the merged view of the samples the same way. On 120 days of demo data from six sources, a
+  FHIR page of 1,000 step counts went from 1.1 s to 42 ms, one of heart rate from 349 to 23 ms and one of
+  every record from 294 to 36 ms (medians, on a loaded laptop), with the same bytes in the answers.
+- An outage of the raw store or of the key provider no longer parks processing jobs. Five failures in about
+  seven minutes parked every job due meanwhile, until someone retried them. A job that fails while either
+  does not answer is now put off for a minute, as often as it takes, without using up an attempt; it ends
+  as `deferred` in `ohs_job_duration_seconds`. An object that cannot be read from a store that answers
+  still parks its job after five attempts.
+- The TypeScript and Python server SDKs give the `Retry-After` of an error answer, which they dropped:
+  `retryAfterSeconds` and `retry_after_seconds` on `OhsError`.
+- React Native SDK: a request with no whole answer after 60 s fails with `OhsTimeoutError`, and an upload
+  tries again. React Native sets no timeout on Android, so a dead connection held a sync for ever.
+  `timeoutMs` changes the limit; 0 removes it.
 
 - Garmin: the day's average and maximum stress level are no longer copied into the metadata of the daily
   summary and of the day's steps, distance, energy, floors and resting heart rate samples. A person who

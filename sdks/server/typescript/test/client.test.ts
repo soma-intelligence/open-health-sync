@@ -124,6 +124,22 @@ test("an error answer that is not a problem keeps the status", async () => {
   assert.equal(err.body, "bad gateway");
 });
 
+test("an error answer says when to try again", async () => {
+  const wait = async (value?: string) => {
+    answers.push(json(429, { title: "Too Many Requests" }, value === undefined ? {} : { "Retry-After": value }));
+    const err = await client().listProviders().catch((e: unknown) => e);
+    assert.ok(err instanceof OhsError);
+    return err.retryAfterSeconds;
+  };
+  assert.equal(await wait("60"), 60);
+  assert.equal(await wait(), undefined);
+  assert.equal(await wait("soon"), undefined);
+  // A proxy in front of the instance may send a date.
+  const date = await wait(new Date(Date.now() + 90_000).toUTCString());
+  assert.ok(date !== undefined && date > 80 && date <= 90, `${date}`);
+  assert.equal(await wait(new Date(Date.now() - 90_000).toUTCString()), 0);
+});
+
 test("204 resolves to undefined", async () => {
   answers.push({ status: 204 });
   assert.equal(await client().deleteWebhook("w1"), undefined);
