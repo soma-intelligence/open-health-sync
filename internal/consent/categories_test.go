@@ -51,6 +51,36 @@ func TestOf(t *testing.T) {
 		"lab:local:glucose":            Labs,
 		"lab:loinc:8867-4":             Labs,
 	}
+	// The Apple Health biomarkers, each with the category of the spec.
+	for name, want := range map[string]string{
+		"atrial_fibrillation_burden":            Heart,
+		"heart_rate_recovery_one_minute":        Heart,
+		"peripheral_perfusion_index":            Respiratory,
+		"apple_sleeping_breathing_disturbances": Respiratory,
+		"apple_walking_steadiness":              Activity,
+		"walking_asymmetry_percentage":          Activity,
+		"walking_double_support_percentage":     Activity,
+		"walking_step_length":                   Activity,
+		"six_minute_walk_test_distance":         Activity,
+		"stair_ascent_speed":                    Activity,
+		"stair_descent_speed":                   Activity,
+		"time_in_daylight":                      Activity,
+		"cycling_cadence":                       Activity,
+		"cycling_speed":                         Activity,
+		"cycling_functional_threshold_power":    Activity,
+		"cross_country_skiing_speed":            Activity,
+		"paddle_sports_speed":                   Activity,
+		"rowing_speed":                          Activity,
+		"distance_cross_country_skiing":         Activity,
+		"distance_paddle_sports":                Activity,
+		"distance_rowing":                       Activity,
+		"distance_skating_sports":               Activity,
+		"swimming_stroke_count":                 Activity,
+		"workout_effort_score":                  Activity,
+		"estimated_workout_effort_score":        Activity,
+	} {
+		cases[name] = want
+	}
 	for name, want := range cases {
 		assert.Equal(t, want, Of(name), name)
 	}
