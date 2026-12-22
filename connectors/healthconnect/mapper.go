@@ -58,8 +58,17 @@ type record struct {
 	MealType            string   `json:"mealType"`
 	RelationToMeal      string   `json:"relationToMeal"`
 	Flow                string   `json:"flow"`
+	BaselineCelsius     *float64 `json:"baselineCelsius"`
+
+	ActivityIntensityType  string `json:"activityIntensityType"`
+	MindfulnessSessionType string `json:"mindfulnessSessionType"`
+	ProtectionUsed         string `json:"protectionUsed"`
+	Result                 string `json:"result"`
+	Appearance             string `json:"appearance"`
+	Sensation              string `json:"sensation"`
 
 	Samples []seriesPoint `json:"samples"`
+	Deltas  []skinDelta   `json:"deltas"`
 
 	Title        string `json:"title"`
 	Name         string `json:"name"`
@@ -83,6 +92,13 @@ type seriesPoint struct {
 	RevolutionsPerMinute *float64 `json:"revolutionsPerMinute"`
 	PowerWatts           *float64 `json:"powerWatts"`
 	SpeedMetersPerSecond *float64 `json:"speedMetersPerSecond"`
+}
+
+// skinDelta is one point of a SkinTemperature record: the change from its
+// baseline.
+type skinDelta struct {
+	Time         string   `json:"time"`
+	DeltaCelsius *float64 `json:"deltaCelsius"`
 }
 
 type metadata struct {
@@ -232,7 +248,11 @@ func mapRecord(fields map[string]any, userID string) (*model.MapResult, error) {
 	known := isInstant || isInterval || isSeries || r.RecordType == "BloodPressure" ||
 		r.RecordType == "SleepSession" || r.RecordType == "ExerciseSession" ||
 		r.RecordType == "MenstruationFlow" || r.RecordType == "IntermenstrualBleeding" ||
-		r.RecordType == "Nutrition" || r.RecordType == "Hydration"
+		r.RecordType == "Nutrition" || r.RecordType == "Hydration" ||
+		r.RecordType == "SkinTemperature" || r.RecordType == "ActivityIntensity" ||
+		r.RecordType == "MindfulnessSession" || r.RecordType == "MenstruationPeriod" ||
+		r.RecordType == "SexualActivity" || r.RecordType == "OvulationTest" ||
+		r.RecordType == "CervicalMucus"
 	if !known {
 		noteUnknown(r.RecordType)
 		return nil, nil
@@ -260,6 +280,20 @@ func mapRecord(fields map[string]any, userID string) (*model.MapResult, error) {
 		return b.nutrition(fields)
 	case "Hydration":
 		return b.hydration()
+	case "SkinTemperature":
+		return b.skinTemperature()
+	case "ActivityIntensity":
+		return b.activityIntensity()
+	case "MindfulnessSession":
+		return b.mindfulness()
+	case "MenstruationPeriod":
+		return b.menstruationPeriod()
+	case "SexualActivity":
+		return b.sexualActivity()
+	case "OvulationTest":
+		return b.ovulationTest()
+	case "CervicalMucus":
+		return b.cervicalMucus()
 	default:
 		return b.exercise()
 	}
@@ -456,6 +490,85 @@ func (b *builder) series() (*model.MapResult, error) {
 	return res, nil
 }
 
+// skinTemperature gives the mean of the deltas as one body_temperature_deviation
+// over the record's span, kept under the record id so an edit replaces it, and,
+// when the record has a baseline, one skin_temperature point per delta
+// ("<id>_<index>", like the points of a series). A delta without a value is
+// left out; a record with none gives nothing.
+func (b *builder) skinTemperature() (*model.MapResult, error) {
+	type point struct {
+		i     int
+		at    time.Time
+		delta float64
+	}
+	var points []point
+	var sum float64
+	for i := range b.r.Deltas {
+		d := &b.r.Deltas[i]
+		if d.DeltaCelsius == nil {
+			continue
+		}
+		at, err := parseTime(d.Time)
+		if err != nil {
+			return nil, fmt.Errorf("health_connect: %s %s delta %d: %w", b.r.RecordType, b.r.Metadata.ID, i, err)
+		}
+		points = append(points, point{i, at, *d.DeltaCelsius})
+		sum += *d.DeltaCelsius
+	}
+	if len(points) == 0 {
+		return nil, nil
+	}
+	start, end, err := b.span()
+	if err != nil {
+		return nil, err
+	}
+	md := withMetadata(b.md, "measurement_location", b.r.MeasurementLocation)
+	devMD := md
+	if b.r.BaselineCelsius != nil {
+		devMD = maps.Clone(md)
+		devMD["baseline_celsius"] = *b.r.BaselineCelsius
+	}
+	res := &model.MapResult{HighFrequency: len(points) > 100}
+	res.QuantitySamples = append(res.QuantitySamples,
+		b.sample(b.r.Metadata.ID, model.QTBodyTemperatureDeviation, "celsius", sum/float64(len(points)), start, end, devMD))
+	if b.r.BaselineCelsius == nil {
+		return res, nil
+	}
+	for _, p := range points {
+		v := *b.r.BaselineCelsius + p.delta
+		s := b.sample(b.r.Metadata.ID+"_"+strconv.Itoa(p.i), model.QTSkinTemperature, "celsius", v, p.at, p.at, md)
+		s.Replaceable, s.SupersedeMoved = false, false
+		s.ContentHash = model.ComputeContentHash(map[string]string{
+			"user_id": b.userID, "provider": Slug, "quantity_type": model.QTSkinTemperature,
+			"start_date": p.at.UTC().Format(time.RFC3339Nano), "value": model.CanonicalFloat(v),
+			"source": b.source,
+		})
+		res.QuantitySamples = append(res.QuantitySamples, s)
+	}
+	return res, nil
+}
+
+// activityIntensity gives the minutes of a moderate or vigorous span. Another
+// intensity, or a span of 0, gives nothing.
+func (b *builder) activityIntensity() (*model.MapResult, error) {
+	start, end, err := b.span()
+	if err != nil {
+		return nil, err
+	}
+	qt := ""
+	switch strings.ToLower(strings.TrimSpace(b.r.ActivityIntensityType)) {
+	case "moderate":
+		qt = model.QTModerateActivityTime
+	case "vigorous":
+		qt = model.QTVigorousActivityTime
+	}
+	if qt == "" || !end.After(start) {
+		return nil, nil
+	}
+	s := b.sample(b.r.Metadata.ID, qt, "min", end.Sub(start).Minutes(), start, end, b.md)
+	return &model.MapResult{QuantitySamples: []model.QuantitySample{s}}, nil
+}
+
 // menstrualFlows maps the Health Connect flow (FLOW_ dropped, lowercased) to
 // the canonical menstrual_flow label and value, numbered as Apple Health
 // numbers them. unknown, or no flow, is flow of unknown amount.
@@ -484,6 +597,14 @@ func (b *builder) menstruation() (*model.MapResult, error) {
 			label, value = f.label, f.value
 		}
 	}
+	s := b.categorySample(ct, value, label, at, at, b.md)
+	return &model.MapResult{CategorySamples: []model.CategorySample{s}}, nil
+}
+
+// categorySample builds one category sample. The sample is hashed on the
+// record id and start, so it is written first-wins: a re-sent record is a
+// no-op, and an edit keeps the stored value until the record is deleted.
+func (b *builder) categorySample(ct string, value int, label string, start, end time.Time, md map[string]any) model.CategorySample {
 	s := model.CategorySample{
 		UserID:       b.userID,
 		Provider:     Slug,
@@ -491,16 +612,119 @@ func (b *builder) menstruation() (*model.MapResult, error) {
 		CategoryType: ct,
 		ValueInt:     value,
 		ValueLabel:   label,
-		StartDate:    at,
-		EndDate:      at,
+		StartDate:    start,
+		EndDate:      end,
 		SourceName:   b.r.Metadata.DataOrigin,
-		Metadata:     maps.Clone(b.md),
+		Metadata:     maps.Clone(md),
 	}
 	s.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id": b.userID, "provider": Slug, "category_type": ct, "external_id": b.r.Metadata.ID,
-		"start_date": at.UTC().Format(time.RFC3339Nano),
+		"start_date": start.UTC().Format(time.RFC3339Nano),
 	})
-	return &model.MapResult{CategorySamples: []model.CategorySample{s}}, nil
+	return s
+}
+
+// withMetadata is md with each non-empty value of kv under its key, except the
+// word "unknown". It gives md itself when nothing is added.
+func withMetadata(md map[string]any, kv ...string) map[string]any {
+	var out map[string]any
+	for i := 0; i+1 < len(kv); i += 2 {
+		if v := kv[i+1]; v != "" && v != "unknown" {
+			if out == nil {
+				out = maps.Clone(md)
+			}
+			out[kv[i]] = v
+		}
+	}
+	if out == nil {
+		return md
+	}
+	return out
+}
+
+// instantCategory gives the category sample of an instant record.
+func (b *builder) instantCategory(ct string, value int, label string, md map[string]any) (*model.MapResult, error) {
+	at, err := parseTime(b.r.Time)
+	if err != nil {
+		return nil, fmt.Errorf("health_connect: %s %s: %w", b.r.RecordType, b.r.Metadata.ID, err)
+	}
+	return &model.MapResult{CategorySamples: []model.CategorySample{b.categorySample(ct, value, label, at, at, md)}}, nil
+}
+
+// intervalCategory gives the category sample of an interval record.
+func (b *builder) intervalCategory(ct string, value int, label string, md map[string]any) (*model.MapResult, error) {
+	start, end, err := b.span()
+	if err != nil {
+		return nil, err
+	}
+	return &model.MapResult{CategorySamples: []model.CategorySample{b.categorySample(ct, value, label, start, end, md)}}, nil
+}
+
+// mindfulness gives one mindful_session sample labelled with the session type
+// (meditation, breathing, ...). The title and the notes are free text of the
+// person and are not kept.
+func (b *builder) mindfulness() (*model.MapResult, error) {
+	label := strings.ToLower(strings.TrimSpace(b.r.MindfulnessSessionType))
+	if label == "unknown" {
+		label = ""
+	}
+	return b.intervalCategory("mindful_session", 0, label, b.md)
+}
+
+// menstruationPeriod gives one menstrual_period sample over the period. It has
+// no flow per day, so the cycles are not computed from it.
+func (b *builder) menstruationPeriod() (*model.MapResult, error) {
+	return b.intervalCategory("menstrual_period", 0, "", b.md)
+}
+
+func (b *builder) sexualActivity() (*model.MapResult, error) {
+	return b.instantCategory("sexual_activity", 0, "", withMetadata(b.md, "protection_used", b.r.ProtectionUsed))
+}
+
+// ovulationResults maps the Health Connect ovulation test result to the label
+// and value Apple Health uses for ovulation_test_result.
+var ovulationResults = map[string]struct {
+	label string
+	value int
+}{
+	"negative":     {"negative", 1},
+	"positive":     {"luteinizing_hormone_surge", 2},
+	"inconclusive": {"indeterminate", 3},
+	"high":         {"estrogen_surge", 4},
+}
+
+// ovulationTest gives one ovulation_test_result sample; the word sent is kept
+// in metadata.result.
+func (b *builder) ovulationTest() (*model.MapResult, error) {
+	res := ovulationResults[strings.ToLower(strings.TrimSpace(b.r.Result))]
+	md := b.md
+	if w := b.r.Result; w != "" {
+		md = maps.Clone(md)
+		md["result"] = w
+	}
+	return b.instantCategory("ovulation_test_result", res.value, res.label, md)
+}
+
+// mucusAppearances maps the Health Connect cervical mucus appearance to the
+// label and value Apple Health uses for cervical_mucus_quality. "unusual" has
+// no Apple value and is value 0 with its own label.
+var mucusAppearances = map[string]struct {
+	label string
+	value int
+}{
+	"dry":       {"dry", 1},
+	"sticky":    {"sticky", 2},
+	"creamy":    {"creamy", 3},
+	"watery":    {"watery", 4},
+	"egg_white": {"egg_white", 5},
+	"unusual":   {"unusual", 0},
+}
+
+// cervicalMucus gives one cervical_mucus_quality sample labelled with the
+// appearance; the sensation goes to metadata.
+func (b *builder) cervicalMucus() (*model.MapResult, error) {
+	a := mucusAppearances[strings.ToLower(strings.TrimSpace(b.r.Appearance))]
+	return b.instantCategory("cervical_mucus_quality", a.value, a.label, withMetadata(b.md, "sensation", b.r.Sensation))
 }
 
 // mealTypes are the Health Connect meal types (MEAL_TYPE_ dropped,

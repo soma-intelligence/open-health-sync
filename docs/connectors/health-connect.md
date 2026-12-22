@@ -74,6 +74,25 @@ One Health Connect record per line, as a JSON object. Field names follow the and
 | `IntermenstrualBleeding` | none | an `intermenstrual_bleeding` category sample |
 | `Nutrition` | `energyKilocalories`, `energyFromFatKilocalories`, every mass as `<field>Grams` (`proteinGrams`, `totalCarbohydrateGrams`, `sodiumGrams`, `vitaminDGrams`...), `name`, `mealType` | a nutrition log |
 | `Hydration` | `volumeLiters` | a nutrition log with `nutrients.water` (mL) |
+| `Vo2Max` | `vo2MillilitersPerMinuteKilogram`, `measurementMethod` | `vo2_max` |
+| `LeanBodyMass` | `massKilograms` | `lean_body_mass` |
+| `BoneMass` | `massKilograms` | `bone_mass` |
+| `BodyWaterMass` | `massKilograms` | `water_mass` |
+| `BasalBodyTemperature` | `temperatureCelsius`, `measurementLocation` | `basal_body_temperature` |
+| `FloorsClimbed` | `floors` | `flights_climbed` |
+| `WheelchairPushes` | `count` | `push_count` |
+| `ElevationGained` | `elevationMeters` | `elevation_gain` |
+| `StepsCadence` | `samples`: `[{time, rate}]` | one `step_cadence` sample per point |
+| `CyclingPedalingCadence` | `samples`: `[{time, revolutionsPerMinute}]` | one `cycling_cadence` sample per point |
+| `Power` | `samples`: `[{time, powerWatts}]` | one `exercise_power` sample per point |
+| `Speed` | `samples`: `[{time, speedMetersPerSecond}]` | one `exercise_speed` sample per point |
+| `SkinTemperature` | `baselineCelsius`, `deltas`: `[{time, deltaCelsius}]`, `measurementLocation` | one `body_temperature_deviation` sample (the mean of the deltas) and, with a baseline, one `skin_temperature` sample per delta |
+| `ActivityIntensity` | `activityIntensityType` (`moderate` or `vigorous`) | `moderate_activity_time` or `vigorous_activity_time`, in minutes |
+| `MindfulnessSession` | `mindfulnessSessionType` | a `mindful_session` category sample, the session type as its label |
+| `MenstruationPeriod` | none | a `menstrual_period` category sample over the span |
+| `SexualActivity` | `protectionUsed` | a `sexual_activity` category sample |
+| `OvulationTest` | `result` | an `ovulation_test_result` category sample |
+| `CervicalMucus` | `appearance`, `sensation` | a `cervical_mucus_quality` category sample |
 | `Deletion` | `recordId` | removes the stored records of that id |
 
 Example lines:
@@ -99,7 +118,9 @@ fails at processing.
   gets its package name as a slug. Source priorities can rank them like any other source.
 - **Edits**: Health Connect records can be edited in place. A sample is identified by its record
   id and start, not its value, so a re-sent record replaces the stored value, and a record whose
-  start moved replaces its older copy. Heart rate series points are identified by time and value.
+  start moved replaces its older copy. The points of a series (heart rate, cadence, power, speed
+  and the points of a skin temperature) are identified by time and value, so a series sent again
+  adds nothing.
 - **Deletions**: send the `DeletionChange` record ids from the changes API as `Deletion` lines.
   The stored records of that id are removed, and a copy sent later is skipped unless its
   `metadata.lastModifiedTime` is after the deletion reached the server. Health Connect gives a
@@ -134,7 +155,30 @@ fails at processing.
   values Apple Health uses (2, 3, 4); `unknown` or no flow is `unspecified` (1). The samples feed
   the [menstrual cycles](../menstrual-cycles.md). They are identified by record id and time: a
   re-sent record is a no-op, and an edited flow keeps the stored value until a `Deletion` of the
-  record. `MenstruationPeriod` (a span with no flow per day) is not stored.
+  record. `MenstruationPeriod` is stored as `menstrual_period` over its span, with value 0; it has
+  no flow per day, so it does not feed the cycles.
+- **Cycle records**: `OvulationTest` `negative` is value 1, `positive` is 2
+  (`luteinizing_hormone_surge`), `inconclusive` is 3 (`indeterminate`) and `high` is 4
+  (`estrogen_surge`), the values Apple Health uses; the word sent is kept in `metadata.result`.
+  `CervicalMucus` `appearance` `dry`, `sticky`, `creamy`, `watery` and `egg_white` are 1 to 5 and
+  the label; `unusual` is value 0 with the label `unusual`, and `unknown` is value 0 with no label.
+  `sensation` goes to `metadata.sensation` unless it is `unknown`. `SexualActivity` is value 0, and
+  `protectionUsed` goes to `metadata.protection_used` unless it is `unknown`. Like the flow, these
+  samples are identified by record id and time and the first write wins. All of them are in the
+  reproductive consent category.
+- **Skin temperature**: a `SkinTemperature` record gives one `body_temperature_deviation` sample,
+  the mean of its `deltas` over the span of the record, in degrees Celsius. It is identified by the
+  record id, so an edited record replaces it. With a `baselineCelsius`, each delta is also a
+  `skin_temperature` sample (the baseline plus the delta), identified like a series point, and the
+  baseline is kept in the deviation's `metadata.baseline_celsius`. A delta without a value is left
+  out, and a record with no delta gives nothing. `measurementLocation` is kept in the metadata
+  unless it is `unknown`.
+- **Activity intensity**: `ActivityIntensity` gives the length of its span in minutes, not
+  rounded, as `moderate_activity_time` or `vigorous_activity_time`. Another intensity, or a span of
+  zero, gives nothing.
+- **Mindfulness**: `MindfulnessSession` gives a `mindful_session` sample with value 0 and the
+  session type (`meditation`, `breathing`, ...) as its label. The `title` and `notes` of the
+  session are free text of the person and are not kept.
 - **Time zone**: `zoneOffset` (or `startZoneOffset`) gives `metadata.utc_offset_minutes` and,
   for whole hours, `metadata.timezone`, which sets the local day of daily summaries. Health
   Connect records carry an offset, never a zone name, so that zone is a fixed offset

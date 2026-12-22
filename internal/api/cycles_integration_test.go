@@ -50,8 +50,8 @@ func noon(date string) time.Time {
 }
 
 // seedCycles writes three periods (2 Jan, 30 Jan, 27 Feb 2026) from two
-// providers, with a none day, intermenstrual bleeding and a mindful session
-// that must all be ignored.
+// providers, with a none day, intermenstrual bleeding, a menstrual period and a
+// mindful session that must all be ignored.
 func (e *env) seedCycles(tn, u uuid.UUID) {
 	e.t.Helper()
 	for _, d := range []string{"2026-01-02", "2026-01-03", "2026-01-04"} {
@@ -62,6 +62,8 @@ func (e *env) seedCycles(tn, u uuid.UUID) {
 	e.category(tn, u, "apple_health", "menstrual_flow", "none", noon("2026-01-10"), "")
 	e.category(tn, u, "apple_health", "intermenstrual_bleeding", "", noon("2026-01-15"), "")
 	e.category(tn, u, "apple_health", "mindful_session", "done", noon("2026-01-16"), "")
+	// A Health Connect period has no flow per day: it does not start a cycle.
+	e.category(tn, u, "health_connect", "menstrual_period", "", noon("2026-01-20"), "")
 	for _, d := range []string{"2026-01-30", "2026-01-31", "2026-02-03"} {
 		e.category(tn, u, "apple_health", "menstrual_flow", "light", noon(d), "")
 	}

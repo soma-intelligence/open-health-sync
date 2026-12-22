@@ -68,8 +68,8 @@ curl -s "$OHS/v1/users/$USER_ID/menstrual-cycles?start=2026-01-01" -H "Authoriza
    provider. A sample whose `value_label` is `none` (the user logged no flow) is ignored.
    `unspecified`, `light`, `medium` and `heavy` keep their label; a sample with no label, or a
    label outside that list, is flow of unknown amount and reads as `unspecified`. Other category
-   types are never read: `intermenstrual_bleeding` (spotting between periods), ovulation tests,
-   cervical mucus and sexual activity neither start nor extend a period.
+   types are never read: `intermenstrual_bleeding` (spotting between periods), `menstrual_period`,
+   ovulation tests, cervical mucus and sexual activity neither start nor extend a period.
 2. **Flow days.** A sample belongs to the local calendar day of its `start_date`, in the IANA
    zone of its `timezone` metadata (Apple Health sets it from `HKTimeZone`, Health Connect from
    the record's zone offset when it is a whole number of hours), or UTC when the sample has none or names a zone the server does
@@ -119,4 +119,6 @@ chunks of 1000 and stopped as soon as the page is known.
 Both connectors also store intermenstrual bleeding (`HKCategoryTypeIdentifierIntermenstrualBleeding`,
 `IntermenstrualBleeding`) as `intermenstrual_bleeding`, readable with
 `GET /v1/users/{id}/category-samples?type=intermenstrual_bleeding`. Health Connect's
-`MenstruationPeriod` record (a span with no flow per day) is not stored.
+`MenstruationPeriod` record (a span with no flow per day) is stored as `menstrual_period`, with
+the span as its start and end. It does not feed the cycles, since it has no flow per day: only
+`menstrual_flow` does.

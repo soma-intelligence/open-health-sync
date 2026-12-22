@@ -10,9 +10,11 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -169,16 +171,22 @@ func (l appleLine) ndjson() []byte {
 	return append(b, '\n')
 }
 
-// uploadApple sends each line as a part of its own and drains the ETL.
-func uploadApple(t *testing.T, url, key string, user uuid.UUID, drain func(), lines []appleLine) {
+// uploadToken makes a token of the user that can upload.
+func uploadToken(t *testing.T, url, key string, user uuid.UUID) (tok struct {
+	Token string `json:"token"`
+}) {
 	t.Helper()
 	code, body := biomarkerCall(t, "POST", url+"/v1/users/"+user.String()+"/tokens", key,
 		[]byte(`{"scopes":["upload"]}`), "Content-Type", "application/json")
 	require.Equal(t, http.StatusCreated, code, string(body))
-	var tok struct {
-		Token string `json:"token"`
-	}
 	require.NoError(t, json.Unmarshal(body, &tok))
+	return tok
+}
+
+// uploadApple sends each line as a part of its own and drains the ETL.
+func uploadApple(t *testing.T, url, key string, user uuid.UUID, drain func(), lines []appleLine) {
+	t.Helper()
+	tok := uploadToken(t, url, key, user)
 	for i, l := range lines {
 		var gz bytes.Buffer
 		zw := gzip.NewWriter(&gz)
@@ -356,4 +364,215 @@ func TestAppleBiomarkersRespectConsent(t *testing.T) {
 		}
 	}
 	assert.True(t, stored["apple_walking_steadiness"])
+}
+
+// hcWant is a record a Health Connect line must give: a quantity sample of
+// that name with one of those values (in the storage unit), or a category
+// sample with that value and label.
+type hcWant struct {
+	name     string
+	values   []float64
+	category bool
+	label    string
+}
+
+// hcLine is one Health Connect line and what the pipeline must store for it.
+type hcLine struct {
+	recordType string
+	line       string
+	want       []hcWant
+}
+
+const hcMeta = `"metadata":{"id":"%s","dataOrigin":"com.example.app","recordingMethod":"automatic"}`
+
+func hcRecord(recordType, id, fields string) hcLine {
+	return hcLine{recordType: recordType, line: `{"recordType":"` + recordType + `",` +
+		strings.Replace(hcMeta, "%s", id, 1) + `,` + fields + `}`}
+}
+
+// hcBiomarkerLines is one line of each of the 19 record types the biomarkers
+// work maps, with invented values.
+func hcBiomarkerLines() []hcLine {
+	at := `"time":"2026-03-01T10:00:00Z","zoneOffset":"+01:00"`
+	span := `"startTime":"2026-03-01T08:00:00Z","endTime":"2026-03-01T08:25:00Z","startZoneOffset":"+01:00"`
+	points := func(field string, a, b float64) string {
+		return fmt.Sprintf(`"startTime":"2026-03-01T08:00:00Z","endTime":"2026-03-01T08:02:00Z","samples":[`+
+			`{"time":"2026-03-01T08:00:00Z","%[1]s":%[2]v},{"time":"2026-03-01T08:01:00Z","%[1]s":%[3]v}]`, field, a, b)
+	}
+	with := func(l hcLine, w ...hcWant) hcLine { l.want = w; return l }
+	q := func(name string, v ...float64) hcWant { return hcWant{name: name, values: v} }
+	c := func(name string, v float64, label string) hcWant {
+		return hcWant{name: name, values: []float64{v}, category: true, label: label}
+	}
+	return []hcLine{
+		with(hcRecord("Vo2Max", "hc-vo2", at+`,"vo2MillilitersPerMinuteKilogram":45.5`), q("vo2_max", 45.5)),
+		with(hcRecord("LeanBodyMass", "hc-lean", at+`,"massKilograms":55.5`), q("lean_body_mass", 55.5)),
+		with(hcRecord("BoneMass", "hc-bone", at+`,"massKilograms":3.1`), q("bone_mass", 3.1)),
+		with(hcRecord("BodyWaterMass", "hc-water", at+`,"massKilograms":40.2`), q("water_mass", 40.2)),
+		with(hcRecord("BasalBodyTemperature", "hc-bbt", at+`,"temperatureCelsius":36.4,"measurementLocation":"mouth"`),
+			q("basal_body_temperature", 36.4)),
+		with(hcRecord("FloorsClimbed", "hc-floors", span+`,"floors":12`), q("flights_climbed", 12)),
+		with(hcRecord("WheelchairPushes", "hc-push", span+`,"count":240`), q("push_count", 240)),
+		with(hcRecord("ElevationGained", "hc-elev", span+`,"elevationMeters":35`), q("elevation_gain", 35)),
+		with(hcRecord("StepsCadence", "hc-cad", points("rate", 168, 171)), q("step_cadence", 168, 171)),
+		with(hcRecord("CyclingPedalingCadence", "hc-rpm", points("revolutionsPerMinute", 85, 88)), q("cycling_cadence", 85, 88)),
+		with(hcRecord("Power", "hc-power", points("powerWatts", 210, 0)), q("exercise_power", 0, 210)),
+		with(hcRecord("Speed", "hc-speed", points("speedMetersPerSecond", 3.1, 3.3)), q("exercise_speed", 3.1, 3.3)),
+		with(hcRecord("SkinTemperature", "hc-skin", `"startTime":"2026-03-01T01:00:00Z","endTime":"2026-03-01T07:00:00Z",`+
+			`"baselineCelsius":33.0,"measurementLocation":"wrist","deltas":[`+
+			`{"time":"2026-03-01T02:00:00Z","deltaCelsius":0.2},{"time":"2026-03-01T03:00:00Z","deltaCelsius":0.4}]`),
+			q("body_temperature_deviation", 0.3), q("skin_temperature", 33.2, 33.4)),
+		with(hcRecord("ActivityIntensity", "hc-intensity", span+`,"activityIntensityType":"moderate"`), q("moderate_activity_time", 25)),
+		with(hcRecord("MindfulnessSession", "hc-mind", span+`,"mindfulnessSessionType":"breathing","title":"t","notes":"n"`),
+			c("mindful_session", 0, "breathing")),
+		with(hcRecord("MenstruationPeriod", "hc-period", `"startTime":"2026-03-01T00:00:00Z","endTime":"2026-03-05T00:00:00Z"`),
+			c("menstrual_period", 0, "")),
+		with(hcRecord("SexualActivity", "hc-sex", at+`,"protectionUsed":"protected"`), c("sexual_activity", 0, "")),
+		with(hcRecord("OvulationTest", "hc-ovu", at+`,"result":"positive"`), c("ovulation_test_result", 2, "luteinizing_hormone_surge")),
+		with(hcRecord("CervicalMucus", "hc-mucus", at+`,"appearance":"creamy","sensation":"light"`), c("cervical_mucus_quality", 3, "creamy")),
+	}
+}
+
+// uploadHealthConnect sends each line as a part of its own and drains the ETL.
+func uploadHealthConnect(t *testing.T, url, key string, user uuid.UUID, drain func(), batch string, lines []hcLine) {
+	t.Helper()
+	tok := uploadToken(t, url, key, user)
+	for i, l := range lines {
+		var gz bytes.Buffer
+		zw := gzip.NewWriter(&gz)
+		_, err := zw.Write([]byte(l.line + "\n"))
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		code, body := biomarkerCall(t, "POST", url+"/v1/ingest/health-connect", tok.Token, gz.Bytes(),
+			"Content-Type", "application/gzip", collect.HeaderType, l.recordType, collect.HeaderDay, "2026-03-01",
+			collect.HeaderBatch, batch, collect.HeaderPart, strconv.Itoa(i))
+		require.Equal(t, http.StatusOK, code, "%s: %s", l.recordType, body)
+	}
+	drain()
+}
+
+// sortedValues is the values of the samples, smallest first.
+func sortedValues(samples []read.Sample) []float64 {
+	out := make([]float64, 0, len(samples))
+	for _, s := range samples {
+		out = append(out, s.Value)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestHealthConnectBiomarkersRoundTrip(t *testing.T) {
+	url, key, user, drain := biomarkerServer(t)
+	lines := hcBiomarkerLines()
+	require.Len(t, lines, 19)
+	uploadHealthConnect(t, url, key, user, drain, "biomarkers", lines)
+
+	cats := map[string]read.CategorySample{}
+	for _, c := range categorySamples(t, url, key, user) {
+		cats[c.Type] = c
+	}
+	for _, l := range lines {
+		for _, w := range l.want {
+			if w.category {
+				c, ok := cats[w.name]
+				require.True(t, ok, "%s: %s was not stored", l.recordType, w.name)
+				require.NotNil(t, c.ValueInt, w.name)
+				assert.Equal(t, int(w.values[0]), *c.ValueInt, w.name)
+				if w.label == "" {
+					assert.True(t, c.ValueLabel == nil || *c.ValueLabel == "", w.name)
+				} else {
+					require.NotNil(t, c.ValueLabel, w.name)
+					assert.Equal(t, w.label, *c.ValueLabel, w.name)
+				}
+				continue
+			}
+			got := sortedValues(quantitySamples(t, url, key, user, w.name))
+			require.Len(t, got, len(w.values), "%s: %s", l.recordType, w.name)
+			assert.InDeltaSlice(t, w.values, got, 1e-6, "%s: %s", l.recordType, w.name)
+		}
+	}
+
+	// The title and the notes of the mindful session were not kept.
+	var md map[string]any
+	require.NoError(t, json.Unmarshal(cats["mindful_session"].Metadata, &md))
+	require.NotEmpty(t, md)
+	for k := range md {
+		assert.NotContains(t, k, "title")
+		assert.NotContains(t, k, "notes")
+	}
+}
+
+func TestHealthConnectBiomarkersRespectConsent(t *testing.T) {
+	url, key, user, drain := biomarkerServer(t)
+	var granted []string
+	for _, c := range consent.Categories {
+		if c != consent.Respiratory && c != consent.Reproductive {
+			granted = append(granted, c)
+		}
+	}
+	body, err := json.Marshal(map[string]any{"granted": granted})
+	require.NoError(t, err)
+	code, resp := biomarkerCall(t, "PUT", url+"/v1/users/"+user.String()+"/consents/health_connect", key, body,
+		"Content-Type", "application/json")
+	require.Equal(t, http.StatusOK, code, string(resp))
+
+	lines := hcBiomarkerLines()
+	uploadHealthConnect(t, url, key, user, drain, "consent", lines)
+
+	refused := map[string]bool{"menstrual_period": true, "ovulation_test_result": true, "cervical_mucus_quality": true,
+		"sexual_activity": true, "basal_body_temperature": true, "vo2_max": true}
+	stored := map[string]bool{}
+	for _, c := range categorySamples(t, url, key, user) {
+		stored[c.Type] = true
+	}
+	for _, l := range lines {
+		for _, w := range l.want {
+			if !w.category {
+				stored[w.name] = len(quantitySamples(t, url, key, user, w.name)) > 0
+			}
+		}
+	}
+	for _, l := range lines {
+		for _, w := range l.want {
+			if refused[w.name] {
+				assert.True(t, consent.Of(w.name) == consent.Respiratory || consent.Of(w.name) == consent.Reproductive, w.name)
+				assert.False(t, stored[w.name], "%s is stored although its category is refused", w.name)
+			} else {
+				assert.True(t, stored[w.name], "%s is lost although its category is allowed", w.name)
+			}
+		}
+	}
+}
+
+// TestHealthConnectResend: a series sent again adds no row, and a skin
+// temperature edited on the phone leaves one deviation, with the new value.
+func TestHealthConnectResend(t *testing.T) {
+	url, key, user, drain := biomarkerServer(t)
+	var cadence, skin hcLine
+	for _, l := range hcBiomarkerLines() {
+		switch l.recordType {
+		case "StepsCadence":
+			cadence = l
+		case "SkinTemperature":
+			skin = l
+		}
+	}
+	uploadHealthConnect(t, url, key, user, drain, "first", []hcLine{cadence, skin})
+	require.Len(t, quantitySamples(t, url, key, user, "step_cadence"), 2)
+	deviation := quantitySamples(t, url, key, user, "body_temperature_deviation")
+	require.Len(t, deviation, 1)
+	assert.InDelta(t, 0.3, deviation[0].Value, 1e-9)
+
+	uploadHealthConnect(t, url, key, user, drain, "second", []hcLine{cadence, skin})
+	assert.Len(t, quantitySamples(t, url, key, user, "step_cadence"), 2, "the cadence series sent again")
+	assert.Len(t, quantitySamples(t, url, key, user, "skin_temperature"), 2, "the skin points sent again")
+	assert.Len(t, quantitySamples(t, url, key, user, "body_temperature_deviation"), 1)
+
+	edited := strings.NewReplacer(`"deltaCelsius":0.2`, `"deltaCelsius":0.6`, `"deltaCelsius":0.4`, `"deltaCelsius":0.8`).Replace(skin.line)
+	require.NotEqual(t, skin.line, edited)
+	skin.line = edited
+	uploadHealthConnect(t, url, key, user, drain, "third", []hcLine{skin})
+	deviation = quantitySamples(t, url, key, user, "body_temperature_deviation")
+	require.Len(t, deviation, 1, "the edit replaces the stored deviation")
+	assert.InDelta(t, 0.7, deviation[0].Value, 1e-9)
 }

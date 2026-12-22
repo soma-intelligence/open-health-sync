@@ -13,14 +13,7 @@ import (
 // excludedTypes lists the Health Connect record types the connector does not
 // store, with the reason. A type leaves this map in the change that maps it.
 var excludedTypes = map[string]string{
-	"ActivityIntensity":      "not mapped yet",
-	"CervicalMucus":          "not mapped yet",
-	"MenstruationPeriod":     "not mapped yet",
-	"MindfulnessSession":     "not mapped yet",
-	"OvulationTest":          "not mapped yet",
 	"PlannedExerciseSession": "a plan, not a measurement",
-	"SexualActivity":         "not mapped yet",
-	"SkinTemperature":        "not mapped yet",
 }
 
 // isMapped reports whether mapRecord knows the record type: a known type
