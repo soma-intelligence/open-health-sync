@@ -137,9 +137,10 @@ loops): no tenant, user or job id.
 ### Hosted read counts
 
 For an instance run as a hosted service, where the operator wants to know that new projects reach
-their first successful call. Off by default; `OHS_HOSTED_READ_METRICS=true` on every `api` process
-turns it on. The counts stay in this database and are deleted after 7 days. Nothing is sent
-anywhere, and no row holds a user, a key, an address or a health value.
+their first live sync and their first successful call. Off by default;
+`OHS_HOSTED_READ_METRICS=true` on every `api` and `etl` process turns it on. The counts stay in
+this database and are deleted after 7 days. Nothing is sent anywhere, and no row holds a user, a
+key, an address or a health value.
 
 Only `GET /v1/users/{id}/samples` counts, and only with a project's own API key: the instance
 admin's key, the console, the admin routes and user tokens are left out. A request whose caller
@@ -148,10 +149,19 @@ with no valid credential, and also one whose credential could not be looked up b
 database did not answer. A 5xx there says that nobody was identified, not that a project failed.
 A 5xx to a client that had already disconnected is not counted at all.
 
+The first live sync of a project is the first time that a real source stored records for it: a
+provider the instance pulls, or an app that pushes. It is noted with the records themselves, once
+in the life of the project, whether or not anybody reads them. The sandbox provider, the demo users
+of `ohs seed --demo` and the console (by their usual `external_ref`), files sent with `ohs import`,
+FIT files of the desktop bridge, which look the same, and a sync that is empty, fails or only
+deletes do not count. A project that had real data before the setting was turned on never gets one:
+the `etl` processes mark those projects when they start, before they process anything.
+
 | Table in `ohs_core` | Holds |
 |---|---|
 | `hosted_counters` | Per UTC day and tenant: answers by class (`api_requests`: `2xx`, `3xx`, `4xx`, `5xx`) and complete reads (`api_sample_results`: `empty`, `nonempty`) |
-| `hosted_events` | The first complete read of each tenant and UTC day; deleted with the tenant |
+| `hosted_events` | The first complete read of each tenant and UTC day, and its first live sync; deleted with the tenant |
+| `hosted_live_syncs` | The tenants that have synced. Not deleted after 7 days but with the tenant, so that none has a second first sync |
 | `hosted_runs` | One row per `api` process and start. Everything it saw before `flushed_through` is stored |
 | `hosted_gaps` | What was lost and between which instants: a process that was killed, one cut off from the database for more than 2 minutes, or whose last commits the database lost in a failover or a restore, more distinct counts than the 10,000 a process holds in memory, and events that expired before a [forwarder](#read-them-from-another-process) acknowledged them |
 
@@ -162,8 +172,9 @@ them:
 - Keep the clocks of the `api` hosts in sync. One minute of difference is allowed for. More than
   two minutes apart, the processes take each other for dead and lose counts, inside gaps.
 - A process killed before the database accepted its first write leaves only a log line, no gap.
+- A first live sync reaches `hosted_events` with the next write of an `api` process.
 - Rows expire only while the setting is on: the `api` processes delete them. After turning it off,
-  clear the tables yourself:
+  clear the tables yourself. Leave `hosted_live_syncs` alone if you may turn it on again:
 
 ```sql
 TRUNCATE ohs_core.hosted_counters, ohs_core.hosted_events, ohs_core.hosted_runs, ohs_core.hosted_gaps;
@@ -188,7 +199,7 @@ A role belongs to the database server, not to the database: create it before you
 | In `ohs_hosted` | Shows |
 |---|---|
 | `state` | One row, always. Everything earlier than `watermark` is stored and final; NULL before the first run. `collecting_since` is the start of the first run still known |
-| `events` | `event_id`, `tenant_id`, `name` and `occurred_at` of the events that are final and not acknowledged. `name` is `api_read_succeeded` |
+| `events` | `event_id`, `tenant_id`, `name` and `occurred_at` of the events that are final and not acknowledged. `name` is `api_read_succeeded` or `first_live_sync` |
 | `counters` | `day`, `tenant_id`, `metric`, `dimensions` and the `value` so far of that UTC day |
 | `gaps` | `gap_from`, `gap_through` (not included) and `reason` of each interval in which something may be missing: `abandoned`, `cut_off`, `dropped`, `expired`, and `no_run` when no process counted for more than 60 seconds. They may overlap |
 | `acknowledge(event_ids)` | Marks events as delivered, so they leave `events`, and returns how many it marked |

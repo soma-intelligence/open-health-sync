@@ -47,6 +47,11 @@ type Options struct {
 	// any job of a user who is not active; an active user with no keys
 	// fails the job, which the queue retries and then parks.
 	Vault *vault.Vault
+	// Stored, when set, is called in the write transaction of an object that
+	// stored at least one record it holds, as the last thing before the
+	// commit: not for one that held nothing new, or only deletions. An error
+	// rolls the write back and fails the job, which the queue tries again.
+	Stored func(ctx context.Context, tx pgx.Tx, job queue.ETLJob) error
 }
 
 // consentRequired is the value in force now.
@@ -240,7 +245,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 			return Counts{}, "", true, nil
 		}
 
-		counts := Counts{}
+		counts, stored := Counts{}, 0
 		// The failures written at the end of the transaction: all of them,
 		// unless the object is streamed, which writes them as it goes.
 		failed := parseFailed
@@ -260,7 +265,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 			if err != nil {
 				return nil, "", false, fmt.Errorf("write records: %w", err)
 			}
-			counts = c
+			counts, stored = c, bw.stored
 			if days := bw.touched(rest); len(days) > 0 {
 				n, k, err := deriveDailySummaries(ctx, tx, sc, days)
 				if err != nil {
@@ -317,6 +322,11 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		}
 		if err := enqueueWebhooks(ctx, tx, sc, counts, covEntries); err != nil {
 			return nil, "", false, err
+		}
+		if opts.Stored != nil && stored > 0 {
+			if err := opts.Stored(ctx, tx, job); err != nil {
+				return nil, "", false, fmt.Errorf("note the stored records: %w", err)
+			}
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return nil, "", false, fmt.Errorf("commit transaction: %w", err)

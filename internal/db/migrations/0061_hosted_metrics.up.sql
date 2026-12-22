@@ -1,24 +1,36 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
--- Local counts of GET /v1/users/{id}/samples for an instance run as a hosted service
--- (OHS_HOSTED_READ_METRICS, off by default; written by internal/hostedmetrics). Nothing leaves
--- the database, and no row names a user, a key, an address or a health value. Every api
--- process adds what it saw every few seconds. Rows go after 7 days.
+-- Local counts of GET /v1/users/{id}/samples, and the first live sync of each project, for an
+-- instance run as a hosted service (OHS_HOSTED_READ_METRICS, off by default; written by
+-- internal/hostedmetrics). Nothing leaves the database, and no row names a user, a key, an
+-- address or a health value. Every api process adds what it saw every few seconds. Rows go after
+-- 7 days, but for the note that a project has synced.
 
--- What happened to a project for the first time: api_read_succeeded is its first complete read
--- on a UTC day. event_id never changes. occurred_at may still move earlier until every open run
--- has flushed_through later than it. acknowledged_at is when a forwarder said that it has the
--- event.
+-- What happened to a project for the first time. api_read_succeeded: its first complete read on a
+-- UTC day. first_live_sync: the first time a real source stored records for it, at most one ever
+-- (hosted_live_syncs). event_id never changes. occurred_at may still move earlier until every
+-- open run has flushed_through later than it. acknowledged_at is when a forwarder said that it
+-- has the event.
 CREATE TABLE ohs_core.hosted_events (
     event_id        uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id       uuid        NOT NULL REFERENCES ohs_core.tenants (id) ON DELETE CASCADE,
-    kind            text        NOT NULL CHECK (kind = 'api_read_succeeded'),
+    kind            text        NOT NULL CHECK (kind IN ('api_read_succeeded', 'first_live_sync')),
     day             date        NOT NULL,
     occurred_at     timestamptz NOT NULL,
     acknowledged_at timestamptz,
     CHECK (day = (occurred_at AT TIME ZONE 'UTC')::date),
     UNIQUE (tenant_id, kind, day)
 );
+
+-- The projects that have synced, kept as long as they exist. The etl process that stores the first
+-- records of a real source writes the row in the same transaction. synced_at is that instant until
+-- the next flush of an api process puts it in hosted_events, then NULL. It is NULL from the start
+-- for a project that had real data before collection started: it never has the event.
+CREATE TABLE ohs_core.hosted_live_syncs (
+    tenant_id uuid        PRIMARY KEY REFERENCES ohs_core.tenants (id) ON DELETE CASCADE,
+    synced_at timestamptz
+);
+CREATE INDEX hosted_live_syncs_waiting ON ohs_core.hosted_live_syncs (tenant_id) WHERE synced_at IS NOT NULL;
 
 -- Totals of a UTC day, which only grow. tenant_id is the nil UUID for a request whose caller
 -- was not identified. It references nothing: the total of a day must not fall when a tenant

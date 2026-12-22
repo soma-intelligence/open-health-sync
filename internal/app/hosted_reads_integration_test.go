@@ -5,11 +5,15 @@
 package app
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
@@ -86,4 +90,87 @@ func TestRunHostedReadMetrics(t *testing.T) {
 	require.Zero(t, count(open))
 	require.Equal(t, 1, count(events))
 	require.Zero(t, count(`SELECT count(*) FROM ohs_core.hosted_gaps`))
+}
+
+// The api role and the etl role run in two processes, each with the setting of
+// its own: the worker notes the first live sync, the api process publishes it.
+// A project that a worker without the setting has served before has none.
+func TestRunLiveSync(t *testing.T) {
+	url := db.TestDB(t)
+	pool, err := db.Open(t.Context(), url)
+	require.NoError(t, err)
+	defer pool.Close()
+	apiCfg := testConfig(t, url)
+	apiCfg.Roles = map[string]bool{"api": true}
+	apiCfg.HostedReadMetrics = true
+	start(t, apiCfg, &syncBuffer{})
+	etlCfg := apiCfg
+	etlCfg.Roles = map[string]bool{"etl": true}
+	etlCfg.BootstrapTenant = ""
+
+	st := tenant.New(pool)
+	type project struct {
+		id    uuid.UUID
+		token string
+	}
+	create := func() project {
+		t.Helper()
+		created, key, err := st.CreateTenant(t.Context(), "synthetic")
+		require.NoError(t, err)
+		api := apiClient{t: t, base: "http://" + apiCfg.Listen, key: key, c: http.DefaultClient}
+		code, body := api.call("POST", "/v1/users", `{}`)
+		require.Equal(t, http.StatusCreated, code, string(body))
+		var user uuid.UUID
+		require.NoError(t, pool.QueryRow(t.Context(), `SELECT id FROM ohs_core.end_users WHERE tenant_id = $1`, created.ID).Scan(&user))
+		token, _, err := st.MintUserToken(t.Context(), created.ID, user, []string{"upload"}, 0)
+		require.NoError(t, err)
+		return project{created.ID, token}
+	}
+	upload := func(p project, batch string) {
+		t.Helper()
+		var body bytes.Buffer
+		zw := gzip.NewWriter(&body)
+		_, err := io.WriteString(zw, `{"recordType":"Steps","metadata":{"id":"synthetic-`+batch+`","dataOrigin":"com.example.band"},`+
+			`"startTime":"2026-02-04T08:00:00Z","endTime":"2026-02-04T08:01:00Z","count":7}`+"\n")
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		req, err := http.NewRequest("POST", "http://"+apiCfg.Listen+"/v1/ingest/health-connect", &body)
+		require.NoError(t, err)
+		for k, v := range map[string]string{"Authorization": "Bearer " + p.token, "Content-Type": "application/gzip",
+			"X-OHS-Type": "Steps", "X-OHS-Day": "2026-02-04", "X-OHS-Batch": batch, "X-OHS-Part": "0"} {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, res.Body.Close())
+		require.Equal(t, http.StatusOK, res.StatusCode)
+	}
+	eventually := func(sql string, id uuid.UUID) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			var ok bool
+			return pool.QueryRow(t.Context(), sql, id).Scan(&ok) == nil && ok
+		}, 60*time.Second, 100*time.Millisecond, sql)
+	}
+	const processed = `SELECT count(*) > 0 AND bool_and(status = 'done') FROM ohs_sync.etl_jobs WHERE tenant_id = $1`
+
+	old, fresh := create(), create()
+	etlCfg.HostedReadMetrics = false
+	stop := runUntil(t, etlCfg, &syncBuffer{})
+	upload(old, "one")
+	eventually(processed, old.id)
+	stop()
+	var noted int
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM ohs_core.hosted_live_syncs`).Scan(&noted))
+	require.Zero(t, noted, "off by default")
+
+	etlCfg.HostedReadMetrics = true
+	stop = runUntil(t, etlCfg, &syncBuffer{})
+	upload(old, "two")
+	upload(fresh, "one")
+	eventually(processed, old.id)
+	eventually(`SELECT count(*) = 1 FROM ohs_core.hosted_events WHERE kind = 'first_live_sync' AND tenant_id = $1`, fresh.id)
+	stop()
+	eventually(`SELECT synced_at IS NULL FROM ohs_core.hosted_live_syncs WHERE tenant_id = $1`, old.id)
+	eventually(`SELECT count(*) = 0 FROM ohs_core.hosted_events WHERE tenant_id = $1`, old.id)
 }

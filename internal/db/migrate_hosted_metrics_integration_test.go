@@ -46,8 +46,9 @@ func TestHostedMetricsMigration(t *testing.T) {
 		slices.Sort(names)
 		return names
 	}
-	want := []string{"ohs_core.hosted_counters", "ohs_core.hosted_events", "ohs_core.hosted_gaps", "ohs_core.hosted_runs",
-		"ohs_hosted", "ohs_hosted.acknowledge(uuid[])", "ohs_hosted.counters", "ohs_hosted.events", "ohs_hosted.gaps", "ohs_hosted.state"}
+	want := []string{"ohs_core.hosted_counters", "ohs_core.hosted_events", "ohs_core.hosted_gaps",
+		"ohs_core.hosted_live_syncs", "ohs_core.hosted_runs", "ohs_hosted", "ohs_hosted.acknowledge(uuid[])",
+		"ohs_hosted.counters", "ohs_hosted.events", "ohs_hosted.gaps", "ohs_hosted.state"}
 	if got := objects(); !slices.Equal(got, want) {
 		t.Fatalf("objects %v, want %v", got, want)
 	}

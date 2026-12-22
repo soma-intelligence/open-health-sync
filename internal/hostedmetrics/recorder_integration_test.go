@@ -126,7 +126,7 @@ func (f *fixture) exec(sql string, args ...any) {
 // empty removes what the cases before left.
 func (f *fixture) empty() {
 	f.Helper()
-	f.exec(`TRUNCATE ohs_core.hosted_events, ohs_core.hosted_counters, ohs_core.hosted_runs, ohs_core.hosted_gaps`)
+	f.exec(`TRUNCATE ohs_core.hosted_events, ohs_core.hosted_counters, ohs_core.hosted_runs, ohs_core.hosted_gaps, ohs_core.hosted_live_syncs`)
 }
 
 func (f *fixture) tenant() uuid.UUID {

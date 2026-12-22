@@ -34,15 +34,28 @@ func (r *Recorder) register(ctx context.Context) error {
 	if g == nil {
 		g = &gap{}
 	}
-	if _, err := r.pool.Exec(ctx, `
-		WITH started AS (
-			INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through) VALUES ($1, $2, $2)
-			ON CONFLICT DO NOTHING RETURNING 1
-		), over AS (
-			UPDATE ohs_core.hosted_runs SET closed_at = $2 WHERE run_id = $3 AND closed_at IS NULL)
-		INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason, dropped)
-		SELECT $3, $4, $5, 'cut_off', $6 FROM started WHERE $7`,
-		r.run.id, started, g.run, g.from, g.through, g.dropped, r.run.cutOff != nil); err != nil {
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// No reader has taken anything later than the last flush of all for
+		// complete: what happened since, with no run open, keeps its instant.
+		var floor *time.Time
+		if err := tx.QueryRow(ctx, `SELECT max(flushed_through) FROM ohs_core.hosted_runs`).Scan(&floor); err != nil {
+			return err
+		}
+		if err := queueLiveSyncs(ctx, tx, floor); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			WITH started AS (
+				INSERT INTO ohs_core.hosted_runs (run_id, started_at, flushed_through) VALUES ($1, $2, $2)
+				ON CONFLICT DO NOTHING RETURNING 1
+			), over AS (
+				UPDATE ohs_core.hosted_runs SET closed_at = $2 WHERE run_id = $3 AND closed_at IS NULL)
+			INSERT INTO ohs_core.hosted_gaps (run_id, gap_from, gap_through, reason, dropped)
+			SELECT $3, $4, $5, 'cut_off', $6 FROM started WHERE $7`,
+			r.run.id, started, g.run, g.from, g.through, g.dropped, r.run.cutOff != nil)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	r.run.registered, r.run.started, r.run.through = true, started, started
@@ -84,6 +97,9 @@ func (r *Recorder) write(ctx context.Context, b *batch) error {
 			return err
 		}
 		if err := writeFirsts(ctx, tx, b.firsts); err != nil {
+			return err
+		}
+		if err := queueLiveSyncs(ctx, tx, &r.run.through); err != nil {
 			return err
 		}
 		if b.dropped > 0 {

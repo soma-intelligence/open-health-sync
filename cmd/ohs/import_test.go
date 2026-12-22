@@ -10,9 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/soma-intelligence/open-health-sync/connectors/applehealth/export"
+	mifitness "github.com/soma-intelligence/open-health-sync/connectors/xiaomi/export"
+	"github.com/soma-intelligence/open-health-sync/internal/hostedmetrics"
 )
 
 // fixtureXML is the invented export of the converter's tests.
@@ -233,5 +238,18 @@ func TestImportMiFitnessDryRunAndUsage(t *testing.T) {
 	}
 	if err := run([]string{"import", "mi-fitness", t.TempDir(), "--dry-run"}, &bytes.Buffer{}); err == nil {
 		t.Error("a folder without Mi Fitness tables must fail")
+	}
+}
+
+// The first live sync of a project is told apart from an import by the name of
+// the batch alone (internal/hostedmetrics): a new prefix has to be known there.
+func TestImportBatchesAreNoLiveSync(t *testing.T) {
+	imported := regexp.MustCompile(hostedmetrics.ImportBatch)
+	for _, batch := range []string{
+		export.BatchID("", 0, export.Options{}), new(mifitness.Export).BatchID(mifitness.Options{}), filesBatchPrefix,
+	} {
+		if !imported.MatchString(batch) {
+			t.Errorf("batch %q would pass for a live sync", batch)
+		}
 	}
 }
