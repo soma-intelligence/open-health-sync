@@ -46,7 +46,9 @@ func bodyOf(contentType string, n int) (string, http.HandlerFunc) {
 
 func TestCompressTextFormats(t *testing.T) {
 	for _, ct := range []string{"application/json", "application/problem+json", "application/fhir+json; charset=utf-8",
-		"application/x-ndjson", "text/csv", "application/yaml"} {
+		"application/x-ndjson", "text/csv", "application/yaml",
+		// The console's script, styles, page and icons.
+		"text/javascript; charset=utf-8", "text/css; charset=utf-8", "text/html; charset=utf-8", "image/svg+xml"} {
 		body, h := bodyOf(ct, 8000)
 		rec := serveCompressed(h, "GET", "br, gzip")
 		assert.Equal(t, "gzip", rec.Header().Get("Content-Encoding"), ct)
@@ -74,7 +76,7 @@ func TestCompressLeavesTheRestAlone(t *testing.T) {
 	plain("a small body", rec, small)
 	assert.Equal(t, "12345", rec.Header().Get("Content-Length"), "the handler's header is kept")
 
-	for _, ct := range []string{"application/vnd.apache.parquet", "application/zip", "application/octet-stream", "text/event-stream", ""} {
+	for _, ct := range []string{"application/vnd.apache.parquet", "application/zip", "application/octet-stream", "text/event-stream", "font/woff2", "image/webp", ""} {
 		b, h := bodyOf(ct, 8000)
 		plain("type "+ct, serveCompressed(h, "GET", "gzip"), b)
 	}
