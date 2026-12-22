@@ -506,10 +506,24 @@ final class HealthKitTypeTableTests: XCTestCase {
         }
     }
 
-    func testEveryWireUnitHasAHealthKitUnit() {
-        let wires = Set(AppleHealthUnits.quantityUnits.values).union(AppleHealthUnits.dietaryUnits.values)
-        for wire in wires where HealthKitUnits.unit(forWire: wire) == nil {
-            XCTFail("no HKUnit for the wire unit \(wire)")
+    // A valid unit the type does not accept makes the sync drop every sample of that type
+    // without an error, so each type is asked whether it takes its unit.
+    func testEveryQuantityTypeAcceptsItsUnit() {
+        for identifier in AppleHealthUnits.quantityTypeIdentifiers {
+            guard let wire = AppleHealthUnits.wireUnit(forQuantityType: identifier) else {
+                XCTFail("no wire unit for \(identifier)")
+                continue
+            }
+            guard let unit = HealthKitUnits.unit(forWire: wire) else {
+                // A unit newer than this OS (appleEffortScore): its type is missing too.
+                XCTAssertNil(HealthKitSync.sampleType(forIdentifier: identifier), "no HKUnit for \(wire)")
+                continue
+            }
+            // A type this OS does not have is not in the sync either.
+            guard let type = HealthKitSync.sampleType(forIdentifier: identifier) as? HKQuantityType else {
+                continue
+            }
+            XCTAssertTrue(type.is(compatibleWith: unit), "\(identifier) does not accept \(wire)")
         }
     }
 

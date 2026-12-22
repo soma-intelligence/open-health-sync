@@ -72,6 +72,8 @@ final class SyncFlowUITests: XCTestCase {
     /// up. Needs no server. test/e2e/apps.sh runs it with the other test, as it runs the whole scheme.
     func testAuthorizingEveryTypeShowsTheSheet() throws {
         let app = XCUIApplication()
+        // A second run finds the types already decided and iOS shows no sheet: start undecided.
+        app.resetAuthorizationStatus(for: .health)
         app.launchEnvironment["OHS_UITEST_REQUEST_ALL_TYPES"] = "1"
         app.launch()
 
