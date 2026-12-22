@@ -19,7 +19,7 @@ Add the package with Swift Package Manager, by the URL of this repository:
 ```swift
 // Package.swift of your app or backend
 dependencies: [
-    .package(url: "https://github.com/soma-intelligence/open-health-sync", from: "0.3.0"),
+    .package(url: "https://github.com/soma-intelligence/open-health-sync", from: "0.4.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -32,7 +32,7 @@ targets: [
 In Xcode, *File > Add Package Dependencies*, paste the URL and pick the libraries.
 
 The URL works from the first version tag that contains the `Package.swift` at the root of the
-repository, which is `v0.3.0`: the tags before it have no manifest there and cannot be resolved.
+repository, which is `v0.4.0`: the tags before it have no manifest there and cannot be resolved.
 The root manifest only exposes the three libraries; the sources stay in `sdks/swift`. Swift
 Package Manager clones the whole repository, server included, and builds only the Swift targets.
 

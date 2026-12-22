@@ -10,7 +10,7 @@
 # The release pull request regenerates this file with `make released-migrations`;
 # scripts/check-release-version.sh refuses a tag whose list is out of date.
 #
-# release v0.3.0
+# release v0.4.0
 0001
 0002
 0003
@@ -57,3 +57,13 @@
 0053
 0054
 0055
+0056
+0057
+0058
+0059
+0060
+0061
+0062
+0063
+0064
+0065

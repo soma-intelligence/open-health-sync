@@ -56,7 +56,7 @@ and that attempt is not counted against its retries. A pull deferred for a rate 
 waiting.
 
 A pull that gave up shows as a `failed` sync run, with the provider's error. Once the cause is
-fixed, queue it again with fresh attempts (tenant key; 0.3.0 and later):
+fixed, queue it again with fresh attempts (tenant key; 0.4.0 and later):
 
 ```sh
 # One run, by its id: 202 with the run, queued again.

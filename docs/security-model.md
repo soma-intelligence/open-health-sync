@@ -9,9 +9,9 @@ checklist see [hardening.md](hardening.md); to report a problem see
 
 | Asset | Where it lives | Protection in the application |
 |---|---|---|
-| Health records (samples, sleep, workouts, nutrition, observations and lab results, the chart of an EHR (`clinical_records`), daily summaries, time tags, app records, failed records) | Postgres, schema `ohs_data` | Every query filters on `tenant_id` and `user_id`. Sealed per user by the [vault](#health-data-vault): the values, metadata, source and device fields of a row in one XChaCha20-Poly1305 seal under the user's data key, the additional data binding tenant, user, table and row, so a sealed value moved to another row does not open. Clear: ids, provider, record type, times, unit, and the keyed hashes used for dedup. Rows stored before 0.3.0 stay in clear until they are [converted](#data-stored-before-the-vault) |
-| ECG voltages, workout routes and heartbeat (RR) series | `ohs_data.series_blobs`: one row per recording, workout route or heartbeat series | Encoded in columns and compressed (zstd) in Go, then sealed with the vault's row seal under the user's data key: XChaCha20-Poly1305, the additional data binding tenant, user, table, kind, provider, blob format and parent id, so a blob cannot be moved to another series or user. Without keys the compressed blob is stored unsealed. Clear: the kind, provider, parent id, first and last point time and point count. Rows stored one per point before 0.3.0 (`ecg_samples`, `route_points`, `heartbeat_samples`) are moved into blobs by the same [conversion](#data-stored-before-the-vault) |
-| Raw provider and device payloads, lab result uploads included | Raw store: a folder or an S3 bucket | Keyed by `raw/<tenant>/<user>/...`, written once. Gzip, then sealed to the user's public keys at ingestion (ML-KEM-1024 and X25519 hybrid KEM, chunks under XChaCha20-Poly1305), so a process running `collect` alone writes what it cannot read. Objects stored before 0.3.0 stay gzip only until they are [converted](#data-stored-before-the-vault) |
+| Health records (samples, sleep, workouts, nutrition, observations and lab results, the chart of an EHR (`clinical_records`), daily summaries, time tags, app records, failed records) | Postgres, schema `ohs_data` | Every query filters on `tenant_id` and `user_id`. Sealed per user by the [vault](#health-data-vault): the values, metadata, source and device fields of a row in one XChaCha20-Poly1305 seal under the user's data key, the additional data binding tenant, user, table and row, so a sealed value moved to another row does not open. Clear: ids, provider, record type, times, unit, and the keyed hashes used for dedup. Rows stored before 0.4.0 stay in clear until they are [converted](#data-stored-before-the-vault) |
+| ECG voltages, workout routes and heartbeat (RR) series | `ohs_data.series_blobs`: one row per recording, workout route or heartbeat series | Encoded in columns and compressed (zstd) in Go, then sealed with the vault's row seal under the user's data key: XChaCha20-Poly1305, the additional data binding tenant, user, table, kind, provider, blob format and parent id, so a blob cannot be moved to another series or user. Without keys the compressed blob is stored unsealed. Clear: the kind, provider, parent id, first and last point time and point count. Rows stored one per point before 0.4.0 (`ecg_samples`, `route_points`, `heartbeat_samples`) are moved into blobs by the same [conversion](#data-stored-before-the-vault) |
+| Raw provider and device payloads, lab result uploads included | Raw store: a folder or an S3 bucket | Keyed by `raw/<tenant>/<user>/...`, written once. Gzip, then sealed to the user's public keys at ingestion (ML-KEM-1024 and X25519 hybrid KEM, chunks under XChaCha20-Poly1305), so a process running `collect` alone writes what it cannot read. Objects stored before 0.4.0 stay gzip only until they are [converted](#data-stored-before-the-vault) |
 | Vault keys | `ohs_core.vault_keys` | One key per tenant, wrapped by the root key; per user a data key, an index key and a KEM secret, wrapped by the tenant key. Only the users' KEM public keys are in clear. Shredded first when a user is erased |
 | Vault root key | `OHS_VAULT_ROOT_KEY` or its file, derived from `OHS_ENCRYPTION_KEY` when neither is set, or a key in HashiCorp Vault transit, Azure Key Vault or AWS KMS (`OHS_VAULT_KEY_PROVIDER`) | Not stored by the application; the operator's job. A process unwraps keys only when it runs `api` or `etl` |
 | Provider OAuth access and refresh tokens | `ohs_sync` connections | AES-256-GCM under `OHS_ENCRYPTION_KEY`, bound to the row |
@@ -66,7 +66,7 @@ checklist see [hardening.md](hardening.md); to report a problem see
 Every health value at rest is sealed under keys that belong to one user
 ([spec](specs/vault.md), `internal/vault/`). The vault is on in every instance: with no
 `OHS_VAULT_` setting, the `local` provider uses a root key derived from `OHS_ENCRYPTION_KEY`
-(HKDF-SHA-256), and the first start of 0.3.0 gives every tenant and user keys. New writes are
+(HKDF-SHA-256), and the first start of 0.4.0 gives every tenant and user keys. New writes are
 sealed; what an earlier version stored is [converted](#data-stored-before-the-vault) in the
 background.
 
@@ -153,7 +153,7 @@ WAL archives, replicas and backups taken before keep the clear values until they
   when `read` is the only scope (`internal/api/handlers_tokens.go`). The MCP server is read-only.
 - **A key that can do more than its service needs.** An API key holds scopes, fixed when it is
   created (`users:read`, `data:write`, `webhooks:write`, ...; `*` for everything, the default
-  and what every key created before version 0.3.0 holds). Every route behind a credential
+  and what every key created before version 0.4.0 holds). Every route behind a credential
   needs exactly one scope (`internal/api/scopes.go`); a test calls every route of the router and
   of the OpenAPI description and fails when one has none, and a route that declares none is
   reachable with `*` only. A key without the scope gets 403 naming it, recorded in the audit log
@@ -361,13 +361,13 @@ A share link is a way out of the instance for one user's data, readable by whoev
   tenant; they do not confine an admin credential to one other tenant. Keep the admin key on a
   server and give each service a tenant key with the scopes it needs. The scopes of a key
   cannot be changed: replace the key. `/mcp` needs `data:read` and also lists the tenant's users
-  and a user's connections under it. A user token tied to no key (minted before version 0.3.0)
+  and a user's connections under it. A user token tied to no key (minted before version 0.4.0)
   is not limited by key scopes.
 
 - **The vault hides values, not the shape of the data.** Who has data, of which type, from which
   provider and at which times stays readable in the database, and so do the keyed hashes,
   units and record ids. So does the `external_ref` of a user (the id the tenant gave them).
-  Rows and raw objects stored before 0.3.0 are in clear until they are
+  Rows and raw objects stored before 0.4.0 are in clear until they are
   [converted](#data-stored-before-the-vault). Disk or volume encryption, and server-side encryption on the bucket
   (`sse=` in `OHS_RAW_STORE`), still cover what the vault leaves readable. Raw files are created
   with mode 0600 and folders 0750 by the filesystem driver.
@@ -420,7 +420,7 @@ A share link is a way out of the instance for one user's data, readable by whoev
   Strava deletion events are acted on only with the subscription id set, and that id is a
   shared value, not a signature: someone who learns it can forge the deletion of a connected
   athlete's activity.
-- **Tokens minted before version 0.3.0 are tied to no key.** Revoking the key that minted one
+- **Tokens minted before version 0.4.0 are tied to no key.** Revoking the key that minted one
   does not revoke it: it lives until it expires (30 days at most) or is revoked through the
   token routes, and is not limited by key scopes.
 - **Provider revocation on deletion is best effort.** If a provider is unreachable, or the

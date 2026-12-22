@@ -54,13 +54,15 @@ KEY=$(e2e_tenant_key reliability) || KEY=""
 [ -n "$KEY" ] || die "no API key printed"
 ok "stack up, tenant created"
 
-# counts USER: one line per quantity type with count and sum, then the
-# derived daily step counts.
+# counts USER: one line per quantity type with count and sum, then the derived
+# daily step counts. Read over the API: the values are sealed in the database.
 counts() {
-  psql_q "SELECT quantity_type || ' ' || count(*) || ' ' || round(sum(value)::numeric, 3)
-          FROM ohs_data.quantity_samples WHERE user_id = '$1' GROUP BY quantity_type ORDER BY quantity_type"
-  psql_q "SELECT 'daily ' || summary_date || ' ' || coalesce(step_count, -1)
-          FROM ohs_data.daily_summaries WHERE user_id = '$1' ORDER BY summary_date"
+  local typ v
+  for typ in heart_rate step_count; do
+    v=$(e2e_collect "$KEY" "$1" "/samples?type=$typ&view=all" '.value') || return 1
+    awk -v typ="$typ" '{n++; s += $1} END {printf "%s %d %.3f\n", typ, n, s}' <<<"$v"
+  done
+  e2e_collect "$KEY" "$1" /daily '"daily \(.date) \(.step_count)"'
 }
 # progress USER: "<rows landed> <jobs running> <jobs unfinished> <jobs done>".
 progress() {
@@ -79,7 +81,7 @@ e2e_upload_dir "$TA" "$VOLUME" "$DAY" rel || die "upload A"
 e2e_wait_processed "$KEY" "$A" "$TIMEOUT" || die "clean run did not finish"
 CLEAN_S=$(($(date +%s) - t))
 ok "clean run: upload and processing in $CLEAN_S s"
-CLEAN=$(counts "$A")
+CLEAN=$(counts "$A") || die "read the clean run"
 printf '%s\n' "$CLEAN" | sed 's/^/    /'
 
 step "2. crash run (user B): kill -9 while processing"
@@ -127,7 +129,7 @@ RECOVER_S=$(($(date +%s) - T_KILL))
 ok "recovered: every job of B finished $RECOVER_S s after the kill"
 
 step "4. compare"
-CRASH=$(counts "$B")
+CRASH=$(counts "$B") || die "read the crash run"
 if [ "$CRASH" = "$CLEAN" ]; then
   ok "crash run equals clean run ($(wc -l <<<"$CLEAN" | tr -d ' ') lines of counts, sums and daily steps)"
 else
@@ -135,7 +137,7 @@ else
 fi
 check "heart rate rows (B)" "$(psql_q "SELECT count(*) FROM ohs_data.quantity_samples WHERE user_id = '$B' AND quantity_type = 'heart_rate'")" "$HR_COUNT"
 check "step rows (B)" "$(psql_q "SELECT count(*) FROM ohs_data.quantity_samples WHERE user_id = '$B' AND quantity_type = 'step_count'")" "$STEP_COUNT"
-check "step sum (B)" "$(psql_q "SELECT round(sum(value)::numeric, 3) FROM ohs_data.quantity_samples WHERE user_id = '$B' AND quantity_type = 'step_count'")" "$STEP_SUM"
+check "step sum (B)" "$(e2e_sum "$KEY" "$B" '/samples?type=step_count&view=all')" "$STEP_SUM"
 check "duplicate content hashes (B)" "$(psql_q "SELECT count(*) - count(DISTINCT content_hash) FROM ohs_data.quantity_samples WHERE user_id = '$B'")" 0
 check "etl jobs running" "$(psql_q "SELECT count(*) FROM ohs_sync.etl_jobs WHERE status = 'running'")" 0
 check "etl jobs pending" "$(psql_q "SELECT count(*) FROM ohs_sync.etl_jobs WHERE status = 'pending'")" 0

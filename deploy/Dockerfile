@@ -25,7 +25,7 @@ RUN mkdir -p /out/raw
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:18f4cc26c9ffa7f20a359298be7deadac5c607c8e03a02b8119f1a5fc2f82c99
 LABEL io.modelcontextprotocol.server.name="io.github.soma-intelligence/open-health-sync" \
       org.opencontainers.image.source="https://github.com/soma-intelligence/open-health-sync" \
-      org.opencontainers.image.description="Self-hosted health data aggregator: eighteen sources in one canonical model, REST API, read-only MCP server, FHIR R4 and Open mHealth." \
+      org.opencontainers.image.description="Self-hosted health data aggregator: nineteen sources in one canonical model, REST API, read-only MCP server, FHIR R4 and Open mHealth." \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build /out/ohs /ohs
 COPY --from=build --chown=65532:65532 /out/raw /var/lib/ohs/raw

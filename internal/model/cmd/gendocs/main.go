@@ -279,7 +279,7 @@ func writeType(w io.Writer, fset *token.FileSet, name string, doc *ast.CommentGr
 	}
 	if what, ok := seriesStored[name]; ok {
 		fmt.Fprintf(w, "Stored in `ohs_data.series_blobs`: one compressed blob per series, %s, sealed "+
-			"like any sealed row. Rows stored before 0.3.0 stay in `ohs_data.%s` until `ohs vault seal` moves them "+
+			"like any sealed row. Rows stored before 0.4.0 stay in `ohs_data.%s` until `ohs vault seal` moves them "+
 			"into their blob.\n\n", what, tables[name])
 	} else if t, ok := tables[name]; ok {
 		if note, noted := tableNotes[name]; noted {

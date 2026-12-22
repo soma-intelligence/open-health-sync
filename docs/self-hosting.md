@@ -32,14 +32,14 @@ Compose reads `${...}` variables (`OHS_VERSION`, `OHS_HTTP_PORT`, `OHS_HTTP_BIND
 from the shell or `--env-file`, so keep `--env-file .env` on every `docker compose` command.
 The containers read `.env` themselves either way.
 
-`POSTGRES_PASSWORD` is required (0.3.0 and later): the compose file has no default, and every
+`POSTGRES_PASSWORD` is required (0.4.0 and later): the compose file has no default, and every
 `docker compose` command stops with "set POSTGRES_PASSWORD" when it is missing or empty. The
 second `sed` line generates one, in hex because compose puts it into `OHS_DATABASE_URL` as it
 is, without percent-encoding. If you choose your own, keep to hex or URL-safe characters
 (letters, digits, `-`, `.`, `_`, `~`): an `@`, `/`, `?`, `#`, `&`, `:` or `%` breaks the URL or
 changes what it means, and compose reads a `$` as the start of a variable. The
 password is only applied when the database volume is first created. An install made before
-0.3.0 without one runs on the old default: put `POSTGRES_PASSWORD=ohs` in `.env` to keep it
+0.4.0 without one runs on the old default: put `POSTGRES_PASSWORD=ohs` in `.env` to keep it
 running, then change it as described under [rotating secrets](#rotating-secrets). The
 connection inside the compose network uses `sslmode=disable`: the bundled Postgres has no
 certificate, its port is not published, and the traffic stays on this host. A database on
@@ -110,9 +110,9 @@ any more (`warn  settings: stored values no release setting reads any more: OHS_
 ## Images and architectures
 
 Each release publishes `ghcr.io/soma-intelligence/open-health-sync` for `linux/amd64` and
-`linux/arm64`, tagged with the version (`0.3.0`) and `edge` (the newest final release, never a pre-release such as `0.3.0-rc.1`).
+`linux/arm64`, tagged with the version (`0.4.0`) and `edge` (the newest final release, never a pre-release such as `0.4.0-rc.1`).
 There is no `latest` tag while the version is 0.x: pin a version. The compose file
-uses `${OHS_VERSION:-0.3.0}`; set `OHS_VERSION` to move to another release.
+uses `${OHS_VERSION:-0.4.0}`; set `OHS_VERSION` to move to another release.
 Release binaries for Linux and macOS (amd64, arm64) and their `checksums.txt` are
 attached to each [GitHub release](https://github.com/soma-intelligence/open-health-sync/releases).
 Releases after 0.1.0 sign the image digest and `checksums.txt` with Sigstore cosign (keyless);
@@ -176,7 +176,7 @@ credentials. To use AWS S3 or another service instead, skip the overlay and set
 `OHS_RAW_STORE=s3://bucket?region=...` plus the usual `AWS_*` credentials.
 
 To have every object encrypted by the service as it is written, whatever the bucket's default,
-add `sse` to the URL (0.3.0 and later). It is off by default, because not every S3 compatible
+add `sse` to the URL (0.4.0 and later). It is off by default, because not every S3 compatible
 server accepts the header:
 
 | URL parameter | Effect on every write |
@@ -226,7 +226,7 @@ and apply when each process next starts. **Bootstrap** settings are only read fr
 | `OHS_VAULT_AWS_KEY_ARN` | none | AWS KMS key ARN. Required with `awskms` |
 | `OHS_VAULT_CACHE_USERS` | `1024` | Users whose unwrapped keys are kept in memory |
 | `OHS_VAULT_CACHE_TTL` | `10m` | How long an unwrapped key stays in memory |
-| `OHS_VAULT_AUTO_SEAL` | `true` | The `etl` role seals in the background what a version before 0.3.0 stored in clear, then stops looking. `false` leaves it to `ohs vault seal` |
+| `OHS_VAULT_AUTO_SEAL` | `true` | The `etl` role seals in the background what a version before 0.4.0 stored in clear, then stops looking. `false` leaves it to `ohs vault seal` |
 | `OHS_PUBLIC_URL` | `http://localhost:8080` | Public base URL, used for OAuth callbacks, notification URLs and [share links](share-links.md). Use your https address |
 | `OHS_RAW_STORE` | `file:///var/lib/ohs/raw` | `file:///path` or `s3://bucket?endpoint=&region=&path_style=true&sse=` |
 | `OHS_ROLES` | `api,collect,etl` | Roles this process runs |
@@ -245,31 +245,31 @@ and apply when each process next starts. **Bootstrap** settings are only read fr
 | `OHS_RETENTION_DAYS` | `0` | Delete raw files and normalized data older than this many days (the HealthKit record aliases of those rows included; deletion tombstones, tags and app records are kept). The chart of an EHR goes by when a pull last saw a resource, a week later; 0 keeps everything |
 | `OHS_PULLS_PER_PROVIDER` | `4` | Pulls of one provider running at once, across every `collect` instance. See [provider rate limits](background-sync.md#provider-rate-limits) |
 | `OHS_BACKFILLS_PER_PROVIDER` | `2` | Of those, backfills of new connections |
-| `OHS_PULL_CONCURRENCY` | `4` | Pulls one `collect` process runs at once, all providers together (1 to 256). Each holds a database connection while it writes: see [pool size](#database-pool-size). 0.3.0 and later |
-| `OHS_SCHEDULE_BATCH` | `1000` | Pulls one scheduling pass queues, once a minute (1 to 100000); the rest wait for the next pass. See [scheduling at scale](background-sync.md#scheduling-at-scale). 0.3.0 and later |
-| `OHS_BACKFILL_DAYS` | none | How far back a new connection is pulled, in days, for every provider (1 to 1825, five years). Unset, each provider keeps its own window, 30 days for most; a provider that declares less keeps its own value. See [backfill](background-sync.md#backfill). 0.3.0 and later |
-| `OHS_ETL_CONCURRENCY` | `4` | Processing jobs each tier of one `etl` process runs at once (1 to 64). There are two tiers, so the default is 8 jobs: size the [pool](#database-pool-size) with it. 0.3.0 and later |
-| `OHS_ETL_JOBS_PER_USER` | `1` | Of the running jobs of one tier, how many may belong to one user, across every `etl` process (0 to 64, `0` for no cap). The writes of one user take turns anyway, so more than one mostly holds slots the other users wait for. 0.3.0 and later |
-| `OHS_TRACKING_RETENTION_DAYS` | `90` | Delete sync log rows and finished processing jobs older than this many days, once a day. `0` means the default (90), 1 to 13 count as 14 and a negative value such as `-1` keeps them for ever. It never touches health data. 0.3.0 and later |
+| `OHS_PULL_CONCURRENCY` | `4` | Pulls one `collect` process runs at once, all providers together (1 to 256). Each holds a database connection while it writes: see [pool size](#database-pool-size). 0.4.0 and later |
+| `OHS_SCHEDULE_BATCH` | `1000` | Pulls one scheduling pass queues, once a minute (1 to 100000); the rest wait for the next pass. See [scheduling at scale](background-sync.md#scheduling-at-scale). 0.4.0 and later |
+| `OHS_BACKFILL_DAYS` | none | How far back a new connection is pulled, in days, for every provider (1 to 1825, five years). Unset, each provider keeps its own window, 30 days for most; a provider that declares less keeps its own value. See [backfill](background-sync.md#backfill). 0.4.0 and later |
+| `OHS_ETL_CONCURRENCY` | `4` | Processing jobs each tier of one `etl` process runs at once (1 to 64). There are two tiers, so the default is 8 jobs: size the [pool](#database-pool-size) with it. 0.4.0 and later |
+| `OHS_ETL_JOBS_PER_USER` | `1` | Of the running jobs of one tier, how many may belong to one user, across every `etl` process (0 to 64, `0` for no cap). The writes of one user take turns anyway, so more than one mostly holds slots the other users wait for. 0.4.0 and later |
+| `OHS_TRACKING_RETENTION_DAYS` | `90` | Delete sync log rows and finished processing jobs older than this many days, once a day. `0` means the default (90), 1 to 13 count as 14 and a negative value such as `-1` keeps them for ever. It never touches health data. 0.4.0 and later |
 | `OHS_INGEST_CONCURRENCY` | `8` | Device uploads one `api` process handles at once; more answer 503 with `Retry-After`. The Pi overlay sets 2 |
 | `OHS_INGEST_TENANT_CONCURRENCY` | half of `OHS_INGEST_CONCURRENCY`, rounded up | Of those, the share one tenant is sure to get. Past it a tenant still takes free slots, but leaves a reserve of one slot in eight (at least one) to the other tenants, so one tenant (a large import, a gzip bomb) cannot refuse their uploads: a lone tenant uses 7 of the 8 default slots. From 1 to `OHS_INGEST_CONCURRENCY`; equal to it, there is no share and no reserve (a single-tenant instance that wants every slot) |
 | `OHS_INGEST_MAX_DECOMPRESSED_MIB` | `64` | How far one uploaded part may expand once decompressed, in MiB (1 to 512); a larger part answers 413. The SDKs and `ohs import` write parts of at most 8 MiB of NDJSON. 0.2.0 and earlier allowed 512 |
 | `OHS_MAX_CONNECTIONS` | `4096` | HTTP connections the `api` process holds open at once (about 35 KB each); one over it is closed as soon as it is accepted, and the client retries |
 | `OHS_WEBHOOK_ALLOW_PRIVATE` | `false` | `true` lets [webhook](webhooks.md) endpoints use plain http and private, loopback or link-local addresses (a receiver on the same host or network). Leave it off when tenants are not trusted |
-| `OHS_WEBHOOK_CONCURRENCY` | `8` | [Webhook](webhooks.md) deliveries one `etl` process posts at once (1 to 256). 0.3.0 and later |
-| `OHS_WEBHOOK_PER_ENDPOINT` | `2` | Of those, deliveries in flight to one endpoint, counted over every `etl` process (1 to `OHS_WEBHOOK_CONCURRENCY`). Give every `etl` process the same value. 0.3.0 and later |
-| `OHS_WEBHOOK_PER_TENANT` | half of `OHS_WEBHOOK_CONCURRENCY` | Deliveries in flight to all the endpoints of one tenant, counted over every `etl` process (1 to `OHS_WEBHOOK_CONCURRENCY`; `4` with the default concurrency, at least 1), so one tenant with many slow endpoints leaves slots to the others. An instance with a single tenant can set it to `OHS_WEBHOOK_CONCURRENCY`. Give every `etl` process the same value. 0.3.0 and later |
-| `OHS_WEBHOOK_PAUSE_AFTER` | `5` | Failed attempts in a row after which an endpoint is paused, then probed (0 to 1000, `0` never pauses). 0.3.0 and later |
-| `OHS_STREAM_MAX` | `1000` | [Event streams](events-stream.md) one `api` process holds open at once (0 to 100000); one more answers 429. `0` turns the event stream off: its routes answer 404 and no event is kept for it. Give every process the same value. 0.3.0 and later |
-| `OHS_STREAM_MAX_PER_TENANT` | `10` | Of those, the streams of one tenant (1 to `OHS_STREAM_MAX`); one more answers 429. Counted per `api` process. 0.3.0 and later |
-| `OHS_WEBHOOK_ROTATION_GRACE_HOURS` | `24` | Hours the secret a rotation replaced keeps signing next to the new one (0 to 168); `0` ends it at once on every rotation. Read by the `api` role. 0.3.0 and later |
+| `OHS_WEBHOOK_CONCURRENCY` | `8` | [Webhook](webhooks.md) deliveries one `etl` process posts at once (1 to 256). 0.4.0 and later |
+| `OHS_WEBHOOK_PER_ENDPOINT` | `2` | Of those, deliveries in flight to one endpoint, counted over every `etl` process (1 to `OHS_WEBHOOK_CONCURRENCY`). Give every `etl` process the same value. 0.4.0 and later |
+| `OHS_WEBHOOK_PER_TENANT` | half of `OHS_WEBHOOK_CONCURRENCY` | Deliveries in flight to all the endpoints of one tenant, counted over every `etl` process (1 to `OHS_WEBHOOK_CONCURRENCY`; `4` with the default concurrency, at least 1), so one tenant with many slow endpoints leaves slots to the others. An instance with a single tenant can set it to `OHS_WEBHOOK_CONCURRENCY`. Give every `etl` process the same value. 0.4.0 and later |
+| `OHS_WEBHOOK_PAUSE_AFTER` | `5` | Failed attempts in a row after which an endpoint is paused, then probed (0 to 1000, `0` never pauses). 0.4.0 and later |
+| `OHS_STREAM_MAX` | `1000` | [Event streams](events-stream.md) one `api` process holds open at once (0 to 100000); one more answers 429. `0` turns the event stream off: its routes answer 404 and no event is kept for it. Give every process the same value. 0.4.0 and later |
+| `OHS_STREAM_MAX_PER_TENANT` | `10` | Of those, the streams of one tenant (1 to `OHS_STREAM_MAX`); one more answers 429. Counted per `api` process. 0.4.0 and later |
+| `OHS_WEBHOOK_ROTATION_GRACE_HOURS` | `24` | Hours the secret a rotation replaced keeps signing next to the new one (0 to 168); `0` ends it at once on every rotation. Read by the `api` role. 0.4.0 and later |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Turns on OpenTelemetry traces, sent over OTLP to this address. The other standard `OTEL_` variables apply; see [observability](observability.md) |
 | `OHS_RATE_LIMIT_INBOUND` | `30/120` | Notification requests (`/inbound/{provider}`) per client address: `rate/burst` in requests per second, `0` disables. See [rate limits](#rate-limits). 0.2.0 and later |
 | `OHS_RATE_LIMIT_INBOUND_PROVIDER` | `300/600` | Notification requests per provider, whatever the address; `0` disables. 0.2.0 and later |
 | `OHS_RATE_LIMIT_OAUTH` | `2/20` | OAuth callback requests per client address, and in buckets of their own `POST /v1/setup` requests and share link manifest and file requests; `0` disables. 0.2.0 and later |
-| `OHS_RATE_LIMIT_API` | `200/2000` | Requests of one credential on the authenticated API (an API key by itself, the tokens of one user together), per `api` process; `0` disables. See [rate limits](#rate-limits). 0.3.0 and later |
-| `OHS_RATE_LIMIT_AUTH_FAILURES` | `1/60` | Refused keys and tokens (401) per client address: past it, the refused ones of that address answer 429 instead of 401; a request with a valid key or token is never refused by it. `0` turns the throttle off (refused credentials are still recorded as `auth.failed`). Behind a reverse proxy it needs `OHS_TRUSTED_PROXIES`. 0.3.0 and later |
-| `OHS_COMPRESSION` | `true` | Gzip JSON, NDJSON, FHIR, CSV and YAML responses of 1 KiB and more for a client that sends `Accept-Encoding: gzip`. Set `false` behind a reverse proxy that compresses. 0.3.0 and later |
+| `OHS_RATE_LIMIT_API` | `200/2000` | Requests of one credential on the authenticated API (an API key by itself, the tokens of one user together), per `api` process; `0` disables. See [rate limits](#rate-limits). 0.4.0 and later |
+| `OHS_RATE_LIMIT_AUTH_FAILURES` | `1/60` | Refused keys and tokens (401) per client address: past it, the refused ones of that address answer 429 instead of 401; a request with a valid key or token is never refused by it. `0` turns the throttle off (refused credentials are still recorded as `auth.failed`). Behind a reverse proxy it needs `OHS_TRUSTED_PROXIES`. 0.4.0 and later |
+| `OHS_COMPRESSION` | `true` | Gzip JSON, NDJSON, FHIR, CSV and YAML responses of 1 KiB and more for a client that sends `Accept-Encoding: gzip`. Set `false` behind a reverse proxy that compresses. 0.4.0 and later |
 | `OHS_TRUSTED_PROXIES` | none | Comma-separated CIDRs (or addresses) of your reverse proxies. Only a request from one of them has its client address read from `X-Forwarded-For`. 0.2.0 and later |
 | `OHS_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET` | none | Keys of a provider; its connector is on when they are set. Every process that runs `collect` or `etl` needs them (see below). Or save them from the [console](console.md#where-provider-keys-come-from) instead (0.2.0 and later); set here, they win |
 
@@ -316,7 +316,7 @@ Each process opens one Postgres pool. The compose file sets `pool_max_conns=20` 
 one process). Set it in the URL form of `OHS_DATABASE_URL` (`postgres://...?pool_max_conns=20`):
 the keyword/value form (`host=db pool_max_conns=20`) is not supported for it, because the
 migrations and `ohs doctor` drop the `pool_` parameters from the URL form only. Without a
-setting, the pool holds up to 20 connections (0.3.0 and later; before, pgx sized it to the
+setting, the pool holds up to 20 connections (0.4.0 and later; before, pgx sized it to the
 number of CPUs, at least 4, which was too small once several roles shared it: the ETL alone
 runs 4 jobs per tier on two tiers, and the uploads, pulls, deletion worker and background jobs
 each hold a connection while they work). The pool only opens the connections it uses. Set
@@ -388,7 +388,7 @@ with `Retry-After` (seconds) before any work, and counted in `/metrics` as
 `ohs_rate_limited_total{route_group="inbound"}`, `{route_group="oauth_callback"}`,
 `{route_group="setup"}` or `{route_group="share"}`.
 
-Since 0.3.0 the authenticated API is limited too, per credential rather than per address
+Since 0.4.0 the authenticated API is limited too, per credential rather than per address
 (`{route_group="api"}`), and a client address that presents refused keys or tokens in a row
 gets 429 instead of 401 for the next ones it presents (`{route_group="auth_failure"}`); see
 [api.md](api.md#rate-limit) for what a client sees. That throttle only answers requests whose
@@ -445,14 +445,14 @@ Releases are 0.x: any of them may change the API, the configuration or the schem
 the new version in `.env` and recreate the container:
 
 ```sh
-# .env: OHS_VERSION=0.3.0
+# .env: OHS_VERSION=0.4.0
 docker compose --env-file .env -f deploy/docker-compose.yml pull ohs
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait
 docker compose --env-file .env -f deploy/docker-compose.yml exec ohs /ohs version
 ```
 
 The container runs `ohs up`, so pending migrations apply on start; `ohs migrate version` prints
-the schema version. From 0.3.0 new health data is sealed by the
+the schema version. From 0.4.0 new health data is sealed by the
 [vault](security-model.md#health-data-vault), and what an earlier version stored is sealed in the
 background once the new version runs: a minute after the start, one process at a time, at half
 speed so the server stays responsive. `ohs vault seal` does it at full speed (it works in batches
@@ -460,7 +460,7 @@ and resumes after a stop), and `ohs vault status --check` exits non-zero while a
 stored in clear. **Back up `OHS_ENCRYPTION_KEY` (or the vault root key, when it has its own) apart
 from the database before the upgrade**: once sealed, the data does not open without it. To choose
 the moment yourself, set `OHS_VAULT_AUTO_SEAL=false` first. Once a
-row is sealed, 0.2.0 cannot read it. There is no step-by-step downgrade (`ohs migrate down --all` drops
+row is sealed, 0.3.0 and earlier cannot read it. There is no step-by-step downgrade (`ohs migrate down --all` drops
 everything): to go back, run the old version on a restored backup.
 
 Without compose, the order is the same: back up, stop `ohs`, replace the binary, then start it
@@ -506,7 +506,7 @@ counts anything clear (`--force` runs anyway).
 
 ### Schema version check
 
-Since 0.3.0, `ohs serve` compares the schema version of the database (`ohs migrate version`)
+Since 0.4.0, `ohs serve` compares the schema version of the database (`ohs migrate version`)
 with the one its binary migrates to (`ohs migrate latest`) before it starts any role, and exits
 with a message naming both when they differ:
 
@@ -527,7 +527,7 @@ behind or dirty) and logs a warning. It exists for one case: rolling the binary 
 restoring a backup. Use it only when the release notes of the newer version say its migrations
 are additive.
 
-**Expand, then contract.** From 0.3.0 the project writes its migrations so that the previous
+**Expand, then contract.** From 0.4.0 the project writes its migrations so that the previous
 release still runs on the new schema: a migration adds tables, columns, indexes or policies
 (expand); a column or table the previous release still reads is only dropped or renamed one
 release later (contract). A release whose migrations break that rule says so at the top of its
@@ -579,7 +579,7 @@ Within those three, forcing a version the schema is not really at still makes th
 
 ### Storage layout
 
-The measurements are TimescaleDB hypertables. Since 0.3.0 (migration 0049):
+The measurements are TimescaleDB hypertables. Since 0.4.0 (migration 0049):
 
 - **Compression.** Unchanged: chunks of `quantity_samples` older than 30 days are compressed
   (since 0.1.0). `heartbeat_samples`, `ecg_samples` and `route_points` are not compressed: their
@@ -634,7 +634,7 @@ archive, a cron example, the S3 raw store, restore steps and how to verify a bac
   $DC exec ohs /ohs admin key revoke --tenant <tenant id> --key <old prefix>
   ```
 
-  Revoking the old key revokes the user tokens it minted; a token minted before 0.3.0 is tied
+  Revoking the old key revokes the user tokens it minted; a token minted before 0.4.0 is tied
   to no key and keeps working until it expires. `key revoke` with a whole user token
   (`ohs_ut_...`) revokes that token.
 - **`OHS_ENCRYPTION_KEY`.** Since 0.2.0, rotate it online: put the new key in `OHS_ENCRYPTION_KEY` and the
@@ -652,7 +652,7 @@ archive, a cron example, the S3 raw store, restore steps and how to verify a bac
   [the vault root key](key-rotation.md#the-vault-root-key).
 - **Provider secrets.** See the Withings note under operating notes below.
 - **`POSTGRES_PASSWORD`** only applies when the database volume is first created. To change it
-  later (also the way off the old default `ohs` of an install made before 0.3.0), run
+  later (also the way off the old default `ohs` of an install made before 0.4.0), run
   `ALTER USER ohs PASSWORD '...'` in `psql`, then update `.env` and recreate both containers:
 
   ```sh

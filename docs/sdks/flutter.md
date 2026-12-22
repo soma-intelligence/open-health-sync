@@ -213,7 +213,7 @@ Swift Package Manager, which Flutter uses by default from 3.44 (on 3.41 to 3.43,
 so CocoaPods cannot resolve it.
 
 - From the first version tag that has the `Package.swift` at the root of the repository
-  (`v0.3.0`), the package resolves the Swift SDK by the repository URL, with nothing to do.
+  (`v0.4.0`), the package resolves the Swift SDK by the repository URL, with nothing to do.
 - Before that tag, or to work on the SDK, point the build at a checkout with the absolute path
   of the repository root in `OHS_SWIFT_SDK_PATH`:
 
