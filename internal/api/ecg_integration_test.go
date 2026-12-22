@@ -176,10 +176,10 @@ func TestECGRead(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusBadRequest, e.do("GET", base+"?cursor=bm9wZQ", e.keyA, nil).code)
 
-	// A user token is not a tenant key.
+	// A user token with scope read reads its own recordings.
 	tok, _, err := e.store.MintUserToken(context.Background(), e.tenantA, u, []string{"read"}, time.Hour)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, e.do("GET", base, tok, nil).code)
+	assert.Equal(t, http.StatusOK, e.do("GET", base, tok, nil).code)
 
 	// Every read is in the audit log, as a data read of the user.
 	r = e.do("GET", "/v1/audit?action=data.read&user_id="+u.String()+"&limit=1000", e.keyA, nil)

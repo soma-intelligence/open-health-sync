@@ -17,13 +17,14 @@ Every call carries `Authorization: Bearer <secret>`.
 | Secret | Looks like | Used by | Calls |
 |---|---|---|---|
 | Tenant API key | `ohs_sk_` + 43 characters | your server | tenant routes: users, tokens, connections, reads, time tags, self reports, share links |
-| User token | `ohs_ut_` + 43 characters | one end user's app | user routes: uploads and self reports (`upload`), reads over MCP and the user archive (`read`) |
+| User token | `ohs_ut_` + 43 characters | one end user's app | its own user only: uploads, self reports, lab results and writing time tags (`upload`); the data lists, time tags, lab results, MCP, the event stream and the user archive (`read`) |
 
 The first key comes from `ohs admin tenant create --name <name>` (or `OHS_BOOTSTRAP_TENANT`,
 which logs a key once on first start, or the browser [first-run setup](setup.md)). Both secrets are stored as SHA-256 hashes: a lost one
 cannot be shown again. The connection routes (`/v1/users/{id}/connections...`) take the tenant key. The `connect` scope
 exists but no route uses it yet.
-A tenant key on a user route, or a user token on a tenant route, gets 403.
+A tenant key on an upload route, or a user token on a route that takes only a tenant key, gets 403. A user
+token that names another user in the path gets 404.
 
 A user token is minted for one active user with `POST /v1/users/{id}/tokens`:
 

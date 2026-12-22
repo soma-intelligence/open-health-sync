@@ -349,6 +349,29 @@ func (s *server) tenantRoute(mux *http.ServeMux, pattern string, h http.HandlerF
 	mux.Handle(pattern, auth.Middleware(s.lookup, auth.TenantKey)(h))
 }
 
+// userRoute mounts h, a route under /v1/users/{id}, behind a tenant API key
+// (any user of the tenant) or a user token holding want (its own user only:
+// another user is a 404, never a 403, and h does not run). The key scope
+// pattern needs is declared in routeScopes.
+func (s *server) userRoute(mux *http.ServeMux, want auth.Scope, pattern string, h http.HandlerFunc) {
+	mux.Handle(pattern, auth.MiddlewareAny(s.lookup, auth.TenantKey, want)(ownUser(h)))
+}
+
+// ownUser refuses a user token on a path that names another user.
+func ownUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, id, ok := pathUser(w, r)
+		if !ok {
+			return
+		}
+		if p.UserID != nil && *p.UserID != id {
+			notFound(w, "user")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // instrument gives every request an id (X-Request-Id, kept from the caller
 // when well formed), counts it by its matched pattern, logs it at debug level
 // (route pattern, never the query string or a header), records an

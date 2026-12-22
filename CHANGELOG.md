@@ -9,6 +9,10 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- A user token reads and tags its own user directly, so an app needs no proxy for its reads: scope `read` opens
+  the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
+  deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
+  `read` for the MCP server can now call them too.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

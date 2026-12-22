@@ -227,10 +227,25 @@ func TestTagsTenantIsolation(t *testing.T) {
 	g.json(t, &got)
 	assert.Equal(t, tg, got)
 
-	// A user token cannot call the tenant routes.
-	tok, _, err := e.store.MintUserToken(context.Background(), e.tenantA, a, []string{"read"}, time.Hour)
+	// A user token reads its own user's tags with scope read and writes them
+	// with scope upload; another user of the tenant does not exist for it.
+	mate := e.user(e.tenantA, "mate")
+	pathMate := "/v1/users/" + mate.String() + "/tags"
+	readTok, _, err := e.store.MintUserToken(context.Background(), e.tenantA, a, []string{"read"}, time.Hour)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, e.do("GET", pathA, tok, nil).code)
+	writeTok, _, err := e.store.MintUserToken(context.Background(), e.tenantA, a, []string{"upload"}, time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, e.do("GET", pathA, readTok, nil).code)
+	assert.Equal(t, http.StatusForbidden, e.do("GET", pathA, writeTok, nil).code)
+	assert.Equal(t, http.StatusForbidden, e.do("POST", pathA, readTok, `{"kind":"other","start_at":"2026-03-02"}`).code)
+	assert.Equal(t, http.StatusNotFound, e.do("GET", pathMate, readTok, nil).code)
+	assert.Equal(t, http.StatusNotFound, e.do("POST", pathMate, writeTok, `{"kind":"other","start_at":"2026-03-02"}`).code)
+	c := e.do("POST", pathA, writeTok, `{"kind":"other","start_at":"2026-03-02"}`)
+	require.Equal(t, http.StatusCreated, c.code, string(c.body))
+	var mine tagJSON
+	c.json(t, &mine)
+	assert.Equal(t, http.StatusOK, e.do("PATCH", pathA+"/"+mine.ID.String(), writeTok, `{"label":"x"}`).code)
+	assert.Equal(t, http.StatusNoContent, e.do("DELETE", pathA+"/"+mine.ID.String(), writeTok, nil).code)
 	assert.Equal(t, http.StatusUnauthorized, e.do("GET", pathA, "", nil).code)
 
 	// A user being deleted has no tags to read or write.
