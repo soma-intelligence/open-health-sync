@@ -187,6 +187,9 @@ internal val coverageCases: List<Pair<Record, String>> = run {
     )
 }
 
+/** The types the server maps and this SDK does not read yet. A type leaves this set when the SDK reads it. */
+private val serverOnlyTypes = setOf("LeanBodyMass", "BoneMass", "BodyWaterMass")
+
 class HealthConnectLinesTest {
     private val fixtureLines = fixtureText().lines().filter { it.isNotBlank() }.map(::parse)
 
@@ -210,8 +213,8 @@ class HealthConnectLinesTest {
             }
             val id = line.getValue("metadata").jsonObject.getValue("id").jsonPrimitive.content
             if (HealthConnectRecordType.fromWireName(type) == null) {
-                // The fixture's line of a type the server does not store (Vo2Max).
-                assertEquals("Vo2Max", type)
+                // The fixture's line of a type the server does not store (Vo2Max), or of one this SDK does not read yet.
+                assertTrue(type == "Vo2Max" || type in serverOnlyTypes, type)
                 continue
             }
             val record = assertNotNull(fixtureRecords[id], "no record for fixture line $id")
@@ -252,6 +255,7 @@ class HealthConnectLinesTest {
         }
         Regex("r\\.RecordType == \"(\\w+)\"").findAll(mapper).forEach { server += it.groupValues[1] }
         assertTrue(server.remove("Deletion"), "the server no longer takes Deletion lines")
+        for (type in serverOnlyTypes) assertTrue(server.remove(type), "the server no longer takes $type lines")
         assertEquals(server.sorted(), HealthConnectRecordType.entries.map { it.wireName }.sorted())
         // The mass fields of a Nutrition line, each sent as <field>Grams.
         val masses = mapper.substringAfter("var nutritionMasses = map[string]string{").substringBefore("\n}")
