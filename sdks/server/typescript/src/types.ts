@@ -1811,13 +1811,17 @@ export interface LabResult {
   source_code: string | null;
   source_system: string | null;
   display: string | null;
+  /** The key of the catalog analyte of the LOINC code (`cholesterol_total`); null for a code outside the catalog and for a source's own code (docs/labs.md). */
+  analyte: string | null;
+  /** The display name of that analyte. */
+  analyte_name: string | null;
   value: number | null;
   unit: string | null;
   comparator: string | null;
   value_string: string | null;
   value_code: string | null;
   value_system: string | null;
-  /** The value in `normalized_unit`, only for the analytes and units of the normalization table (docs/labs.md). */
+  /** The value in `normalized_unit`, only for the analytes and units of the catalog (docs/labs.md). A result stored before the catalog grew has it computed on read. */
   normalized_value: number | null;
   normalized_unit: string | null;
   reference_low: number | null;

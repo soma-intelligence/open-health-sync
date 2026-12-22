@@ -1801,13 +1801,17 @@ class LabResult(TypedDict):
     source_code: Optional[str]
     source_system: Optional[str]
     display: Optional[str]
+    # The key of the catalog analyte of the LOINC code (`cholesterol_total`); null for a code outside the catalog and for a source's own code (docs/labs.md).
+    analyte: Optional[str]
+    # The display name of that analyte.
+    analyte_name: Optional[str]
     value: Optional[float]
     unit: Optional[str]
     comparator: Optional[str]
     value_string: Optional[str]
     value_code: Optional[str]
     value_system: Optional[str]
-    # The value in `normalized_unit`, only for the analytes and units of the normalization table (docs/labs.md).
+    # The value in `normalized_unit`, only for the analytes and units of the catalog (docs/labs.md). A result stored before the catalog grew has it computed on read.
     normalized_value: Optional[float]
     normalized_unit: Optional[str]
     reference_low: Optional[float]

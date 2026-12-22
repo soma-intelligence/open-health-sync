@@ -4,6 +4,7 @@ package export
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -189,4 +190,50 @@ func TestParquetEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, f.NumRows())
 	assert.Len(t, f.Schema().Fields(), 19)
+}
+
+// The analyte and its name are two columns of the labs export, with a value
+// for a result of the catalog and an empty cell (null in Parquet) for the rest.
+func TestLabAnalyteColumns(t *testing.T) {
+	prov := read.Provenance{Provider: "labs", IngestedAt: ingested}
+	recs := []read.LabResult{
+		{ID: 1, Code: "lab:loinc:1884-6", Analyte: ptr("apob"), AnalyteName: ptr("Apolipoprotein B"), Status: "final", CollectedAt: t0, ExternalID: "a", Provenance: prov},
+		{ID: 2, Code: "lab:local:COMMENT", Status: "final", CollectedAt: t0, ExternalID: "b", Provenance: prov},
+	}
+
+	rows, err := csv.NewReader(bytes.NewReader(write(t, CSV, recs))).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	col := map[string]int{}
+	for i, h := range rows[0] {
+		col[h] = i
+	}
+	require.Contains(t, col, "analyte")
+	require.Contains(t, col, "analyte_name")
+	assert.Equal(t, col["analyte"]+1, col["analyte_name"])
+	assert.Equal(t, "apob", rows[1][col["analyte"]])
+	assert.Equal(t, "Apolipoprotein B", rows[1][col["analyte_name"]])
+	assert.Equal(t, "", rows[2][col["analyte"]])
+	assert.Equal(t, "", rows[2][col["analyte_name"]])
+
+	raw := write(t, Parquet, recs)
+	f, err := parquet.OpenFile(bytes.NewReader(raw), int64(len(raw)))
+	require.NoError(t, err)
+	optional := map[string]bool{}
+	for _, fl := range f.Schema().Fields() {
+		optional[fl.Name()] = fl.Optional()
+	}
+	assert.True(t, optional["analyte"])
+	assert.True(t, optional["analyte_name"])
+	r := parquet.NewReader(bytes.NewReader(raw))
+	var got []map[string]any
+	for range 2 {
+		row := map[string]any{}
+		require.NoError(t, r.Read(&row))
+		got = append(got, row)
+	}
+	assert.Equal(t, "apob", got[0]["analyte"])
+	assert.Equal(t, "Apolipoprotein B", got[0]["analyte_name"])
+	assert.Nil(t, got[1]["analyte"])
+	assert.Nil(t, got[1]["analyte_name"])
 }

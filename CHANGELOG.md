@@ -20,6 +20,13 @@ release may change the API, the configuration or the database schema.
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
+- Lab results know 90 analytes ([labs.md](docs/labs.md#unit-normalization)): a catalog of keys, display names,
+  LOINC codes and canonical units. Each lab result gains `analyte` and `analyte_name` (null for a code outside the
+  catalog and for a source's own code), also in the `labs` CSV and Parquet exports and in the SDKs. Results stored
+  before the catalog have `normalized_value` and `normalized_unit` computed when they are read, from the value and
+  unit as sent; a stored value is returned as stored. `GET /v1/users/{id}/labs` and the MCP tool `get_lab_results`
+  take `analyte=<key>` (`analyte=cholesterol_total` finds every LOINC code of the analyte); an unknown key is a 400.
+  FHIR output does not change.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

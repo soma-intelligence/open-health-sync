@@ -244,6 +244,10 @@ a normalized value. Units match exactly, case included (`mmol/L`, not `mmol/l`).
 | `ck` | Creatine kinase | 2157-6 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
 | `ldh` | LDH | 2532-0, 14804-9 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
 
+A result stored before the catalog grew has no stored normalized value: it is computed when
+the result is read, from the value and unit as sent, so old and new results compare. A stored
+value is returned as stored.
+
 A value already in the canonical unit is copied. A pair that is not in the table is not
 converted: triglycerides in mmol/L stay as sent, because their molar mass depends on the fatty
 acids, and so do insulin in pmol/L and lipoprotein(a) mass in nmol/L. The catalog holds no
@@ -253,9 +257,12 @@ they are never converted.
 ## Reading them back
 
 - `GET /v1/users/{id}/labs` (`data:read`): one result per `id`, by collection time, in keyset
-  pages. Filters: `code` (a LOINC code, or the source's own code), `report` (a report id) and
-  the collection time, `start` and `end`. Each result carries its
-  report id, both codes, the value as sent, the normalized value, the range, the flag,
+  pages. Filters: `code` (a LOINC code, or the source's own code), `analyte` (the key of a catalog
+  analyte, such as `apob`: the results of any of its LOINC codes, so `analyte=cholesterol_total`
+  finds 2093-3 and 14647-2; an unknown key is a 400; with `code`, both apply), `report` (a
+  report id) and the collection time, `start` and `end`. Each result carries its
+  report id, both codes, `analyte` and `analyte_name` (null for a code outside the catalog and
+  for a source's own code), the value as sent, the normalized value, the range, the flag,
   `critical` (true for `HH`, `LL`, `AA`), the status, the times, the lab, the orderer and the
   provenance (`provider` and `source` are `labs`).
 - `GET /v1/users/{id}/labs/reports/{report_id}`: one report with its results. Its panel code,
