@@ -456,6 +456,9 @@ release may change the API, the configuration or the database schema.
   does not answer is now put off for a minute, as often as it takes, without using up an attempt; it ends
   as `deferred` in `ohs_job_duration_seconds`. An object that cannot be read from a store that answers
   still parks its job after five attempts.
+- The ids of new samples follow the order of the upload. Next to a large stored history the database could hand
+  them out in another order, so the same upload gave another order of the samples that share a start time in
+  lists, exports and FHIR pages.
 - The TypeScript and Python server SDKs give the `Retry-After` of an error answer, which they dropped:
   `retryAfterSeconds` and `retry_after_seconds` on `OhsError`.
 - React Native SDK: a request with no whole answer after 60 s fails with `OhsTimeoutError`, and an upload
