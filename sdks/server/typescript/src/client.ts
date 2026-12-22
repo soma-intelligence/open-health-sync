@@ -9,6 +9,7 @@ import type {
   AdminProcesses,
   AdminSettings,
   AdminSettingsPatch,
+  AppRecordPage,
   AuditEvent,
   CategorySample,
   CategorySamplePage,
@@ -82,6 +83,8 @@ import type {
   OMHDataPointPage,
   Pipeline,
   Problem,
+  PushAppRecordsRequest,
+  PushAppRecordsResponse,
   PutSourcePrioritiesRequest,
   RRInterval,
   RRIntervalPage,
@@ -578,6 +581,18 @@ export interface ListTimeTagsParams {
   end?: string;
   /** The next_cursor of the previous page. */
   cursor?: string;
+  limit?: number;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.listAppRecords}. */
+export interface ListAppRecordsParams {
+  /**
+   * The `next_after` of the last read. Absent, the list starts at the first record. A
+   * revision past the last one of the collection is a 400.
+   */
+  after?: number;
+  /** True on every page of a read that began at the start, which never answers 410. */
+  resync?: boolean;
   limit?: number;
 }
 
@@ -2495,6 +2510,71 @@ export class OpenHealthSync {
       method: "DELETE",
       path: `/v1/users/${encode(userId)}/tags/${encode(tagId)}`,
       expect: "none",
+      options,
+    });
+  }
+
+  /**
+   * Write app records from a device.
+   *
+   * `POST /v1/users/{id}/app-records/{collection}`
+   *
+   * An app record is a JSON document the app keeps for the user, in step between the
+   * user's devices (docs/app-records.md). The server stores it and computes nothing from it.
+   *
+   * Each change names the revision the device last saw (`base_revision`; absent, null or 0
+   * for a record it has never seen) and gets its own outcome, in the order sent:
+   *
+   * - `applied`: the change was written, or the record already was what it asks for.
+   *   `revision` is the record's revision.
+   * - `conflict`: another device wrote first. `record` is what the server holds; at
+   *   revision 0 and `deleted` when it holds no such record.
+   * - `rejected`: the document cannot be stored; `reason` says why. The other changes go on.
+   *
+   * Sending a push again is safe: a change that landed is answered `applied`. Documents are
+   * health data: never logged, never quoted in an error.
+   */
+  pushAppRecords(
+    userId: string,
+    collection: string,
+    body: PushAppRecordsRequest,
+    options?: RequestOptions,
+  ): Promise<PushAppRecordsResponse> {
+    return this.#request<PushAppRecordsResponse>({
+      method: "POST",
+      path: `/v1/users/${encode(userId)}/app-records/${encode(collection)}`,
+      json: body,
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * App records changed after a revision.
+   *
+   * `GET /v1/users/{id}/app-records/{collection}`
+   *
+   * By `revision`, deleted records included. A device keeps `next_after` and passes it as
+   * `after` the next time, so it reads only what changed. A deleted record is listed for 90
+   * days; a device whose `after` is older than the deletions it missed gets a 410 and reads
+   * the collection again from its start with `resync=true`, then drops the records it holds
+   * that were not listed.
+   */
+  listAppRecords(
+    userId: string,
+    collection: string,
+    params: ListAppRecordsParams = {},
+    options?: RequestOptions,
+  ): Promise<AppRecordPage> {
+    return this.#request<AppRecordPage>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/app-records/${encode(collection)}`,
+      query: {
+        after: params.after,
+        resync: params.resync,
+        limit: params.limit,
+      },
+      expect: "json",
       options,
     });
   }

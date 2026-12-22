@@ -281,6 +281,7 @@ func (s *server) handler() http.Handler {
 	s.mountDeletion(mux)
 	s.mountReads(mux)
 	s.mountTags(mux)
+	s.mountAppRecords(mux)
 	s.mountSelfReports(mux)
 	s.mountLabs(mux)
 	s.mountSourcePriorities(mux)

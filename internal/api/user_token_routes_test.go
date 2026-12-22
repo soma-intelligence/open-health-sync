@@ -41,6 +41,8 @@ var userTokenRoutes = map[string]auth.Scope{
 	"POST /v1/users/{id}/tags":                       auth.UserUpload,
 	"PATCH /v1/users/{id}/tags/{tag_id}":             auth.UserUpload,
 	"DELETE /v1/users/{id}/tags/{tag_id}":            auth.UserUpload,
+	"GET /v1/users/{id}/app-records/{collection}":    auth.UserRead,
+	"POST /v1/users/{id}/app-records/{collection}":   auth.UserUpload,
 }
 
 // A user token reaches its own user only, on every one of these routes:

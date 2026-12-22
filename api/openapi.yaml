@@ -88,6 +88,7 @@ tags:
   - name: consent
   - name: read
   - name: tags
+  - name: app-records
   - name: self-reports
   - name: labs
   - name: shares
@@ -2094,6 +2095,97 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/app-records/{collection}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+      - name: collection
+        in: path
+        required: true
+        description: |
+          A collection the app names, for example `journal`. Its first record creates it.
+          Another shape is a 400.
+        schema: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
+    post:
+      tags: [app-records]
+      operationId: pushAppRecords
+      x-required-scope: "data:write"
+      summary: Write app records from a device
+      description: |
+        An app record is a JSON document the app keeps for the user, in step between the
+        user's devices (docs/app-records.md). The server stores it and computes nothing from it.
+
+        Each change names the revision the device last saw (`base_revision`; absent, null or 0
+        for a record it has never seen) and gets its own outcome, in the order sent:
+
+        - `applied`: the change was written, or the record already was what it asks for.
+          `revision` is the record's revision.
+        - `conflict`: another device wrote first. `record` is what the server holds; at
+          revision 0 and `deleted` when it holds no such record.
+        - `rejected`: the document cannot be stored; `reason` says why. The other changes go on.
+
+        Sending a push again is safe: a change that landed is answered `applied`. Documents are
+        health data: never logged, never quoted in an error.
+      security:
+        - tenantKey: []
+        - userToken: [upload]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushAppRecordsRequest" }
+      responses:
+        "200":
+          description: One outcome per change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushAppRecordsResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+    get:
+      tags: [app-records]
+      operationId: listAppRecords
+      x-required-scope: "data:read"
+      summary: App records changed after a revision
+      description: |
+        By `revision`, deleted records included. A device keeps `next_after` and passes it as
+        `after` the next time, so it reads only what changed. A deleted record is listed for 90
+        days; a device whose `after` is older than the deletions it missed gets a 410 and reads
+        the collection again from its start with `resync=true`, then drops the records it holds
+        that were not listed.
+      security:
+        - tenantKey: []
+        - userToken: [read]
+      parameters:
+        - name: after
+          in: query
+          description: |
+            The `next_after` of the last read. Absent, the list starts at the first record. A
+            revision past the last one of the collection is a 400.
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: resync
+          in: query
+          description: True on every page of a read that began at the start, which never answers 410.
+          schema: { type: boolean, default: false }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page. A page of large documents ends before `limit`; `has_more` tells.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppRecordPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410":
+          description: Deletions after this revision are no longer listed.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 
   /v1/users/{id}/self-reports:
     parameters:
@@ -8035,6 +8127,82 @@ components:
           description: Who recorded the tag; `user` unless the creator named itself.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    AppRecordChange:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id: { type: string, format: uuid, description: "Chosen by the app, unique within the user's collection." }
+        base_revision:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+          description: The revision the device last saw; absent, null or 0 for a record it has never seen.
+        deleted: { type: boolean, default: false }
+        payload:
+          type: [object, "null"]
+          additionalProperties: true
+          description: |
+            The document, whole: at most 128 KiB, 64 levels deep. Required unless `deleted`,
+            which ignores it.
+
+    PushAppRecordsRequest:
+      type: object
+      additionalProperties: false
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: "#/components/schemas/AppRecordChange" }
+
+    AppRecord:
+      type: object
+      required: [id, revision, deleted, payload, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        revision:
+          type: integer
+          format: int64
+          description: Grows with every write of the collection.
+        deleted: { type: boolean }
+        payload:
+          type: [object, "null"]
+          additionalProperties: true
+          description: The document; null on a deleted record.
+        updated_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null in a conflict on a record the server does not hold, or wrote in the same push.
+
+    AppRecordOutcome:
+      type: object
+      required: [id, outcome]
+      properties:
+        id: { type: string, format: uuid }
+        outcome: { type: string, enum: [applied, conflict, rejected] }
+        revision: { type: integer, format: int64, description: "On `applied`." }
+        record: { $ref: "#/components/schemas/AppRecord" }
+        reason: { type: string, description: "On `rejected`: the rule the document breaks, never its content." }
+
+    PushAppRecordsResponse:
+      type: object
+      required: [outcomes]
+      properties:
+        outcomes: { type: array, items: { $ref: "#/components/schemas/AppRecordOutcome" } }
+
+    AppRecordPage:
+      type: object
+      required: [data, next_after, has_more]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/AppRecord" } }
+        next_after:
+          type: integer
+          format: int64
+          description: Pass it as `after` on the next read, whether or not `has_more`.
+        has_more: { type: boolean }
 
     SelfReportKind:
       type: string

@@ -59,27 +59,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // decodeJSON reads a JSON object body into v. An empty body leaves v as is
 // when allowEmpty. It writes the problem and returns false on failure.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any, allowEmpty bool) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBody))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		problem(w, http.StatusRequestEntityTooLarge, "the request body is too large")
-		return false
-	} else if err != nil {
-		badRequest(w, "the request body could not be read")
-		return false
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	err = dec.Decode(v)
-	if errors.Is(err, io.EOF) && allowEmpty {
-		return true
-	}
-	if err != nil {
-		badRequest(w, "the request body is not valid JSON for this endpoint: "+jsonErrDetail(err))
-		return false
-	}
-	if dec.More() {
-		badRequest(w, "the request body holds more than one JSON value")
+	body, ok := decodeBody(w, r, v, allowEmpty)
+	if !ok {
 		return false
 	}
 	// Go's decoder already turns invalid UTF-8 into U+FFFD; a \u0000 escape
@@ -93,6 +74,35 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any, allowEmpty bool) 
 		return false
 	}
 	return true
+}
+
+// decodeBody is decodeJSON for a body whose strings the caller checks for
+// NUL characters itself. It returns the body as it came.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any, allowEmpty bool) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		problem(w, http.StatusRequestEntityTooLarge, "the request body is too large")
+		return nil, false
+	} else if err != nil {
+		badRequest(w, "the request body could not be read")
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	err = dec.Decode(v)
+	if errors.Is(err, io.EOF) && allowEmpty {
+		return body, true
+	}
+	if err != nil {
+		badRequest(w, "the request body is not valid JSON for this endpoint: "+jsonErrDetail(err))
+		return nil, false
+	}
+	if dec.More() {
+		badRequest(w, "the request body holds more than one JSON value")
+		return nil, false
+	}
+	return body, true
 }
 
 // nulFree scans a JSON value Decode already accepted and reports false with

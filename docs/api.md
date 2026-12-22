@@ -16,8 +16,8 @@ Every call carries `Authorization: Bearer <secret>`.
 
 | Secret | Looks like | Used by | Calls |
 |---|---|---|---|
-| Tenant API key | `ohs_sk_` + 43 characters | your server | tenant routes: users, tokens, connections, reads, time tags, self reports, share links |
-| User token | `ohs_ut_` + 43 characters | one end user's app | its own user only: uploads, self reports, lab results and writing time tags (`upload`); the data lists, time tags, lab results, MCP, the event stream and the user archive (`read`) |
+| Tenant API key | `ohs_sk_` + 43 characters | your server | tenant routes: users, tokens, connections, reads, time tags, app records, self reports, share links |
+| User token | `ohs_ut_` + 43 characters | one end user's app | its own user only: uploads, self reports, lab results and writing time tags and app records (`upload`); the data lists, time tags, app records, lab results, MCP, the event stream and the user archive (`read`) |
 
 The first key comes from `ohs admin tenant create --name <name>` (or `OHS_BOOTSTRAP_TENANT`,
 which logs a key once on first start, or the browser [first-run setup](setup.md)). Both secrets are stored as SHA-256 hashes: a lost one
@@ -78,8 +78,8 @@ From a shell: `ohs admin key create --tenant <id> --scopes users:read,data:read`
 | `users:read` | `GET /v1/users`, `GET /v1/users/{id}`, the user's consents and their history |
 | `users:write` | `POST /v1/users`, `PATCH /v1/users/{id}`, `PUT` and `DELETE /v1/users/{id}/consents/{provider}` |
 | `tokens:write` | Minting and revoking user tokens (`/v1/users/{id}/tokens`) |
-| `data:read` | Every read of health data: the lists, statistics, coverage, ECG, time tags, source priorities, FHIR, Open mHealth, `/mcp`, and one user's event stream (`GET /v1/users/{id}/events/stream`) |
-| `data:write` | Uploads (`/v1/ingest/...` with a user token), self reports, creating, changing and deleting time tags, `PUT /v1/users/{id}/source-priorities` |
+| `data:read` | Every read of health data: the lists, statistics, coverage, ECG, time tags, app records, source priorities, FHIR, Open mHealth, `/mcp`, and one user's event stream (`GET /v1/users/{id}/events/stream`) |
+| `data:write` | Uploads (`/v1/ingest/...` with a user token), self reports, creating, changing and deleting time tags, writing app records, `PUT /v1/users/{id}/source-priorities` |
 | `data:delete` | `DELETE /v1/users/{id}`, `DELETE /v1/users/{id}/data/{provider}`, `GET /v1/deletions/{job_id}` |
 | `connections:read` | A user's connections, freshness and sync runs, and the tenant's pipeline (`GET /v1/pipeline...`) |
 | `connections:write` | Starting, deleting and syncing a connection, connect sessions, retrying sync runs and processing jobs |
@@ -603,6 +603,23 @@ examples: [time-tags.md](time-tags.md).
 curl -s -X POST $OHS/v1/users/$USER_ID/tags -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' -d '{"kind":"illness","label":"Flu","start_at":"2026-03-02"}'
 curl -s "$OHS/v1/users/$USER_ID/tags?start=2026-03-01&end=2026-04-01" -H "Authorization: Bearer $KEY"
+```
+
+## App records
+
+An app record is a JSON document your app keeps for a user (a journal page, a check-in), in a
+collection your app names, kept in step between the user's devices. `POST
+/v1/users/{id}/app-records/{collection}` writes 1 to 200 changes, each on top of the revision the
+device last saw, and answers each one `applied`, `conflict` (with the current record) or `rejected`.
+`GET` on the same path lists what changed `after` a revision, deleted records included. Both take a
+token of the user. The server stores the documents and computes nothing from them. Conflicts,
+cursors and limits: [app-records.md](app-records.md).
+
+```sh
+curl -s -X POST $OHS/v1/users/$USER_ID/app-records/journal -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"changes":[{"id":"5b0c1f0e-2a53-4b1e-9b52-0d3e5a0c7b11","payload":{"note":"Slept well"}}]}'
+curl -s "$OHS/v1/users/$USER_ID/app-records/journal?after=0" -H "Authorization: Bearer $KEY"
 ```
 
 ## Self reports
