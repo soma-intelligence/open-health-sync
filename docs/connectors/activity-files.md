@@ -87,7 +87,8 @@ and a Strava archive often do), sends parts the server answers as duplicates. Th
 one file per upload slot in memory whatever the size of the export; a zip inside a zip is copied
 to a temporary file, removed once read.
 
-The command prints counts and format names only, never a file name (a Garmin export names its
+The command prints counts (files, workouts, route points, and heart rate, power and cadence
+samples) and format names only, never a file name (a Garmin export names its
 files after the account's email address), a value or the token. A file the server refuses is
 counted under its reason and the run goes on; the command then exits with an error.
 
