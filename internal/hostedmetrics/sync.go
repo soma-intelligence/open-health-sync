@@ -50,6 +50,9 @@ var demoRefs = func() (refs []string) {
 }()
 
 // The parts of the statements below. $1 is demoRefs, $2 sandboxSlug.
+//
+// OFFSET 0 makes PostgreSQL look up a key by its own index. Left to choose, it
+// reads all rows of the user for each key: minutes for one with 20,000 objects.
 const (
 	// objects are the raw objects o with their end user u, and the pull job j
 	// of those that a pull stored: only they have captured_at.
@@ -62,21 +65,26 @@ const (
 	// than its external_ref.
 	live = `o.provider <> $2 AND NOT o.imported AND coalesce(u.external_ref, '') <> ALL ($1)`
 
-	// storedAt is when a write first stored records of o, by the log of the
-	// ETL, or NULL. Deletions are no records, nor are the daily summaries
-	// they made the ETL compute again.
-	storedAt = `(SELECT min(w.at) FROM (
-			SELECT l.created_at AS at FROM ohs_sync.sync_log l
-			WHERE l.tenant_id = o.tenant_id AND l.user_id = o.user_id AND l.raw_key = o.key AND l.stage = 'etl'
+	// etlLog and etlJobs are what the ETL logged about o, and its jobs.
+	etlLog = `(SELECT * FROM ohs_sync.sync_log WHERE raw_key = o.key AND stage = 'etl' OFFSET 0) l
+			WHERE l.tenant_id = o.tenant_id AND l.user_id = o.user_id`
+	etlJobs = `(SELECT * FROM ohs_sync.etl_jobs WHERE key = o.key OFFSET 0) e
+			WHERE e.tenant_id = o.tenant_id AND e.user_id = o.user_id`
+
+	// stored gives at, when a write first stored records of o, or NULL.
+	// Deletions are no records, nor are the daily summaries they made the ETL
+	// compute again.
+	stored = `CROSS JOIN LATERAL (SELECT min(w.at) AS at FROM (
+			SELECT l.created_at AS at FROM ` + etlLog + `
 			GROUP BY l.created_at
 			HAVING coalesce(sum(l.records_written) FILTER (WHERE l.metric_type = 'all'), 0) >
 				CASE WHEN bool_or(l.metric_type = 'deleted_records' AND l.records_written > 0)
-				THEN sum(l.records_written) FILTER (WHERE l.metric_type IN ('deleted_records', 'daily_summaries')) ELSE 0 END) w)`
+				THEN sum(l.records_written) FILTER (WHERE l.metric_type IN ('deleted_records', 'daily_summaries')) ELSE 0 END) w
+		OFFSET 0) stored`
 
 	// unlogged says that neither the log nor the jobs of the ETL know o any
 	// more: both are deleted some time after it was processed.
-	unlogged = `NOT EXISTS (SELECT FROM ohs_sync.sync_log l WHERE l.tenant_id = o.tenant_id AND l.user_id = o.user_id AND l.raw_key = o.key AND l.stage = 'etl')
-		AND NOT EXISTS (SELECT FROM ohs_sync.etl_jobs e WHERE e.tenant_id = o.tenant_id AND e.user_id = o.user_id AND e.key = o.key)`
+	unlogged = `NOT EXISTS (SELECT FROM ` + etlLog + `) AND NOT EXISTS (SELECT FROM ` + etlJobs + `)`
 
 	// since is when collection started.
 	since = `(SELECT since FROM ohs_core.hosted_live_sync_search)`
@@ -100,7 +108,7 @@ const startSearch = `
 const changed = `
 	SELECT DISTINCT l.tenant_id FROM ohs_sync.sync_log l
 	JOIN ohs_core.end_users u ON u.tenant_id = l.tenant_id AND u.id = l.user_id
-	LEFT JOIN ohs_sync.raw_objects o ON o.tenant_id = l.tenant_id AND o.user_id = l.user_id AND o.key = l.raw_key
+	LEFT JOIN LATERAL (SELECT * FROM ohs_sync.raw_objects WHERE key = l.raw_key OFFSET 0) o ON o.tenant_id = l.tenant_id AND o.user_id = l.user_id
 	WHERE l.created_at >= $3 AND l.created_at < $4
 		AND (l.stage = 'etl' AND l.metric_type = 'all' AND l.records_written > 0 OR l.stage = 'pull' AND l.status = 'completed')
 		AND l.provider <> $2 AND o.imported IS NOT TRUE AND coalesce(u.external_ref, '') <> ALL ($1)
@@ -118,12 +126,10 @@ const changed = `
 const markPrior = `
 	INSERT INTO ohs_core.hosted_live_syncs (tenant_id)
 	SELECT $3::uuid WHERE EXISTS (
-		SELECT FROM (
-			SELECT o.tenant_id, o.user_id, o.key, o.created_at, j.finished_at FROM ` + objects + `
-			WHERE u.tenant_id = $3 AND ` + live + ` AND o.batch !~ '^(ahx|mif)-' AND coalesce(j.status, 'done') = 'done' OFFSET 0) o
-		CROSS JOIN LATERAL (SELECT ` + storedAt + ` AS at) stored
-		WHERE CASE WHEN stored.at IS NOT NULL THEN greatest(stored.at, o.finished_at) < ` + since + `
-			ELSE o.created_at < ` + since + ` AND ` + unlogged + ` END)
+		SELECT FROM ` + objects + ` ` + stored + `
+		WHERE u.tenant_id = $3 AND ` + live + ` AND o.batch !~ '^(ahx|mif)-' AND coalesce(j.status, 'done') = 'done'
+			AND CASE WHEN stored.at IS NOT NULL THEN greatest(stored.at, j.finished_at) < ` + since + `
+				ELSE o.created_at < ` + since + ` AND ` + unlogged + ` END)
 	ON CONFLICT DO NOTHING`
 
 // markFirst marks the project $3 as synced and writes the event, once it has a
@@ -132,11 +138,9 @@ const markPrior = `
 // decides between two processes.
 const markFirst = `
 	WITH first AS (
-		SELECT min(greatest(stored.at, o.finished_at)) AS at FROM (
-			SELECT o.tenant_id, o.user_id, o.key, j.finished_at FROM ` + objects + `
-			WHERE u.tenant_id = $3 AND ` + live + ` AND (o.captured_at IS NULL OR j.status = 'done') OFFSET 0) o
-		CROSS JOIN LATERAL (SELECT ` + storedAt + ` AS at) stored
-		WHERE stored.at IS NOT NULL AND greatest(stored.at, o.finished_at) >= ` + since + `
+		SELECT min(greatest(stored.at, j.finished_at)) AS at FROM ` + objects + ` ` + stored + `
+		WHERE u.tenant_id = $3 AND ` + live + ` AND (o.captured_at IS NULL OR j.status = 'done')
+			AND stored.at IS NOT NULL AND greatest(stored.at, j.finished_at) >= ` + since + `
 	), synced AS (
 		INSERT INTO ohs_core.hosted_live_syncs (tenant_id) SELECT $3::uuid FROM first WHERE at IS NOT NULL
 		ON CONFLICT DO NOTHING RETURNING tenant_id)
