@@ -121,7 +121,7 @@ export interface SyncReport {
   /**
    * Types skipped for their read permission. Android: it is not granted. iOS: the app never
    * asked for it; HealthKit does not tell a refusal, so a declined type is not listed. A
-   * native type with no name of its own in `HEALTH_DATA_TYPES` is left out.
+   * native type that no name of `HEALTH_DATA_TYPES` stands for is left out.
    */
   typesWithoutPermission: HealthDataType[];
   /** Android: types read again over a window because their changes token had expired. */

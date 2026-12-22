@@ -355,7 +355,7 @@ never tells an app whether read access was granted. A declined type just returns
 | `deletionsPendingByType` | Deletions kept until the server says it applies them | Empty |
 | `skippedRecords` | Samples the server does not store | Records without an id or a finite value |
 | `partsPending`, `partsDropped`, `uploadError` | 0, 0, null: there is no queue | The [offline queue](kotlin.md#offline-queue-and-retries) |
-| `typesWithoutPermission` | Types the app never asked for (HealthKit does not tell a refusal). A HealthKit type with no `HealthDataType` of its own is skipped too, but not listed | Types whose permission is not granted |
+| `typesWithoutPermission` | Types the app never asked for (HealthKit does not tell a refusal). `nutrition` is listed when one of its types was skipped. A HealthKit type that only `healthKitQuantities` or `healthKitCategories` covers is skipped too, but not listed | Types whose permission is not granted |
 | `expiredTokenTypes` | Empty: anchors do not expire | Types read again over a window |
 | `unsupportedTypes` | The types asked for that the platform does not have | Same |
 

@@ -88,6 +88,21 @@ void main() {
       ),
       {HealthDataType.bloodPressure},
     );
+    // A dietary type is a member of the nutrition group.
+    expect(
+      HealthDataType.fromNative(
+        HealthPlatform.healthKit,
+        'HKQuantityTypeIdentifierDietaryProtein',
+      ),
+      {HealthDataType.nutrition},
+    );
+    expect(
+      HealthDataType.fromNative(
+        HealthPlatform.healthKit,
+        'HKQuantityTypeIdentifierDietaryWater',
+      ),
+      {HealthDataType.nutrition, HealthDataType.hydration},
+    );
     expect(
       HealthDataType.fromNative(HealthPlatform.healthConnect, 'Unknown'),
       isEmpty,

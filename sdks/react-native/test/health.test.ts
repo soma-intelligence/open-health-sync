@@ -82,6 +82,17 @@ describe("health data types", () => {
     assert.deepEqual(dataTypesOfNativeName("HKQuantityTypeIdentifierBloodPressureDiastolic", "ios"), ["bloodPressure"]);
     assert.deepEqual(dataTypesOfNativeName("Vo2Max", "android"), []);
   });
+
+  it("maps a member of an iOS group back to the group's data type", () => {
+    assert.deepEqual(dataTypesOfNativeName("HKWorkoutTypeIdentifier", "ios"), ["workouts"]);
+    assert.deepEqual(dataTypesOfNativeName("HKWorkoutRouteTypeIdentifier", "ios"), ["workouts"]);
+    assert.deepEqual(dataTypesOfNativeName("HKDataTypeIdentifierElectrocardiogram", "ios"), ["heartRhythm"]);
+    assert.deepEqual(dataTypesOfNativeName("HKDataTypeIdentifierHeartbeatSeries", "ios"), ["heartRhythm"]);
+    assert.deepEqual(dataTypesOfNativeName("HKQuantityTypeIdentifierDietaryProtein", "ios"), ["nutrition"]);
+    // Water has a name of its own and is one of the dietary quantities.
+    assert.deepEqual(dataTypesOfNativeName("HKQuantityTypeIdentifierDietaryWater", "ios"), ["nutrition", "hydration"]);
+    assert.deepEqual(dataTypesOfNativeName("HKWorkoutTypeIdentifier", "android"), []);
+  });
 });
 
 describe("healthSync without the native module", () => {
@@ -249,7 +260,7 @@ describe("sync", () => {
         linesByType: { [HR]: 12 },
         deletionsPendingByType: { [HR]: 1 },
         // Never asked for; a HealthKit type this package has no word for is left out.
-        typesWithoutPermission: ["HKQuantityTypeIdentifierVO2Max", "HKCategoryTypeIdentifierAcne"],
+        typesWithoutPermission: ["HKQuantityTypeIdentifierVO2Max", "HKCategoryTypeIdentifierAcne", "HKWorkoutTypeIdentifier"],
         unavailableTypes: ["HKDataTypeStateOfMind"],
         uploadError: null,
       }),
@@ -260,7 +271,7 @@ describe("sync", () => {
     assert.equal(report.platform, "ios");
     assert.deepEqual(report.linesByType, { [HR]: 12 });
     assert.deepEqual(report.deletionsPendingByType, { [HR]: 1 });
-    assert.deepEqual(report.typesWithoutPermission, ["vo2Max"]);
+    assert.deepEqual(report.typesWithoutPermission, ["vo2Max", "workouts"]);
     assert.deepEqual(report.unavailableTypes, ["HKDataTypeStateOfMind"]);
     assert.equal(report.partsPending, 0);
     assert.equal(report.uploadError, null);

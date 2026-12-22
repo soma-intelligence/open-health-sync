@@ -456,7 +456,7 @@ nothing.
 | `linesByType`, `deletionsByType` | Counts by the platform's own type name (`HKQuantityTypeIdentifierHeartRate`, `HeartRate`) |
 | `deletionsPendingByType` | iOS: deletions kept until the server says it applies them |
 | `skippedRecords` | Records the server would not store as they are |
-| `typesWithoutPermission` | Types skipped for their permission. Android: not granted. iOS: never asked for (HealthKit does not tell a refusal). A HealthKit type with no name of its own in the [table](#data-types) is skipped too, but not listed |
+| `typesWithoutPermission` | Types skipped for their permission. Android: not granted. iOS: never asked for (HealthKit does not tell a refusal). `workouts`, `nutrition` and `heartRhythm` are listed when one of their types was skipped. A HealthKit type that no name of the [table](#data-types) stands for is skipped too, but not listed |
 | `expiredChangesTokenTypes` | Android: types read again over a window after a long gap |
 | `pendingTypes` | iOS: type identifiers not synced because an upload failed before their turn |
 | `unavailableTypes` | Requested types this OS version does not have |

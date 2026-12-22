@@ -172,8 +172,9 @@ class SyncReport {
 
   /// Types not read for their read permission. Android: it is not granted.
   /// iOS: the app never asked for it; HealthKit does not tell a refusal, so a
-  /// declined type is not listed. A native type with no [HealthDataType] of
-  /// its own is left out.
+  /// declined type is not listed. A native type that only
+  /// [HealthDataType.healthKitQuantities] or
+  /// [HealthDataType.healthKitCategories] covers is left out.
   final Set<HealthDataType> typesWithoutPermission;
 
   /// Android: types whose changes token had expired and that were read again
