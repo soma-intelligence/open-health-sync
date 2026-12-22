@@ -216,6 +216,41 @@ func TestColumnsScanClearAndSealedRows(t *testing.T) {
 	assert.Equal(t, 60.0, r.value)
 }
 
+// ScanLater reads a sealed row without opening it: the clear columns are
+// there at once, so a caller can leave the row out, and the failure to open
+// is that of the second step alone.
+func TestColumnsScanLaterOpensOnDemand(t *testing.T) {
+	ctx := context.Background()
+	uv := testUserVault(t)
+	sel := Select("quantity_samples", `id, value, unit`)
+	at := time.Date(2026, 9, 24, 8, 0, 0, 0, time.UTC)
+	tab := Schema["quantity_samples"]
+	id, err := RowIdentity(tab, func(c string) any { return map[string]any{"content_hash": "hash", "start_date": at}[c] })
+	require.NoError(t, err)
+	blob, err := uv.SealRow(tab, id, []any{72.5, nil, nil, nil, nil, nil, nil, nil})
+	require.NoError(t, err)
+
+	var rowID, extra int64
+	var value float64
+	var unit *string
+	row := fakeRow{int64(1), nil, "bpm", "hash", at, blob, int64(42)}
+	open, err := sel.ScanLater(ReaderOf(uv), row, []any{&rowID, &value, &unit}, &extra)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rowID)
+	assert.Equal(t, "bpm", *unit)
+	assert.Equal(t, int64(42), extra)
+	assert.Zero(t, value, "not opened yet")
+	require.NoError(t, open(ctx))
+	assert.Equal(t, 72.5, value)
+
+	open, err = sel.ScanLater(NewReader(nil, uv.tenant, uv.user), row, []any{&rowID, &value, &unit}, &extra)
+	require.NoError(t, err, "a row nobody opens needs no vault")
+	assert.ErrorIs(t, open(ctx), ErrNoVault)
+
+	_, err = sel.ScanLater(ReaderOf(uv), row, []any{&rowID}, &extra)
+	assert.ErrorContains(t, err, "destinations")
+}
+
 // A table born sealed has no clear value columns: they are selected as NULL.
 func TestSelectSealedOnly(t *testing.T) {
 	sel := SelectSealedOnly("quantity_hourly_sealed", `bucket, provider, n, sum`)

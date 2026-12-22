@@ -25,17 +25,12 @@ const streamBatch = 5000
 // EachSample calls fn with every quantity sample of q (every type, or q.Type),
 // by start date then id, in batches of at most MaxLimit: the records AllSamples
 // returns page by page, for the exports. The merged view is decided in one
-// pass over the stored rows instead of one lookup per record: on second by
-// second data, where every lookup scanned hundreds of rows of the streams
-// around it, a page of 1,000 merged samples took seconds. q takes no cursor
+// pass over the stored rows, which reads each of them once. q takes no cursor
 // or limit.
 //
-// The pass applies the rule of the SQL view (family.covered) to the same
-// rows: a record is left out when a better ranked stream of its metric has a
-// record that matches it. The one difference is a record longer than its
-// metric's longest span, which the paged read compares only with records
-// starting before the end of its page's window plus that span: the pass
-// compares it with every record it reaches.
+// The pass applies the rule of the SQL view (family.covered): a record is
+// left out when a better ranked stream of its metric has a record that
+// matches it.
 func EachSample(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query, fn func([]Sample) error) error {
 	if q.Cursor != "" || q.Limit != 0 {
 		return &QueryError{Msg: "a stream of every sample takes no cursor or limit"}
@@ -330,7 +325,8 @@ func (s *sweep) matches(a *sweepItem, bStart, bEnd int64) bool {
 	return true
 }
 
-// coveredByPast reports whether a record read before a covers it.
+// coveredByPast reports whether a record in the hist of a better ranked
+// class covers a.
 func (s *sweep) coveredByPast(a *sweepItem) bool {
 	r := s.rule(a.cls.metric)
 	for _, c := range s.classes[a.cls.metric] {
@@ -341,7 +337,7 @@ func (s *sweep) coveredByPast(a *sweepItem) bool {
 		from := max(a.start-r.span-r.tol, a.start-r.tol-c.maxLen)
 		h := c.hist[c.first:]
 		i := sort.Search(len(h), func(i int) bool { return h[i].start >= from })
-		for ; i < len(h); i++ {
+		for ; i < len(h) && h[i].start <= a.end+r.tol; i++ {
 			if s.matches(a, h[i].start, h[i].end) {
 				return true
 			}

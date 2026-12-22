@@ -326,6 +326,16 @@ release may change the API, the configuration or the database schema.
   staying silent for the whole run.
 - The console's script and styles are sent gzipped to a browser that takes it: 197 kB instead of
   549 kB on the first load.
+- Lab results are listed on a Postgres whose collation is a language's (`en_US.UTF-8`, the default of
+  many servers). They were stored, but `labs`, the FHIR reads and the exports answered none of them.
+  The database of the shipped compose files was not affected.
+- A page of `samples` in the merged view (the default) no longer looks up a better ranked record once
+  per record it lists. It reads the page as `view=all` does, with the few records around it, and
+  decides in memory with the code of the exports. On 120 days of demo data from six sources, a page of
+  1,000 step counts went from 1.9 s to 19 ms and one of heart rate from 209 ms to 12 ms (medians, on
+  a loaded laptop). The records and the cursors are the same, with one exception: a record longer than
+  its metric allows for (a night long average of a reading) is now compared with every record it
+  spans, as in the exports, not only with those near its page.
 
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
