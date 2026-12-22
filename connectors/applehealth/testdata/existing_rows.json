@@ -1,0 +1,278 @@
+{
+  "abdominal_cramps": {
+    "rows": 4,
+    "sha256": "d5bfaa2306c2e15b0258a430c21d47c9a53efcf10074c6d19f345974b020533b"
+  },
+  "active_energy_burned": {
+    "rows": 4621,
+    "sha256": "c2d95e464569b6ea6f38d2a5f0fda7689b9a105cf2722b095371423ddbb638f9"
+  },
+  "apple_exercise_time": {
+    "rows": 1388,
+    "sha256": "c9158e5f07a492fad4bfd32a5588f1d7bb16d305de76aa6e0e809094818421c0"
+  },
+  "apple_move_time": {
+    "rows": 4,
+    "sha256": "3ba343cb0d222be659842fbaf62db87f1f814fdf941914737a398feb209d6c6b"
+  },
+  "apple_sleeping_wrist_temperature": {
+    "rows": 30,
+    "sha256": "e6e355d808c0dda767c9acebdefabf8c1ca5448e74bbe2c33dff5897e255691b"
+  },
+  "apple_stand_hour": {
+    "rows": 450,
+    "sha256": "2b58261a1969235bd338cf7f540c125db09e84938e61891e5b71f6098755dcf6"
+  },
+  "apple_stand_time": {
+    "rows": 556,
+    "sha256": "f0e70845f48c36ca7936c87baa0dafdfb0ec034630149caecd96207367eb84b0"
+  },
+  "basal_body_temperature": {
+    "rows": 4,
+    "sha256": "c68a9c994278609015cef932a4ae02ad2a6f536ea5d79c7438c3991fdf24f866"
+  },
+  "basal_energy_burned": {
+    "rows": 1438,
+    "sha256": "109b49faa5e4766bd16003f5d7e506f0d750e6fd597edde1b74076dd7ef1f01c"
+  },
+  "bloating": {
+    "rows": 4,
+    "sha256": "db454fb2d97d018da9abcb55c4f8285ee3358f41efc7a807f1416036d2bc496c"
+  },
+  "blood_alcohol_content": {
+    "rows": 5,
+    "sha256": "531653f403a98f211e32bb28313b8aa7efc7965510fd83fb5452a97fed4d7205"
+  },
+  "blood_glucose": {
+    "rows": 10,
+    "sha256": "c53c12fad43c41f1c6088769c3c26f07ce23157f177806c50ad3ac64755b04d5"
+  },
+  "blood_pressure_diastolic": {
+    "rows": 8,
+    "sha256": "e1c1faa5feda2185f836991815df2ee43eab57def1ebf06a2c25643ee1e3d14b"
+  },
+  "blood_pressure_systolic": {
+    "rows": 8,
+    "sha256": "7dbd87735a3654627ad697986d08167f2bc36ef415590fec93a3530af1e94954"
+  },
+  "body_fat_percentage": {
+    "rows": 25,
+    "sha256": "911f2b59d71666ac43b9222323625ee2accba7e42288d191dc01ea2a8be436dd"
+  },
+  "body_mass": {
+    "rows": 25,
+    "sha256": "1fe4c6bc5ac7462f11eb61660b9cae4e61f1400f0a834262bad54a41badd0ba1"
+  },
+  "body_mass_index": {
+    "rows": 25,
+    "sha256": "0aade1bc01127158fe2a25fe8af7d6fdab40c9453602e1f66da54e8b4cdef0ce"
+  },
+  "body_temperature": {
+    "rows": 4,
+    "sha256": "89deb197fbaea9260fa89b59ec549eaf28592c9a363af83f3624ba7940b5f9a1"
+  },
+  "cycling_power": {
+    "rows": 3529,
+    "sha256": "cde552497df258b1098b54976fd3033acea88a5f29510c405858762700fb0d32"
+  },
+  "distance_cycling": {
+    "rows": 3529,
+    "sha256": "6bde0738c3c291a9b2267fc27358dd00ae856c4886b5b330627bf68a90928598"
+  },
+  "distance_downhill_snow_sports": {
+    "rows": 4,
+    "sha256": "b693ea14214366fed3e074b3d7b3b00b13f68cb9c85fef5e997b1153677e6801"
+  },
+  "distance_swimming": {
+    "rows": 105,
+    "sha256": "91ee281b59d46f7b6284a1d02c59fa036674a4d1fdfa0284fadfd8814772c955"
+  },
+  "distance_walking_running": {
+    "rows": 4866,
+    "sha256": "fb07b513d3af04acee79ec5de63ae70f56dc736c24aaef83e2763ddb8c341fab"
+  },
+  "distance_wheelchair": {
+    "rows": 4,
+    "sha256": "6b8c71fdc91ddcc8b16c4910b5619f1a216abcfae708578bfa33e134b6c23cb8"
+  },
+  "electrodermal_activity": {
+    "rows": 4,
+    "sha256": "850ceda43d1fc0bf2f284cbee87cb786c392389e8fb812dbf5ae2a4dc5e39995"
+  },
+  "environmental_audio_exposure": {
+    "rows": 840,
+    "sha256": "dfd01d879bc068ee147bebd83096f0d4fc899c2e4d945996ee53a79fddfc24e0"
+  },
+  "environmental_audio_exposure_event": {
+    "rows": 6,
+    "sha256": "689824b2c33d1fe273a02491819c256bf45114278a896dcf0ce8bd9262f2fd01"
+  },
+  "environmental_sound_reduction": {
+    "rows": 4,
+    "sha256": "56eab7968811e70cb5aa2c9bcaa2caff2237c4ccf19669c1e6549b3842eb9c2f"
+  },
+  "fatigue": {
+    "rows": 5,
+    "sha256": "9fd138a2a5dd4f3bc154818869a9c4a5d2608754349276e035f2c12a5c5083e6"
+  },
+  "flights_climbed": {
+    "rows": 135,
+    "sha256": "8e361c3d4d651d52c6762e0a28f710f2111d281660a2f86e76d2bc64dcabf38a"
+  },
+  "forced_expiratory_volume_1": {
+    "rows": 4,
+    "sha256": "46556f6fee59dd2414ee35bbabf3c9e02554eb05535e02e12b66cb28e5b055d2"
+  },
+  "forced_vital_capacity": {
+    "rows": 4,
+    "sha256": "d99d9e2b59275d85491d2f4597afc8df907bd6ee97391ec747d0ea116778e7a5"
+  },
+  "handwashing_event": {
+    "rows": 120,
+    "sha256": "c8a9e258a2bf1b1d1e4355c637d38b6de83dd3e74b23c0e68a2fae518800dd3f"
+  },
+  "headache": {
+    "rows": 5,
+    "sha256": "475ddc0aa07f12f587c703fa42f8fd8db8281c00494b594ecfd14c5e61007242"
+  },
+  "headphone_audio_exposure": {
+    "rows": 90,
+    "sha256": "2842963e2c19d293a2ed5b72fc805e0ace31669ef0248417317611cbb4b1bdad"
+  },
+  "heart_rate": {
+    "rows": 21666,
+    "sha256": "4d138a2e64a5a7957040e7d3abd12bbd4f9b4454819ad523812007a89aa3cec0"
+  },
+  "height": {
+    "rows": 1,
+    "sha256": "5a2a72f3e8ddf7c7ceb78f1302dc34dfc02dd5fb08c5e1ab12b506174921175a"
+  },
+  "hrv_sdnn": {
+    "rows": 120,
+    "sha256": "ff4d239008c699bb6c4a7799a405ad525105fa26670efb5a2ab723f46c17cf37"
+  },
+  "inhaler_usage": {
+    "rows": 4,
+    "sha256": "fde8b1783c4dd7c8c624268bcfabbd24f9e1bbc4734d48f8e0e255c64f05c813"
+  },
+  "insulin_delivery": {
+    "rows": 5,
+    "sha256": "f89f5c5978de842cf079b34e22409e631a9144b7a1f52224cdc43ffee8c258f9"
+  },
+  "lean_body_mass": {
+    "rows": 25,
+    "sha256": "6e9c3d6bd2e6d71c0e1c19d3e53325e799826f8c0e728189aaceef25ddf7b089"
+  },
+  "lower_back_pain": {
+    "rows": 4,
+    "sha256": "5332fb26cc26eb59af2b3fef658a1c9de88c04cb72eb72a0ae82bc3711e789ff"
+  },
+  "mindful_session": {
+    "rows": 17,
+    "sha256": "3f75ff1ecec4a08993a9dfbbf89b754ed985505d90774cc74f17d47c85f90e1d"
+  },
+  "mood_changes": {
+    "rows": 4,
+    "sha256": "09e47c60a7acb557850bc310ccd66168cd11332cbfcc5db3e61d05f762727df6"
+  },
+  "nausea": {
+    "rows": 4,
+    "sha256": "8d210d6eb2cd666b55e673dc951b6a6421bf42e834905f8074ca293a4c069139"
+  },
+  "nike_fuel": {
+    "rows": 4,
+    "sha256": "9a1bbf3b2234103b11234269cb3e477dd0496ec70a72d2a102c535883d7b606d"
+  },
+  "number_of_alcoholic_beverages": {
+    "rows": 5,
+    "sha256": "b99c27a2501737e2d2aa741631ffdb75650a77b2777f361c6515d6bacae2e3e1"
+  },
+  "number_of_times_fallen": {
+    "rows": 5,
+    "sha256": "741f820bd45622fa3046f3998c23ca5452471e96fdb870df2f2f66af9ecf61a6"
+  },
+  "oxygen_saturation": {
+    "rows": 361,
+    "sha256": "8c229aff34541aa9e53dfa2d9dd7fdd6d338746d1e84c918a6ed870d70674056"
+  },
+  "peak_expiratory_flow_rate": {
+    "rows": 4,
+    "sha256": "4e8a79c01ff052d8359fa52e7a67804b70ddb570e282bede83103aa4c9e11f0c"
+  },
+  "physical_effort": {
+    "rows": 1402,
+    "sha256": "d3e037ea0c7bc9ce1d64c3e35c0910ca56cc54534a07fd83ab070c7f22198ac6"
+  },
+  "push_count": {
+    "rows": 4,
+    "sha256": "26af039740fbefb09f55e0b15119c56dcec037ea6e3ce4bdf19e74c7dc4764be"
+  },
+  "respiratory_rate": {
+    "rows": 3123,
+    "sha256": "944fb07f25a92bd9c76ccf45a8e0c866cbb1f578c7bcda42a2a290354e0a8ebc"
+  },
+  "resting_heart_rate": {
+    "rows": 30,
+    "sha256": "8cf992c3eef11cefd150d25948c611b453d18263dd40d7a570c9666c36d40f2d"
+  },
+  "running_ground_contact_time": {
+    "rows": 1461,
+    "sha256": "b87c4c9ee98944b840c3c205a956b9e68d8b1241fc679e2f03a87720d9e3b9bf"
+  },
+  "running_power": {
+    "rows": 1461,
+    "sha256": "22f183ecd77237ab820bbaa1ffce0bf47323e91b19864ee259baa6437803a5c0"
+  },
+  "running_speed": {
+    "rows": 1461,
+    "sha256": "8f713297a30727aca1fd9987b147198a086c3d4fe8a6b9dcee3dfc0bfd4fd1d0"
+  },
+  "running_stride_length": {
+    "rows": 1461,
+    "sha256": "633b845a2ed3e427401034d67619dbf5ebc2df046157a12cf860f49f05bada27"
+  },
+  "running_vertical_oscillation": {
+    "rows": 1461,
+    "sha256": "1e4eb52cd29cd7c82718de35c69112cfb71fdf2c7ab53adf0df3425df6123474"
+  },
+  "sleep_changes": {
+    "rows": 5,
+    "sha256": "a72fabb8b93e3ce83770f1df5082577aecd575a5a2a94c200285e7a614a9cfa7"
+  },
+  "step_count": {
+    "rows": 4860,
+    "sha256": "d0d8e20480d2f4154a927ed472ef53b8496ffbb2765127324c893c269c7df83c"
+  },
+  "toothbrushing_event": {
+    "rows": 60,
+    "sha256": "10b53afd93b569833cb21e2120d724fb8497ab5b0fb06fa081cb186fc5a0641e"
+  },
+  "underwater_depth": {
+    "rows": 5,
+    "sha256": "b9a35250d1ac7c9ed9d641add3604002f6f5af9d2e227d75c4d70abe766c97e8"
+  },
+  "uv_exposure": {
+    "rows": 4,
+    "sha256": "3ab019d1744461b8f8f7a5caf1bf27e8b5fba7d4373dab72a4811334eb980a77"
+  },
+  "vo2_max": {
+    "rows": 8,
+    "sha256": "30f201c1b9c2f647bfc0cd66562dcc3c4487880acccafdea34483f496b84963e"
+  },
+  "waist_circumference": {
+    "rows": 4,
+    "sha256": "afccb3648232ab2937d80299e70dda6f20636ae38aeb60b1524561beae9b0f5a"
+  },
+  "walking_heart_rate_average": {
+    "rows": 30,
+    "sha256": "4258b9a913a0326b3c67a346c5b1d76f7943a79ac24be558d20cc972889cff25"
+  },
+  "walking_speed": {
+    "rows": 191,
+    "sha256": "5dbc8c5162a97ccf509e94e545947ca571d3746e3854e96164e93ee8cbc1906c"
+  },
+  "water_temperature": {
+    "rows": 4,
+    "sha256": "ee9b8def1ae911905c75c3bfee9c0a90b97ab7b96561d2a34e9d6d24e246c14d"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "active_energy_burned": {
+    "rows": 500,
+    "sha256": "26b7415e31a428afa3130416c727c10cac5d8f6c637aad576d903c37687c46e4"
+  },
+  "basal_metabolic_rate": {
+    "rows": 30,
+    "sha256": "b1e9fb101f459387c5ef9b970d2dbf163ff53783d7634ac92411807fe5fe646d"
+  },
+  "blood_pressure_diastolic": {
+    "rows": 4,
+    "sha256": "ac87331c043904325c77cebba50d520ac774df8ba7d909fbd88315226ef724a1"
+  },
+  "blood_pressure_systolic": {
+    "rows": 4,
+    "sha256": "9f6d2381f0185edd1ba279e0e5004f059e2a976973530d6873cdba0c4ef0bb5f"
+  },
+  "body_fat_percentage": {
+    "rows": 25,
+    "sha256": "02ef0e814fc9dcddf75aea55464eb0dd0fa14fe06fc996981bf823fe32ab41b2"
+  },
+  "body_mass": {
+    "rows": 25,
+    "sha256": "1fe4c6bc5ac7462f11eb61660b9cae4e61f1400f0a834262bad54a41badd0ba1"
+  },
+  "body_temperature": {
+    "rows": 30,
+    "sha256": "ad9f8c7bc67523ed91eb8e9349b8a9ad07b53f966d51ffebca9b0c39c5b60a48"
+  },
+  "distance_walking_running": {
+    "rows": 493,
+    "sha256": "fa9c0d3a3ef28f7bb1784d46248973403d5bf3284aa93d40ab009716c20830ca"
+  },
+  "heart_rate": {
+    "rows": 43860,
+    "sha256": "2750a8b7f37ff0011bdeb86673a95c078e7244cbff604928aab52c56a6f3b03d"
+  },
+  "height": {
+    "rows": 1,
+    "sha256": "0ba5167d983108a343280e4a783cf84c129adbc2a3944e6538e63756a3f288e8"
+  },
+  "hrv_rmssd": {
+    "rows": 30,
+    "sha256": "78c4edb84569fbbe4fb72c1453453905307a61a245c44d20ca8c4620b32d867f"
+  },
+  "oxygen_saturation": {
+    "rows": 30,
+    "sha256": "31c6c30bbb68af5d43430a92526685ea0930299ee479c7693062630e647d45e8"
+  },
+  "respiratory_rate": {
+    "rows": 30,
+    "sha256": "34c9de197fa69111ebd1db7fe0d399883fb3b073767b7ccfc0400642682400c2"
+  },
+  "resting_heart_rate": {
+    "rows": 30,
+    "sha256": "7047deb10ffbb8487e08e926917c54f4413fd7575ce89d3dc5d7a289cad38d42"
+  },
+  "step_count": {
+    "rows": 493,
+    "sha256": "503723e4bbaa09e53a07c87245b8b3cdaa61a986aee058df1b739ebb7c449dbe"
+  },
+  "total_energy_burned": {
+    "rows": 30,
+    "sha256": "af15b3a18f784f06cac6ff9addb2ff4ac3fefda464916db8389c22b6b41a0e73"
+  }
+}
