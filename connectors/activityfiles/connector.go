@@ -118,6 +118,7 @@ type Info struct {
 	RoutePoints int // route points stored (none for a virtual activity)
 	HeartRate   int // heart rate samples stored
 	Power       int // power samples stored
+	Cadence     int // cadence samples stored
 }
 
 // Inspect parses a file and summarizes it. It returns ErrTooLarge,

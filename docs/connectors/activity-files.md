@@ -149,6 +149,7 @@ file one per `Activity`, a GPX file one over all its timed track points.
 | `RoutePoint` | every `record` with a position: latitude, longitude, altitude, speed | every `Trackpoint` with a `Position` | every `trkpt` with a time |
 | `heart_rate` samples (bpm) | `record.heart_rate` | `HeartRateBpm` | `hr` of the TrackPointExtension (v1, v2) |
 | `cycling_power`, `running_power` samples (W) | `record.power`, by the session's sport | `Watts` of ActivityExtension v2 | `power` in the point's extensions |
+| `cycling_cadence`, `step_cadence` samples (count/min) | `record.cadence` plus `fractional_cadence`, by the session's sport | `Cadence`, and `RunCadence` of ActivityExtension v2 (it wins when a point has both) | none |
 
 - Units are the canonical storage units, UCUM in FHIR: `bpm` (UCUM `/min`), `W`, `m`, `m/s`,
   `kcal`; coordinates in decimal degrees.
@@ -156,21 +157,31 @@ file one per `Activity`, a GPX file one over all its timed track points.
   outside 20 to 300 bpm, a cycling power above 5000 W or a running power above 3000 W is a sensor
   placeholder and is left out, and so is a second reading at the same time. Power of other sports
   (rowing, skiing) has no canonical quantity and is not stored as samples.
+- Cadence is stored per reading as `cycling_cadence` for cycling and hand cycling (revolutions per
+  minute, as the file states them) and as `step_cadence` for running, walking and hiking. A FIT or
+  TCX run states strides per minute, one foot, so the stored step cadence is twice the figure in
+  the file (84 in the file is 168 steps per minute). A reading of 0 means the sensor was at rest and
+  is not stored, and neither is a negative or absurd figure (above 300 for cycling, above 400 for
+  steps after doubling). A run whose file already counts both feet shows up doubled, above the
+  usual band, and is flagged as implausible, not dropped. Other sports (rowing, swimming) have no
+  cadence quantity. GPX files carry none. Files imported before this release have no cadence
+  samples: the file itself is stored, so the re-process recipe in
+  [self-hosting.md](../self-hosting.md#operating-notes) fills them in.
 - A virtual activity (FIT sub sport `virtual_activity`: Zwift, other indoor apps) keeps no route,
   since its coordinates are a game map. Heart rate and power are kept.
 - Workout metadata: `file_format`, `file_sha256`, `fit_sport` and `fit_sub_sport` (or `tcx_sport`,
   `gpx_type`), `indoor`, `virtual`, `device_name`, `elapsed_time_s`, `moving_time_s`,
   `total_descent_m`, `max_speed_mps`, `avg_power_w`, `max_power_w`, `normalized_power_w`,
-  `avg_cadence` and `max_cadence` (rpm, as the file states them), `session_index` and `sessions`
-  for a multisport file. Cadence has no canonical quantity: it is kept here only.
+  `avg_cadence` and `max_cadence` (as the file states them: not doubled for a run), `session_index`
+  and `sessions` for a multisport file.
 - Time zone: a FIT `activity` message's `local_timestamp` gives the UTC offset, kept as
   `utc_offset_minutes` and, for a whole hour, as an `Etc/GMT` zone in `Metadata["timezone"]`
   (workouts and samples), which files the records under their local day. GPX and TCX times carry
   no zone; their records fall on UTC days.
 
 Not mapped, kept in the stored file: laps, swim lengths, FIT `hrv` messages (beat-to-beat
-intervals), developer fields (such as running power written by a Connect IQ app), per-second
-cadence, temperature, running dynamics, elevation gain from a GPX or TCX track.
+intervals), developer fields (such as running power written by a Connect IQ app), temperature,
+running dynamics, elevation gain from a GPX or TCX track.
 
 ## 8. Provenance, and other sources of the same activity
 

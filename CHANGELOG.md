@@ -29,6 +29,10 @@ release may change the API, the configuration or the database schema.
   by the re-process recipe in [self-hosting.md](docs/self-hosting.md#operating-notes): the raw lines hold the
   figures ([garmin.md](docs/connectors/garmin.md), [oura.md](docs/connectors/oura.md),
   [ultrahuman.md](docs/connectors/ultrahuman.md), [xiaomi.md](docs/connectors/xiaomi.md)).
+- Activity files: FIT and TCX files now store cadence samples (`cycling_cadence` for rides, `step_cadence` for
+  runs, walks and hikes, doubled from the file's strides per minute). GPX files carry none. Files imported before
+  this release are filled in by the same re-process recipe
+  ([activity-files.md](docs/connectors/activity-files.md)).
 - Health Connect: 16 more record types are stored, beside the three masses below: VO2 max, basal body temperature,
   floors climbed, wheelchair pushes, elevation gained, the cadence, power and speed series, skin temperature (a
   nightly `body_temperature_deviation` and, with a baseline, `skin_temperature` points), activity intensity (as

@@ -32,6 +32,7 @@ type fitRecord struct {
 	hr       uint8
 	power    uint16
 	cadence  uint8
+	fracCad  float64 // FractionalCadence, in rpm
 }
 
 // fitSessionSpec is one session of a fixture.
@@ -117,6 +118,9 @@ func buildFIT(t testing.TB, s fitSpec) []byte {
 			}
 			if r.cadence != 0 {
 				rec.SetCadence(r.cadence)
+			}
+			if r.fracCad != 0 {
+				rec.SetFractionalCadenceScaled(r.fracCad)
 			}
 			act.Records = append(act.Records, rec)
 			if at.After(last) {

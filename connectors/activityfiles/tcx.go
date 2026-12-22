@@ -40,6 +40,7 @@ type tcxParser struct {
 	act    *tcxActivity
 	lap    *tcxLap
 	tp     *point
+	runCad float64 // RunCadence of the track point, which wins over Cadence
 }
 
 func (t *tcxParser) start(path []string, attrs []xml.Attr) {
@@ -58,6 +59,7 @@ func (t *tcxParser) start(path []string, attrs []xml.Attr) {
 		if t.act != nil {
 			p := newPoint(time.Time{})
 			t.tp = &p
+			t.runCad = nan
 		}
 	}
 }
@@ -73,6 +75,9 @@ func (t *tcxParser) end(path []string, text string) {
 			t.author = text
 		}
 	case name == "Trackpoint":
+		if t.tp != nil && !math.IsNaN(t.runCad) {
+			t.tp.cadence = t.runCad
+		}
 		if t.tp != nil && !t.tp.t.IsZero() {
 			t.act.points = append(t.act.points, *t.tp)
 		}
@@ -118,6 +123,12 @@ func (t *tcxParser) trackpoint(name, up, text string) {
 		}
 	case "Watts":
 		p.power = num(text)
+	case "Cadence":
+		if up == "Trackpoint" {
+			p.cadence = num(text)
+		}
+	case "RunCadence":
+		t.runCad = num(text)
 	}
 }
 
@@ -185,6 +196,7 @@ func tcxSession(ta tcxActivity) session {
 	s.sport = ta.sport
 	s.activity, s.indoor, s.virtual = textActivity(ta.sport)
 	s.power = powerQuantity(s.activity)
+	s.cadence, _ = cadenceQuantity(s.activity)
 	s.start = ta.id
 	sortPoints(ta.points)
 
