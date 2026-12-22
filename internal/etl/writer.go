@@ -685,6 +685,10 @@ func (kw *kindWindows) arrays() (kinds []string, lo, hi []time.Time) {
 // serves. The whole batch's window is repeated as a plain bound so chunks
 // outside it are excluded when the statement is planned. OFFSET 0 keeps one
 // index range per kind, as in hourSamples.
+//
+// The rows are inserted in the order they were staged (ctid), so their ids
+// follow the upload: reads break a tie on the time by id, and a plan that
+// hashes the staged rows would hand them out in the order of the hash.
 func insertMissing(ctx context.Context, tx TxLike, sc scope, table, timeCol, kindCol, temp string, columns []string, kw kindWindows) (int, error) {
 	cols := quoteCols(columns)
 	at := pgx.Identifier{timeCol}.Sanitize()
@@ -700,7 +704,8 @@ func insertMissing(ctx context.Context, tx TxLike, sc scope, table, timeCol, kin
 				OFFSET 0) t)
 		INSERT INTO %[2]s (%[3]s)
 		SELECT %[3]s FROM %[4]s s
-		WHERE NOT EXISTS (SELECT 1 FROM stored WHERE stored.at = s.%[1]s AND stored.content_hash = s.content_hash)`,
+		WHERE NOT EXISTS (SELECT 1 FROM stored WHERE stored.at = s.%[1]s AND stored.content_hash = s.content_hash)
+		ORDER BY s.ctid`,
 		at, qualified(table), cols, temp, kind), sc.tenant, sc.user, kinds, lo, hi, kw.all.lo, kw.all.hi)
 	if err != nil {
 		return 0, fmt.Errorf("insert missing into %s: %w", table, err)
