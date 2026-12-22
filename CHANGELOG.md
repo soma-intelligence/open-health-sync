@@ -20,6 +20,20 @@ release may change the API, the configuration or the database schema.
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
+- Device scores: Garmin stress level and Body Battery (`garmin_stress_level`, `garmin_body_battery`), Xiaomi stress
+  (`xiaomi_stress_level`), Ultrahuman recovery, movement and metabolic scores (`ultrahuman_recovery_index`,
+  `ultrahuman_movement_index`, `ultrahuman_metabolic_score`) and Oura's `breathing_disturbance_index` (a new
+  `count/h` unit) are stored as samples. Each score is the vendor's own figure, not to be compared with another
+  vendor's. Stress is filed under the `mental` consent category, the breathing index under `respiratory` and the
+  other scores under `other`. Migration `0064` seeds the new names. Days stored before this release are filled in
+  by the re-process recipe in [self-hosting.md](docs/self-hosting.md#operating-notes): the raw lines hold the
+  figures ([garmin.md](docs/connectors/garmin.md), [oura.md](docs/connectors/oura.md),
+  [ultrahuman.md](docs/connectors/ultrahuman.md), [xiaomi.md](docs/connectors/xiaomi.md)).
+- Activity files: FIT and TCX files now store cadence samples (`cycling_cadence` for rides, `step_cadence` for
+  runs, walks and hikes, doubled from the file's strides per minute). GPX files carry none. `ohs import files`
+  prints the cadence samples it found beside the heart rate and power samples. Files imported before
+  this release are filled in by the same re-process recipe
+  ([activity-files.md](docs/connectors/activity-files.md)).
 - Health Connect: 16 more record types are stored, beside the three masses below: VO2 max, basal body temperature,
   floors climbed, wheelchair pushes, elevation gained, the cadence, power and speed series, skin temperature (a
   nightly `body_temperature_deviation` and, with a baseline, `skin_temperature` points), activity intensity (as
@@ -385,6 +399,14 @@ release may change the API, the configuration or the database schema.
   its metric allows for (a night long average of a reading) is now compared with every record it
   spans, as in the exports, not only with those near its page.
 
+- Garmin: the day's average and maximum stress level are no longer copied into the metadata of the daily
+  summary and of the day's steps, distance, energy, floors and resting heart rate samples. A person who
+  refused the `mental` consent category still had those figures stored there. The stress readings are the
+  `garmin_stress_level` samples. Days stored before this release keep the two keys: a day pulled or
+  re-processed again writes nothing when its figures did not change, so the old metadata stays. To drop them,
+  delete the person's Garmin daily rows and re-process their Garmin raw files, with the SQL in
+  [garmin.md](docs/connectors/garmin.md). The day's heart rate range in the same metadata is
+  unchanged.
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
   library advisories `govulncheck` reports for Go 1.26.11. `golang.org/x/net` moves to 0.64.0 for GO-2026-7052, with

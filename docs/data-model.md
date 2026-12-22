@@ -368,6 +368,7 @@ stored as 0 to 100, not as fractions.
 | `body_temperature` | `celsius` |
 | `body_temperature_deviation` | `celsius` |
 | `bone_mass` | `kg` |
+| `breathing_disturbance_index` | `count/h` |
 | `cross_country_skiing_speed` | `m/s` |
 | `cycling_cadence` | `count/min` |
 | `cycling_functional_threshold_power` | `W` |
@@ -393,6 +394,8 @@ stored as 0 to 100, not as fractions.
 | `flights_climbed` | `count` |
 | `forced_expiratory_volume_1` | `L` |
 | `forced_vital_capacity` | `L` |
+| `garmin_body_battery` | `score` |
+| `garmin_stress_level` | `score` |
 | `headphone_audio_exposure` | `dBASPL` |
 | `heart_rate` | `bpm` |
 | `heart_rate_recovery_one_minute` | `bpm` |
@@ -446,6 +449,9 @@ stored as 0 to 100, not as fractions.
 | `swimming_stroke_count` | `count` |
 | `time_in_daylight` | `min` |
 | `total_energy_burned` | `kcal` |
+| `ultrahuman_metabolic_score` | `score` |
+| `ultrahuman_movement_index` | `score` |
+| `ultrahuman_recovery_index` | `score` |
 | `underwater_depth` | `m` |
 | `uv_exposure` | `index` |
 | `vascular_age` | `years` |
@@ -462,3 +468,4 @@ stored as 0 to 100, not as fractions.
 | `water_temperature` | `celsius` |
 | `workout_effort_score` | `score` |
 | `workout_strain` | `index` |
+| `xiaomi_stress_level` | `score` |

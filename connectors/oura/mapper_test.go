@@ -361,7 +361,7 @@ func TestMapDailyReadiness(t *testing.T) {
 
 func TestMapDailySpO2(t *testing.T) {
 	res := mustMap(t, DataTypeDailySpO2, fixture(t, DataTypeDailySpO2, 0))
-	require.Len(t, res.QuantitySamples, 1)
+	require.Len(t, res.QuantitySamples, 2, "the average, and the breathing disturbance index")
 	assertCanonical(t, res.QuantitySamples)
 	s := res.QuantitySamples[0]
 	assert.Equal(t, model.QTOxygenSaturation, s.QuantityType)
@@ -371,7 +371,37 @@ func TestMapDailySpO2(t *testing.T) {
 	assert.Equal(t, 5.0, s.Metadata["breathing_disturbance_index"])
 	assert.True(t, s.Replaceable)
 
-	assert.True(t, isEmpty(mustMap(t, DataTypeDailySpO2, fixture(t, DataTypeDailySpO2, 1))), "no average, nothing stored")
+	assert.True(t, isEmpty(mustMap(t, DataTypeDailySpO2, fixture(t, DataTypeDailySpO2, 1))), "no average and no index, nothing stored")
+}
+
+func TestMapDailySpO2BreathingDisturbanceIndex(t *testing.T) {
+	// Both figures of one document: two samples with their own hashes.
+	res := mustMap(t, DataTypeDailySpO2, fixture(t, DataTypeDailySpO2, 0))
+	got := byType(res.QuantitySamples)
+	spo2, ok := got[model.QTOxygenSaturation]
+	require.True(t, ok)
+	bdi, ok := got["breathing_disturbance_index"]
+	require.True(t, ok)
+	assert.Equal(t, 5.0, bdi.Value)
+	assert.Equal(t, "count/h", bdi.Unit)
+	assert.True(t, bdi.Replaceable)
+	assert.True(t, spo2.StartDate.Equal(bdi.StartDate))
+	assert.NotEqual(t, spo2.ContentHash, bdi.ContentHash)
+	assert.Equal(t, 5.0, spo2.Metadata["breathing_disturbance_index"], "the SpO2 sample keeps its metadata")
+
+	// No average: the index alone.
+	only := mustMap(t, DataTypeDailySpO2, edit(t, fixture(t, DataTypeDailySpO2, 1), map[string]any{"breathing_disturbance_index": 4}))
+	require.Len(t, only.QuantitySamples, 1)
+	assert.Equal(t, "breathing_disturbance_index", only.QuantitySamples[0].QuantityType)
+	assert.Equal(t, 4.0, only.QuantitySamples[0].Value)
+
+	// An index of 0 is a night without disturbances, and is stored.
+	zero := mustMap(t, DataTypeDailySpO2, edit(t, fixture(t, DataTypeDailySpO2, 1), map[string]any{"breathing_disturbance_index": 0}))
+	require.Len(t, zero.QuantitySamples, 1)
+	assert.Equal(t, 0.0, zero.QuantitySamples[0].Value)
+
+	// Null gives nothing.
+	assert.True(t, isEmpty(mustMap(t, DataTypeDailySpO2, edit(t, fixture(t, DataTypeDailySpO2, 1), map[string]any{"breathing_disturbance_index": nil}))))
 }
 
 // --- heartrate ---

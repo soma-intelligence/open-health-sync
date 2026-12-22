@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,6 +27,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	// The connectors of the device scores register themselves for the ETL.
+	_ "github.com/soma-intelligence/open-health-sync/connectors/garmin"
+	_ "github.com/soma-intelligence/open-health-sync/connectors/oura"
+	_ "github.com/soma-intelligence/open-health-sync/connectors/ultrahuman"
+	_ "github.com/soma-intelligence/open-health-sync/connectors/xiaomi"
 	"github.com/soma-intelligence/open-health-sync/internal/api"
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 	"github.com/soma-intelligence/open-health-sync/internal/collect"
@@ -42,8 +49,16 @@ import (
 // tests of the biomarker work packages share it, whatever the connector.
 func biomarkerServer(t *testing.T) (url, key string, user uuid.UUID, drain func()) {
 	t.Helper()
-	var raw rawstore.Store
-	e := newEnv(t, func(d *api.Deps) {
+	url, key, user, drain, _, _ = biomarkerStack(t)
+	return url, key, user, drain
+}
+
+// biomarkerStack is biomarkerServer with the environment and the raw store
+// behind it, for the tests that store raw lines of a provider with no upload
+// route.
+func biomarkerStack(t *testing.T) (url, key string, user uuid.UUID, drain func(), e *env, raw rawstore.Store) {
+	t.Helper()
+	e = newEnv(t, func(d *api.Deps) {
 		d.PublicURL = publicURL + "/"
 		raw = d.Raw
 	})
@@ -71,7 +86,7 @@ func biomarkerServer(t *testing.T) (url, key string, user uuid.UUID, drain func(
 			}
 		}
 	}
-	return srv.URL, e.keyA, user, drain
+	return srv.URL, e.keyA, user, drain, e, raw
 }
 
 // biomarkerCall sends one request to the server and returns the status and body.
@@ -607,4 +622,147 @@ func TestHealthConnectPeriodExtended(t *testing.T) {
 	require.Len(t, got, 1, "the extension replaces the stored period")
 	require.NotNil(t, got[0].EndDate)
 	assert.Equal(t, "2026-03-06T00:00:00Z", got[0].EndDate.UTC().Format(time.RFC3339))
+}
+
+// deviceScoreLines is one raw line of each provider that stores a device score:
+// the data type the connector pulls or receives, and the line as stored. A
+// line in also is stored in the same raw object: a control reading of the
+// provider that no consent state used here refuses. Only Xiaomi has one; an Oura
+// object holds a single data type, so its control is an object of its own.
+var deviceScoreLines = []struct{ provider, dataType, line, also string }{
+	{"garmin", "stressDetails", `{"summaryId":"sd-1","calendarDate":"2026-03-01","startTimeInSeconds":1772319600,` +
+		`"startTimeOffsetInSeconds":3600,"timeOffsetStressLevelValues":{"0":25,"180":30,"360":-1},` +
+		`"timeOffsetBodyBatteryValues":{"0":70,"180":69}}`, ""},
+	{"garmin", "dailies", `{"summaryId":"d-1","calendarDate":"2026-03-01","startTimeInSeconds":1772319600,` +
+		`"startTimeOffsetInSeconds":3600,"durationInSeconds":86400,"steps":8000,"restingHeartRateInBeatsPerMinute":55,` +
+		`"averageStressLevel":30,"maxStressLevel":80}`, ""},
+	{"oura", "daily_spo2", `{"id":"spo2-1","day":"2026-03-01","spo2_percentage":{"average":96.5},"breathing_disturbance_index":4}`, ""},
+	{"oura", "heartrate", `{"bpm":61,"source":"rest","timestamp":"2026-03-01T10:00:00+00:00"}`, ""},
+	{"ultrahuman", "daily_metrics", `{"date":"2026-03-08","body":{"data":{"metric_data":[` +
+		`{"type":"recovery_index","object":{"value":80}},{"type":"movement_index","object":{"value":60}},` +
+		`{"type":"metabolic_score","object":{"value":null}}]}}}`, ""},
+	{"xiaomi", "fitness_data", `{"table":"fitness_data","sid":"2000000001","key":"stress","time":1772960400,` +
+		`"value":{"time":1772960400,"stress":35,"timezone":4}}`,
+		`{"table":"fitness_data","sid":"2000000001","key":"heart_rate","time":1772928240,"value":{"bpm":62}}`},
+}
+
+// storeDeviceScoreLines stores each raw line of deviceScoreLines for the user
+// as the collector would (the file, its raw_objects row and its ETL job) and
+// drains the ETL.
+func storeDeviceScoreLines(t *testing.T, e *env, raw rawstore.Store, user uuid.UUID, drain func()) {
+	t.Helper()
+	ctx := context.Background()
+	for i, l := range deviceScoreLines {
+		var gz bytes.Buffer
+		zw := gzip.NewWriter(&gz)
+		body := l.line + "\n"
+		if l.also != "" {
+			body += l.also + "\n"
+		}
+		_, err := zw.Write([]byte(body))
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		batch := fmt.Sprintf("scores%d", i)
+		key := rawstore.Key(e.tenantA, user, l.provider, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), batch, 0)
+		require.NoError(t, raw.Put(ctx, key, bytes.NewReader(gz.Bytes())))
+		sum := sha256.Sum256(gz.Bytes())
+		tx, err := e.pool.Begin(ctx)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO ohs_sync.raw_objects (tenant_id, user_id, provider, key, content_hash, size_bytes, batch, part, data_type)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
+			e.tenantA, user, l.provider, key, hex.EncodeToString(sum[:]), gz.Len(), batch, l.dataType)
+		require.NoError(t, err)
+		require.NoError(t, queue.EnqueueETL(ctx, tx, queue.ETLJob{TenantID: e.tenantA, UserID: user, Provider: l.provider, Key: key}))
+		require.NoError(t, tx.Commit(ctx))
+	}
+	drain()
+
+	// Every object stored above has a job that finished: a refused or missing score
+	// proves nothing about a line that was never processed.
+	var done, other, spo2Done int
+	require.NoError(t, e.pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE j.status = 'done'),
+		       count(*) FILTER (WHERE j.status <> 'done'),
+		       count(*) FILTER (WHERE j.status = 'done' AND o.data_type = 'daily_spo2')
+		FROM ohs_sync.raw_objects o
+		JOIN ohs_sync.etl_jobs j ON j.tenant_id = o.tenant_id AND j.user_id = o.user_id AND j.key = o.key
+		WHERE o.tenant_id = $1 AND o.user_id = $2`, e.tenantA, user).Scan(&done, &other, &spo2Done))
+	assert.Equal(t, len(deviceScoreLines), done, "an ETL job finished for every stored raw object")
+	assert.Zero(t, other, "no job is pending, running or parked")
+	assert.Equal(t, 1, spo2Done, "the daily_spo2 object was processed")
+}
+
+func TestDeviceScoresRoundTrip(t *testing.T) {
+	url, key, user, drain, e, raw := biomarkerStack(t)
+	storeDeviceScoreLines(t, e, raw, user, drain)
+
+	for name, want := range map[string][]float64{
+		"garmin_stress_level":         {25, 30},
+		"garmin_body_battery":         {69, 70},
+		"xiaomi_stress_level":         {35},
+		"ultrahuman_recovery_index":   {80},
+		"ultrahuman_movement_index":   {60},
+		"breathing_disturbance_index": {4},
+		"oxygen_saturation":           {96.5},
+	} {
+		got := quantitySamples(t, url, key, user, name)
+		require.Len(t, got, len(want), name)
+		assert.InDeltaSlice(t, want, sortedValues(got), 1e-9, name)
+		unit, declared := model.StorageUnit(name)
+		require.True(t, declared, name)
+		for _, s := range got {
+			require.NotNil(t, s.Unit, name)
+			assert.Equal(t, unit, *s.Unit, name)
+		}
+	}
+	assert.Empty(t, quantitySamples(t, url, key, user, "ultrahuman_metabolic_score"), "a null score is not stored")
+}
+
+func TestDeviceScoresRespectConsent(t *testing.T) {
+	url, key, user, drain, e, raw := biomarkerStack(t)
+	var granted []string
+	for _, c := range consent.Categories {
+		if c != consent.Respiratory && c != consent.Mental {
+			granted = append(granted, c)
+		}
+	}
+	body, err := json.Marshal(map[string]any{"granted": granted})
+	require.NoError(t, err)
+	for _, l := range deviceScoreLines {
+		code, resp := biomarkerCall(t, "PUT", url+"/v1/users/"+user.String()+"/consents/"+l.provider, key, body,
+			"Content-Type", "application/json")
+		require.Equal(t, http.StatusOK, code, string(resp))
+	}
+	storeDeviceScoreLines(t, e, raw, user, drain)
+
+	for _, name := range []string{"garmin_body_battery", "ultrahuman_recovery_index", "ultrahuman_movement_index"} {
+		assert.NotEmpty(t, quantitySamples(t, url, key, user, name), "%s is filed under Other, which is allowed", name)
+	}
+	// Positive controls: an allowed reading of the same provider, stored through the same
+	// path, is there. Without them the absences below would also hold for a line that
+	// was never processed.
+	assert.Len(t, quantitySamples(t, url, key, user, model.QTHeartRate), 2, "the Xiaomi and Oura heart rates are allowed")
+
+	// The Garmin day carries stress figures too. They are samples of their own, refused
+	// above; none is left in the metadata of the day's other records.
+	var day struct {
+		Data []read.DailySummary `json:"data"`
+	}
+	getJSON(t, url+"/v1/users/"+user.String()+"/daily", key, &day)
+	require.NotEmpty(t, day.Data, "the Garmin day is stored")
+	steps := quantitySamples(t, url, key, user, model.QTStepCount)
+	require.Len(t, steps, 1, "the Garmin day's steps are stored")
+	rest := quantitySamples(t, url, key, user, model.QTRestingHeartRate)
+	require.NotEmpty(t, rest)
+	for _, d := range day.Data {
+		assert.NotContains(t, strings.ToLower(string(d.Metadata)), "stress", "daily summary metadata")
+	}
+	for _, s := range append(steps, rest...) {
+		assert.NotContains(t, strings.ToLower(string(s.Metadata)), "stress", "sample metadata")
+	}
+	for _, name := range []string{"garmin_stress_level", "xiaomi_stress_level", "breathing_disturbance_index",
+		"oxygen_saturation", "ultrahuman_metabolic_score"} {
+		assert.Empty(t, quantitySamples(t, url, key, user, name), "%s is stored although its category is refused", name)
+	}
 }

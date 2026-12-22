@@ -14,6 +14,12 @@ const (
 	qtRunningPower = "running_power"
 )
 
+// Cadence quantity types, by the sport that produced the reading.
+const (
+	qtCyclingCadence = "cycling_cadence"
+	qtStepCadence    = "step_cadence"
+)
+
 // fitSports maps a FIT sport name to the canonical activity type. Sports not
 // listed are "other"; the FIT name stays in the workout's metadata.
 var fitSports = map[string]string{
@@ -150,6 +156,21 @@ func powerQuantity(activity string) string {
 		return qtRunningPower
 	}
 	return ""
+}
+
+// cadenceQuantity is the quantity type of a session's cadence readings and
+// the factor from the file's figure to the stored one: crank revolutions for
+// the cycling family as they are, steps for running, walking and hiking as
+// twice the file's strides (a stride is one foot). No canonical quantity
+// holds the cadence of other sports.
+func cadenceQuantity(activity string) (qt string, factor float64) {
+	switch activity {
+	case "cycling", "hand_cycling":
+		return qtCyclingCadence, 1
+	case "running", "walking", "hiking":
+		return qtStepCadence, 2
+	}
+	return "", 0
 }
 
 // textSports maps the sport names GPX and TCX files carry (TCX Sport, GPX

@@ -17,6 +17,8 @@ const (
 	hrFloor, hrCeiling = 20, 300
 	cyclingWCeiling    = 5000
 	runningWCeiling    = 3000
+	cyclingCadCeiling  = 300
+	stepCadCeiling     = 400
 )
 
 // mapResult turns a parsed file into canonical records for userID.
@@ -37,6 +39,7 @@ func (a *activity) mapResult(userID string) model.MapResult {
 
 	seenHR := map[int64]bool{}
 	seenW := map[int64]bool{}
+	seenC := map[int64]bool{}
 	for _, p := range a.points {
 		var s *session
 		if p.sess >= 0 && p.sess < len(a.sessions) {
@@ -64,6 +67,19 @@ func (a *activity) mapResult(userID string) model.MapResult {
 		if hr := p.hr; !math.IsNaN(hr) && hr >= hrFloor && hr <= hrCeiling && !seenHR[key] {
 			seenHR[key] = true
 			res.QuantitySamples = append(res.QuantitySamples, a.sample(userID, ref, zone, model.QTHeartRate, "bpm", hr, p.t))
+		}
+		if s != nil && s.cadence != "" && !math.IsNaN(p.cadence) && !seenC[key] {
+			v, limit := p.cadence, float64(cyclingCadCeiling)
+			if s.cadence == qtStepCadence {
+				_, factor := cadenceQuantity(s.activity)
+				v, limit = v*factor, stepCadCeiling
+			}
+			// Zero is a sensor at rest, not a cadence; a figure above the hard
+			// band is a fault, left out so the file is not parked.
+			if v > 0 && v <= limit {
+				seenC[key] = true
+				res.QuantitySamples = append(res.QuantitySamples, a.sample(userID, ref, zone, s.cadence, "count/min", v, p.t))
+			}
 		}
 		if s == nil || s.power == "" || math.IsNaN(p.power) || p.power < 0 || seenW[key] {
 			continue
