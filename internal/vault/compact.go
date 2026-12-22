@@ -32,7 +32,12 @@ import (
 //     uncompressed part;
 //   - every chunk, its compressed chunk, and every plain table is then
 //     rewritten with VACUUM FULL, one relation at a time, which also writes
-//     the columns a migration dropped as NULL.
+//     the columns a migration dropped as NULL;
+//   - the continuous aggregate of the hours, which holds statistics of the
+//     clear samples, is refreshed from the sealed ones, then rewritten.
+//
+// A rewrite keeps the versions a transaction that is still open may read, so
+// Compact first waits for every transaction older than the run to end.
 //
 // VACUUM FULL holds an ACCESS EXCLUSIVE lock on the relation it rewrites
 // (one chunk at a time on a hypertable) and needs the free disk space of a
@@ -43,6 +48,10 @@ import (
 // this release seals: a stored API response, a share label, a user's
 // metadata (dropped by migration 0060).
 var compactPlain = []string{"ohs_core.idempotency_keys", "ohs_sync.shares", "ohs_core.end_users"}
+
+// hourlyAggregate is the continuous aggregate of migration 0035: its chunks
+// hold the clear sums, minimums and maximums of the hours it materialized.
+const hourlyAggregate = "ohs_data.quantity_hourly"
 
 // CompactTarget is one relation Compact rewrites.
 type CompactTarget struct {
@@ -75,9 +84,10 @@ type CompactOptions struct {
 	// Tables limits the run to these tables of ohs_data or of compactPlain
 	// (names as in Schema, or schema qualified); empty means all of them.
 	Tables []string
-	// LockTimeout bounds the wait for each relation's lock (0: 30 seconds).
-	// A relation that stays locked fails the run; running it again
-	// rewrites everything again.
+	// LockTimeout bounds the wait for each relation's lock, and the wait for
+	// the transactions open when the run started (0: 30 seconds). A relation
+	// that stays locked, or a transaction that stays open, fails the run;
+	// running it again rewrites everything again.
 	LockTimeout time.Duration
 	// Progress, when set, is called after each relation with its position
 	// in the plan (n relations; compressing again can change the
@@ -94,6 +104,37 @@ type CompactReport struct {
 // ErrNotSealed is Compact on an instance that still stores something clear.
 var ErrNotSealed = errors.New("vault: health data is still stored clear; run `ohs vault seal` first (or compact --force)")
 
+// ErrOlderTransaction is Compact giving up on a transaction that was open
+// before the run and still is: a rewrite would keep what it may read.
+var ErrOlderTransaction = errors.New("vault: compact: a transaction older than this run is still open, so a rewrite would keep the old values; " +
+	"end it (pg_stat_activity, column backend_xmin) and run it again")
+
+// waitForOlder returns once every transaction that was open when it was
+// called has ended, on any database of the server: their snapshots bound what
+// VACUUM FULL may remove.
+func waitForOlder(ctx context.Context, db Querier, timeout time.Duration) error {
+	var now string
+	if err := db.QueryRow(ctx, `SELECT pg_current_xact_id()::text`).Scan(&now); err != nil {
+		return fmt.Errorf("vault: compact: %w", err)
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		var ended bool
+		if err := db.QueryRow(ctx, `SELECT pg_snapshot_xmin(pg_current_snapshot()) > $1::text::xid8`, now).Scan(&ended); err != nil {
+			return fmt.Errorf("vault: compact: %w", err)
+		}
+		if ended {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return ErrOlderTransaction
+		}
+		if !sleep(ctx, 50*time.Millisecond) {
+			return ctx.Err()
+		}
+	}
+}
+
 // compactTables lists the tables to rewrite, schema qualified, that exist.
 func compactTables(ctx context.Context, pool *pgxpool.Pool, only []string) ([]string, error) {
 	var all []string
@@ -101,6 +142,7 @@ func compactTables(ctx context.Context, pool *pgxpool.Pool, only []string) ([]st
 		all = append(all, "ohs_data."+name)
 	}
 	slices.Sort(all)
+	all = append(all, hourlyAggregate)
 	all = append(all, compactPlain...)
 	if len(only) > 0 {
 		want := map[string]bool{}
@@ -153,6 +195,31 @@ func hypertable(ctx context.Context, db compactQuerier, table string) (bool, err
 	return ok, nil
 }
 
+// aggregateStore is the hypertable a continuous aggregate keeps its
+// materialized rows in, schema qualified, or "" when table is not one.
+func aggregateStore(ctx context.Context, db compactQuerier, table string) (string, error) {
+	if table != hourlyAggregate {
+		return "", nil
+	}
+	schema, name, _ := strings.Cut(table, ".")
+	var store string
+	err := db.QueryRow(ctx, `SELECT materialization_hypertable_schema || '.' || materialization_hypertable_name
+		FROM timescaledb_information.continuous_aggregates WHERE view_schema = $1 AND view_name = $2`, schema, name).Scan(&store)
+	if err != nil {
+		return "", fmt.Errorf("vault: compact: %s: %w", table, err)
+	}
+	return store, nil
+}
+
+// aggregateTargets lists the chunks of a continuous aggregate's store.
+func aggregateTargets(ctx context.Context, db compactQuerier, table, store string) ([]CompactTarget, error) {
+	ts, err := chunkTargets(ctx, db, store)
+	for i := range ts {
+		ts[i].Table = table
+	}
+	return ts, err
+}
+
 // chunkTargets lists the chunks of a hypertable, oldest first.
 func chunkTargets(ctx context.Context, db compactQuerier, table string) ([]CompactTarget, error) {
 	schema, name, _ := strings.Cut(table, ".")
@@ -202,6 +269,13 @@ func sizeOf(ctx context.Context, db Querier, rel string) (size, dead int64, err 
 // rewrites them: a plain table alone; a hypertable's chunks, then its
 // compressed chunks.
 func tableTargets(ctx context.Context, db compactQuerier, table string) ([]CompactTarget, error) {
+	store, err := aggregateStore(ctx, db, table)
+	if err != nil {
+		return nil, err
+	}
+	if store != "" {
+		return aggregateTargets(ctx, db, table, store)
+	}
 	hyper, err := hypertable(ctx, db, table)
 	if err != nil {
 		return nil, err
@@ -337,7 +411,33 @@ func Compact(ctx context.Context, pool *pgxpool.Pool, o CompactOptions) (Compact
 	if err != nil {
 		return r, err
 	}
+	if slices.Contains(tables, hourlyAggregate) {
+		// Its rows of the hours sealed since the last refresh still hold the
+		// clear statistics: computed again first.
+		if _, err := conn.Exec(ctx, `CALL refresh_continuous_aggregate('`+hourlyAggregate+`', NULL, NULL)`, pgx.QueryExecModeSimpleProtocol); err != nil {
+			return r, fmt.Errorf("vault: compact: refresh %s: %w", hourlyAggregate, err)
+		}
+	}
+	if err := waitForOlder(ctx, conn, timeout); err != nil {
+		return r, err
+	}
 	for _, table := range tables {
+		store, err := aggregateStore(ctx, conn, table)
+		if err != nil {
+			return r, err
+		}
+		if store != "" {
+			chunks, err := aggregateTargets(ctx, conn, table, store)
+			if err != nil {
+				return r, err
+			}
+			for _, c := range chunks {
+				if err := rewrite(c); err != nil {
+					return r, err
+				}
+			}
+			continue
+		}
 		hyper, err := hypertable(ctx, conn, table)
 		if err != nil {
 			return r, err
