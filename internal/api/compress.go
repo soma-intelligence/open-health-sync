@@ -16,8 +16,9 @@ import (
 const compressMinBytes = 1024
 
 // compressible are the media types gzip is applied to: the text formats of
-// the API. Parquet files and zip archives are compressed already, and an
-// event stream must reach the client line by line.
+// the API and the files of the console. Parquet files, zip archives, fonts
+// and pictures are compressed already, and an event stream must reach the
+// client line by line.
 var compressible = map[string]bool{
 	"application/json":         true,
 	"application/problem+json": true,
@@ -26,6 +27,10 @@ var compressible = map[string]bool{
 	"application/fhir+ndjson":  true,
 	"application/yaml":         true,
 	"text/csv":                 true,
+	"text/html":                true,
+	"text/css":                 true,
+	"text/javascript":          true,
+	"image/svg+xml":            true,
 }
 
 var gzipWriters = sync.Pool{New: func() any {

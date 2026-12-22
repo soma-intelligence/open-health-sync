@@ -31,6 +31,39 @@ func TestDoctorAllOK(t *testing.T) {
 	require.Contains(t, out, "ok    encryption keys (0 sealed value(s), all under the active key)")
 }
 
+// The container healthcheck must not pass while the schema is behind: `ohs up`
+// is still migrating and serves nothing yet.
+func TestDoctorQuickWaitsForTheMigrations(t *testing.T) {
+	url := db.TestDB(t)
+	env := map[string]string{
+		"OHS_DATABASE_URL":   url,
+		"OHS_ENCRYPTION_KEY": goodKey(),
+		"OHS_RAW_STORE":      "file://" + t.TempDir(),
+	}
+	out, err := runDoctorT(t, env, true, nil)
+	require.NoError(t, err, out)
+	require.Contains(t, out, "ok    schema (version ")
+
+	ctx := context.Background()
+	pool, err := db.Open(ctx, url)
+	require.NoError(t, err)
+	defer pool.Close()
+	_, err = pool.Exec(ctx, `UPDATE schema_migrations SET version = version - 1`)
+	require.NoError(t, err)
+	out, err = runDoctorT(t, env, true, nil)
+	require.ErrorIs(t, err, ErrDoctorFailed)
+	require.Contains(t, out, "fail  schema: database schema is behind this binary")
+
+	_, err = pool.Exec(ctx, `DROP TABLE schema_migrations`)
+	require.NoError(t, err)
+	out, err = runDoctorT(t, env, true, nil)
+	require.ErrorIs(t, err, ErrDoctorFailed, "an empty database is not ready")
+	require.Contains(t, out, "fail  schema")
+	out, _ = runDoctorT(t, env, false, nil)
+	require.NotContains(t, out, "fail  schema", "the full doctor also runs before the first start")
+	require.Contains(t, out, "skip  schema: the database is not migrated yet")
+}
+
 // pool_max_conns in the URL (as the compose file sets it) is for the pool,
 // not the server: the doctor's database check must still pass.
 func TestDoctorDatabaseURLWithPoolParams(t *testing.T) {

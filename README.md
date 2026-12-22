@@ -37,6 +37,9 @@
    docker compose --env-file .env -f deploy/docker-compose.yml exec ohs /ohs seed --demo
    ```
 
+   The first start creates the database schema, which can take a minute. If it does not come up,
+   `docker compose --env-file .env -f deploy/docker-compose.yml logs ohs` says why.
+
    The seed prints an API key (shown once), a user ID and an `export` line for `OHS_URL` and `OHS_API_KEY`.
 
 3. **First result.** Paste that `export` line, then read one day back with your user ID:

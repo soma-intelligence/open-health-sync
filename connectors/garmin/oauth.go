@@ -223,6 +223,11 @@ func (c *Connector) requestToken(ctx context.Context, form url.Values) (connecto
 	if err != nil {
 		return connector.Tokens{}, err
 	}
+	// A wrong client id or secret is the operator's problem, not the user's:
+	// it must not send every connection to needs_reauth.
+	if err := connector.ClientRejected(body); err != nil {
+		return connector.Tokens{}, err
+	}
 	var tb tokenBody
 	jsonErr := json.NewDecoder(bytes.NewReader(body)).Decode(&tb)
 	switch {

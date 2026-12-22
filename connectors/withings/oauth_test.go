@@ -187,3 +187,13 @@ func TestRefresh_NoRefreshTokenNeedsReauth(t *testing.T) {
 	_, err := New(Options{ClientID: "a", ClientSecret: "b"}).Refresh(context.Background(), connector.Tokens{})
 	require.ErrorIs(t, err, connector.ErrNeedsReauth)
 }
+
+// A wrong client id or secret is the operator's mistake: it must not send
+// every user to reconnect.
+func TestRefresh_BadClientIsNotReauth(t *testing.T) {
+	f := newFakeWithings(t)
+	f.TokenStatus, f.TokenBody = http.StatusUnauthorized, `{"error":"invalid_client"}`
+	_, err := f.connector().Refresh(context.Background(), connector.Tokens{Refresh: "r"})
+	require.ErrorIs(t, err, connector.ErrClientRejected)
+	assert.NotErrorIs(t, err, connector.ErrNeedsReauth)
+}

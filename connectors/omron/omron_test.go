@@ -174,6 +174,12 @@ func TestExchangeReadsSubject(t *testing.T) {
 	f.tokenCode, f.tokenBody = 400, `{"error":"invalid_grant"}`
 	_, err = c.Refresh(context.Background(), tok)
 	require.ErrorIs(t, err, connector.ErrNeedsReauth)
+
+	// A wrong client id or secret is the operator's mistake, not the user's.
+	f.tokenCode, f.tokenBody = 401, `{"error":"invalid_client"}`
+	_, err = c.Refresh(context.Background(), tok)
+	require.ErrorIs(t, err, connector.ErrClientRejected)
+	require.NotErrorIs(t, err, connector.ErrNeedsReauth)
 }
 
 func TestSubject(t *testing.T) {

@@ -17,7 +17,7 @@ OHS_CONSOLE=true
 ```
 
 With docker compose, put both in `.env` (next to `OHS_ENCRYPTION_KEY`), run
-`docker compose -f deploy/docker-compose.yml up -d`, then open
+`docker compose --env-file .env -f deploy/docker-compose.yml up -d`, then open
 `http://localhost:8080/console/setup` (or your https address). Type the token and, optionally, a
 tenant name (default `default`). The page shows the tenant id and its API key with a copy button.
 **Store the key at once: it is not shown again.** The page does not hand the key to the console:

@@ -198,7 +198,7 @@ func TestRequestToken_Answers(t *testing.T) {
 			func(t *testing.T, err error) { require.EqualError(t, err, "token endpoint HTTP 500") }},
 		{"bad client is not reauth", http.StatusBadRequest, `{"errors":[{"resource":"Application","field":"client_id","code":"invalid"}]}`,
 			func(t *testing.T, err error) {
-				require.EqualError(t, err, "token endpoint HTTP 400")
+				require.ErrorIs(t, err, connector.ErrClientRejected)
 				assert.NotErrorIs(t, err, connector.ErrNeedsReauth)
 			}},
 		{"invalid grant in plain text", http.StatusBadRequest, `invalid_grant`,

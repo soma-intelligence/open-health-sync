@@ -153,6 +153,14 @@ func TestRefresh_BadClientIsNotReauth(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, connector.ErrNeedsReauth)
 	assert.NotContains(t, err.Error(), "test-client-secret")
+
+	// Strava answers a wrong secret 401, like a dead grant: the resource it
+	// names tells them apart.
+	f.TokenStatus = http.StatusUnauthorized
+	f.TokenBody = `{"message":"Authorization Error","errors":[{"resource":"Application","field":"","code":"invalid"}]}`
+	_, err = f.connector(0).Refresh(context.Background(), connector.Tokens{Refresh: "r"})
+	require.ErrorIs(t, err, connector.ErrClientRejected)
+	assert.NotErrorIs(t, err, connector.ErrNeedsReauth)
 }
 
 func TestRefresh_RateLimited(t *testing.T) {

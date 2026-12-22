@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"slices"
 	"strconv"
@@ -47,7 +48,28 @@ func pgx5URL(url string) string {
 
 // Migrate applies every pending migration ("up") or reverts all of them ("down").
 // Having nothing to do is not an error.
-func Migrate(url string, direction string) (err error) {
+func Migrate(url string, direction string) error {
+	return MigrateProgress(url, direction, io.Discard)
+}
+
+// progress writes the lines golang-migrate logs, one when a migration starts
+// and one when it is done, without its own start and stop messages.
+type progress struct{ out io.Writer }
+
+func (p progress) Verbose() bool { return true }
+
+func (p progress) Printf(format string, v ...any) {
+	for prefix, label := range map[string]string{"Read and execute ": "applying ", "Finished ": "done "} {
+		if rest, ok := strings.CutPrefix(format, prefix); ok {
+			fmt.Fprintf(p.out, "migrate: "+label+rest, v...)
+		}
+	}
+}
+
+// MigrateProgress is Migrate with a line on out when each migration starts and
+// when it is done: some of them rewrite whole tables, and a silent run of
+// several minutes looks like a hang.
+func MigrateProgress(url string, direction string, out io.Writer) (err error) {
 	if direction != "up" && direction != "down" {
 		return fmt.Errorf("db: unknown migration direction %q (want up or down)", direction)
 	}
@@ -61,6 +83,7 @@ func Migrate(url string, direction string) (err error) {
 			err = errors.Join(srcErr, dbErr)
 		}
 	}()
+	m.Log = progress{out}
 	if direction == "up" {
 		err = m.Up()
 	} else {

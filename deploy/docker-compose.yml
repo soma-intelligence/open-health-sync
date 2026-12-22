@@ -84,7 +84,9 @@ services:
       interval: 10s
       timeout: 12s
       retries: 6
-      start_period: 15s
+      # Not healthy until the migrations of `ohs up` are done, which takes
+      # minutes when an upgrade rewrites a large table.
+      start_period: 5m
 
 volumes:
   pgdata:

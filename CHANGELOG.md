@@ -303,6 +303,25 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Upgrading an instance with more than 100,000 samples in compressed chunks (older than 30 days) no
+  longer stops at migration `0050` with "tuple decompression limit exceeded by operation", which left
+  the schema dirty. The migration lifts that TimescaleDB limit for its own transaction.
+- A wrong client id or secret for Withings, Garmin, Wahoo, Strava, Suunto, Dexcom or OMRON no longer
+  sends every connection of that provider to `needs_reauth`. The token endpoint answers it with the
+  same HTTP 401 as a refused grant; the pull now fails with a message about the keys and is retried,
+  and the users have nothing to do once the keys are fixed. WHOOP, Oura, Fitbit and Ultrahuman
+  already did this.
+- A provider token refreshed while `ohs` stops (a deploy) is stored. The stop could land between the
+  provider's answer and the commit: the old refresh token was spent, the new one lost, and the user
+  had to connect again.
+- `ohs doctor --quick`, the container healthcheck, fails until the migrations are done. The container
+  was reported healthy while `ohs up` still migrated and answered nothing. `ohs doctor` also reports
+  the schema version. The healthcheck of `deploy/docker-compose.yml` allows five minutes for it.
+- `ohs migrate up` and `ohs up` name each migration when it starts and when it is done, instead of
+  staying silent for the whole run.
+- The console's script and styles are sent gzipped to a browser that takes it: 197 kB instead of
+  549 kB on the first load.
+
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
   library advisories `govulncheck` reports for Go 1.26.11. `golang.org/x/net` moves to 0.64.0 for GO-2026-7052, with

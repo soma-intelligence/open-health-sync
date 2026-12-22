@@ -95,8 +95,8 @@ Needs OHS_DATABASE_URL only (latest needs nothing).
 `,
 	"doctor": `usage: ohs doctor [--quick]
 
-Checks the configuration, the database, the raw store, OHS_PUBLIC_URL and the
-keys of each connector, one "ok", "warn", "skip" or "fail" line per check, and
+Checks the configuration, the database, its schema version, the raw store,
+OHS_PUBLIC_URL and the keys of each connector, one "ok", "warn", "skip" or "fail" line per check, and
 prints the OAuth callback URL to register for each enabled OAuth connector. It
 counts the stored secrets still sealed with a previous or unknown key, checks
 that the vault key provider (local, hashicorp, azurekv, awskms) opens the
@@ -105,7 +105,8 @@ seal) or a tenant key is under a previous root key. Exits 1
 when a check fails (a warning does not). With OHS_ENCRYPTION_KEY empty it prints a fresh key to
 paste into .env.
 
-  --quick   check the database and the raw store only (container healthcheck)
+  --quick   check the database, its schema and the raw store only (container
+            healthcheck: it passes once the migrations are done)
 `,
 	"admin": `usage: ohs admin <command>
 

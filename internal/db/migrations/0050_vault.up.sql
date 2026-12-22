@@ -20,6 +20,12 @@
 -- table below is a hypertable of its own and takes no part in the chunk
 -- intervals of 0049.
 
+-- TimescaleDB refuses a transaction that decompresses more rows than this
+-- setting (100,000 by default), so the backfill below would fail on every
+-- instance with more compressed samples than that. 0 lifts the limit, for this
+-- migration only.
+SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
+
 -- ===========================================================================
 -- Keys
 -- ===========================================================================

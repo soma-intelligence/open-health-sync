@@ -123,3 +123,13 @@ func TestConfigureAndInstance(t *testing.T) {
 	assert.Equal(t, c.httpc, inst.httpc)
 	assert.False(t, errors.Is(nil, errNotConfigured))
 }
+
+// A wrong client id or secret is the operator's mistake: it must not send
+// every user to reconnect.
+func TestRefresh_BadClientIsNotReauth(t *testing.T) {
+	f := wahoofake.New(t)
+	f.TokenStatus, f.TokenBody = http.StatusUnauthorized, `{"error":"invalid_client"}`
+	_, err := testConnector(f, 0).Refresh(context.Background(), connector.Tokens{Refresh: "r0"})
+	require.ErrorIs(t, err, connector.ErrClientRejected)
+	assert.NotErrorIs(t, err, connector.ErrNeedsReauth)
+}

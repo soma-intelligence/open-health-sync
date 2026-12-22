@@ -94,10 +94,13 @@ func requireNoDataInMessage(t *testing.T, msg string, data []byte) {
 	const window = 12
 	for i := 0; i+window <= len(data); i++ {
 		chunk := data[i : i+window]
-		if !isPrintableASCII(chunk) || isTypeIdentifierFragment(data, i, window) {
+		// The message first: it is short, while isTypeIdentifierFragment walks
+		// the whole word around i, and a body that is one long word would cost
+		// that walk for every byte of it.
+		if !strings.Contains(msg, string(chunk)) || !isPrintableASCII(chunk) {
 			continue
 		}
-		if strings.Contains(msg, string(chunk)) {
+		if !isTypeIdentifierFragment(data, i, window) {
 			t.Fatalf("error message quotes upload data: %q appears in %q", chunk, msg)
 		}
 	}
