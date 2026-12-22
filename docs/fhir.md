@@ -73,7 +73,7 @@ matches every one given.
 |---|---|
 | `type` | one canonical quantity name, for example `heart_rate`: quantity samples of that type only, and the blood pressure panels that hold a sample of it (a name outside the catalog is a 400) |
 | `code` | a FHIR token `system\|code` matched against `Observation.code`, see below. One value; another system is a 400. |
-| `category` | an HL7 observation category code, bare (`vital-signs`) or `http://terminology.hl7.org/CodeSystem/observation-category\|vital-signs`. One value. A code of that system that no Observation carries finds nothing; anything else is a 400. |
+| `category` | an HL7 observation category code, bare (`vital-signs`) or `http://terminology.hl7.org/CodeSystem/observation-category\|vital-signs`. One value. A code of that system that no Observation carries finds nothing; anything else is a 400. The category of a [health record observation](#health-records) is sealed and compared once read, so a page can hold fewer than `limit` entries before the last one: follow `next`. |
 | `start`, `end` | RFC 3339 or `YYYY-MM-DD`; `start` <= the record's time above < `end` |
 | `limit`, `cursor` | page size (default 100, at most 1000) and the cursor of the `next` link |
 
