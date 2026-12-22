@@ -37,7 +37,18 @@ func TestMapDaily(t *testing.T) {
 	assert.True(t, d.Replaceable)
 	assert.Equal(t, "Etc/GMT-1", d.Metadata["timezone"])
 	assert.Equal(t, int64(3600), d.Metadata["utc_offset_seconds"])
-	assert.Equal(t, 30.0, d.Metadata["average_stress_level"])
+
+	// The day's stress figures are not stored in activity metadata: the readings are
+	// samples of their own (garmin_stress_level), under the mental consent category.
+	records := []map[string]any{d.Metadata}
+	for _, s := range res.QuantitySamples {
+		records = append(records, s.Metadata)
+	}
+	require.Len(t, records, 1+len(res.QuantitySamples), "the summary and every sample")
+	for _, md := range records {
+		assert.NotContains(t, md, "average_stress_level")
+		assert.NotContains(t, md, "max_stress_level")
+	}
 
 	q := byType(res)
 	start := time.Unix(1772319600, 0).UTC()

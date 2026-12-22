@@ -388,6 +388,14 @@ release may change the API, the configuration or the database schema.
 - The console's script and styles are sent gzipped to a browser that takes it: 197 kB instead of
   549 kB on the first load.
 
+- Garmin: the day's average and maximum stress level are no longer copied into the metadata of the daily
+  summary and of the day's steps, distance, energy, floors and resting heart rate samples. A person who
+  refused the `mental` consent category still had those figures stored there. The stress readings are the
+  `garmin_stress_level` samples. Days stored before this release keep the two keys: a day pulled or
+  re-processed again writes nothing when its figures did not change, so the old metadata stays. To drop them,
+  delete the person's Garmin daily rows and re-process their Garmin raw files, with the SQL in
+  [garmin.md](docs/connectors/garmin.md). The day's heart rate range in the same metadata is
+  unchanged.
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
   library advisories `govulncheck` reports for Go 1.26.11. `golang.org/x/net` moves to 0.64.0 for GO-2026-7052, with

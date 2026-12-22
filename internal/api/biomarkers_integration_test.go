@@ -633,6 +633,9 @@ var deviceScoreLines = []struct{ provider, dataType, line, also string }{
 	{"garmin", "stressDetails", `{"summaryId":"sd-1","calendarDate":"2026-03-01","startTimeInSeconds":1772319600,` +
 		`"startTimeOffsetInSeconds":3600,"timeOffsetStressLevelValues":{"0":25,"180":30,"360":-1},` +
 		`"timeOffsetBodyBatteryValues":{"0":70,"180":69}}`, ""},
+	{"garmin", "dailies", `{"summaryId":"d-1","calendarDate":"2026-03-01","startTimeInSeconds":1772319600,` +
+		`"startTimeOffsetInSeconds":3600,"durationInSeconds":86400,"steps":8000,"restingHeartRateInBeatsPerMinute":55,` +
+		`"averageStressLevel":30,"maxStressLevel":80}`, ""},
 	{"oura", "daily_spo2", `{"id":"spo2-1","day":"2026-03-01","spo2_percentage":{"average":96.5},"breathing_disturbance_index":4}`, ""},
 	{"oura", "heartrate", `{"bpm":61,"source":"rest","timestamp":"2026-03-01T10:00:00+00:00"}`, ""},
 	{"ultrahuman", "daily_metrics", `{"date":"2026-03-08","body":{"data":{"metric_data":[` +
@@ -740,6 +743,24 @@ func TestDeviceScoresRespectConsent(t *testing.T) {
 	// path, is there. Without them the absences below would also hold for a line that
 	// was never processed.
 	assert.Len(t, quantitySamples(t, url, key, user, model.QTHeartRate), 2, "the Xiaomi and Oura heart rates are allowed")
+
+	// The Garmin day carries stress figures too. They are samples of their own, refused
+	// above; none is left in the metadata of the day's other records.
+	var day struct {
+		Data []read.DailySummary `json:"data"`
+	}
+	getJSON(t, url+"/v1/users/"+user.String()+"/daily", key, &day)
+	require.NotEmpty(t, day.Data, "the Garmin day is stored")
+	steps := quantitySamples(t, url, key, user, model.QTStepCount)
+	require.Len(t, steps, 1, "the Garmin day's steps are stored")
+	rest := quantitySamples(t, url, key, user, model.QTRestingHeartRate)
+	require.NotEmpty(t, rest)
+	for _, d := range day.Data {
+		assert.NotContains(t, strings.ToLower(string(d.Metadata)), "stress", "daily summary metadata")
+	}
+	for _, s := range append(steps, rest...) {
+		assert.NotContains(t, strings.ToLower(string(s.Metadata)), "stress", "sample metadata")
+	}
 	for _, name := range []string{"garmin_stress_level", "xiaomi_stress_level", "breathing_disturbance_index",
 		"oxygen_saturation", "ultrahuman_metabolic_score"} {
 		assert.Empty(t, quantitySamples(t, url, key, user, name), "%s is stored although its category is refused", name)
