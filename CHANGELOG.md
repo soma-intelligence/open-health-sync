@@ -27,8 +27,9 @@ release may change the API, the configuration or the database schema.
   set (respiratory, reproductive, blood pressure, sleep, activity, heart). History loaded with
   `ohs import apple-health` before this release has none of them: run the import again
   ([self-hosting.md](docs/self-hosting.md)). Migration `0062` seeds the new names. A pregnancy, lactation or
-  contraceptive entry that is still running is stored with `end_date` null and `ongoing` in its metadata, until its
-  closed copy replaces it.
+  contraceptive entry that is still running is stored with `end_date` null and `ongoing` in its metadata. Once it is
+  closed, the closed copy replaces it, whether it comes from the app or from a later Health app export; an older
+  export imported afterwards does not open it again.
 - Swift SDK: `HealthKitSync.allSupportedTypes` reads the same 37 new types, and `HealthKitUnits` knows the
   `appleEffortScore` unit. An app that passes `allSupportedTypes` to `requestAuthorization` shows its users a new
   Health permission sheet after the update, since the list grew. To keep the list it had before, pass

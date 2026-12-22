@@ -128,8 +128,9 @@ a label in `value_label`:
 
 A pregnancy, lactation or contraceptive entry that the person has not closed has an `endDate` in the
 year 4001 in HealthKit: it is stored with `end_date` null and `"ongoing": true` in its metadata. When
-the person closes it, HealthKit deletes that sample and saves one with the real end, so the
-[deletion line](#deletions) removes the open entry and only the closed one stays.
+the person closes it, the copy with the real end replaces the open one, from the app as from a later
+export. A copy without an end never replaces one that has it, so an entry that the person closes and
+then opens again keeps its last end until it is closed once more.
 
 For consent, the pregnancy, lactation, contraceptive, bleeding and menopause types are
 `reproductive`; `apple_sleeping_breathing_disturbances` and `peripheral_perfusion_index` are
@@ -327,7 +328,8 @@ to 6 tries per part. 401 and 403 stop the import at once: check the token and it
 
 ## Processing notes
 
-- Content is de-duplicated by hash, so the same reading uploaded twice is stored once.
+- Content is de-duplicated by hash, so the same reading uploaded twice is stored once. A pregnancy,
+  lactation or contraceptive entry with a new end replaces the stored one.
 - A deletion line removes the records of a deleted HealthKit sample ([Deletions](#deletions)).
 - A running total HealthKit re-sends with a newer value (a day's step count) replaces the stored
   one.

@@ -1,4 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
+ALTER TABLE ohs_data.category_samples DROP COLUMN IF EXISTS content_mac;
+ALTER TABLE ohs_data.category_samples DROP COLUMN IF EXISTS captured_at;
 DELETE FROM ohs_data.quantity_codes WHERE canonical_code IN (
     'atrial_fibrillation_burden',
     'heart_rate_recovery_one_minute',

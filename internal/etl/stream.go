@@ -50,7 +50,10 @@ import (
 // Replaceable quantity sample with another copy in the object (same identity,
 // or same provider record under another start): which copy wins depends on
 // the others, so those samples are left out of the chunks and written with
-// the held records, in the order the object gave them.
+// the held records, in the order the object gave them. A Replaceable category
+// sample needs no such care: its copy in a later chunk meets the stored row of
+// the earlier one under the rule a batch follows, so the same copy stays (each
+// that replaces the one before counts as written).
 //
 // What still grows with the object, and why:
 //
@@ -198,7 +201,17 @@ func bulkLen(mr *model.MapResult) int {
 // bulkCounts counts the bulk records one read of an object gave, so the
 // second read can be checked against the first.
 type bulkCounts struct {
-	quantity, replaceable, category, heartbeat, observation int
+	quantity, replaceable, category, replaceableCategory, heartbeat, observation int
+}
+
+// addCategories counts the category samples of one mapped record.
+func (n *bulkCounts) addCategories(samples []model.CategorySample) {
+	n.category += len(samples)
+	for i := range samples {
+		if samples[i].Replaceable {
+			n.replaceableCategory++
+		}
+	}
 }
 
 // copyMark is one Replaceable quantity sample of an object: a digest of what
@@ -276,7 +289,7 @@ func (p *objectPlan) note(mr *model.MapResult) {
 			p.moved = append(p.moved, copyMark{movedDigest(p.sc, s), ord})
 		}
 	}
-	p.n.category += len(mr.CategorySamples)
+	p.n.addCategories(mr.CategorySamples)
 	p.n.heartbeat += len(mr.HeartbeatSamples)
 	p.n.observation += len(mr.Observations)
 }
@@ -416,7 +429,7 @@ func streamChunks(ctx context.Context, tx TxLike, bw *batchWrite, reader *Reader
 		chunk.CategorySamples = append(chunk.CategorySamples, mr.CategorySamples...)
 		chunk.HeartbeatSamples = append(chunk.HeartbeatSamples, mr.HeartbeatSamples...)
 		chunk.Observations = append(chunk.Observations, mr.Observations...)
-		seen.category += len(mr.CategorySamples)
+		seen.addCategories(mr.CategorySamples)
 		seen.heartbeat += len(mr.HeartbeatSamples)
 		seen.observation += len(mr.Observations)
 		if bulkLen(chunk) >= plan.chunk {

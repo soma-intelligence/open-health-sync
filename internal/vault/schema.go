@@ -96,8 +96,9 @@ var Schema = map[string]Table{
 			{"device_id", 4, KindText},
 			{"metadata", 5, KindJSON},
 		},
-		Clear:    []string{"id", "tenant_id", "user_id", "provider", "source_slug", "external_id", "category_type", "start_date", "end_date", "content_hash", "ingested_at", "sealed", "tz"},
+		Clear:    []string{"id", "tenant_id", "user_id", "provider", "source_slug", "external_id", "category_type", "start_date", "end_date", "content_hash", "ingested_at", "sealed", "content_mac", "tz", "captured_at"},
 		Identity: []string{"content_hash", "start_date"},
+		MAC:      true,
 	},
 	"heartbeat_samples": {
 		Name: "heartbeat_samples",

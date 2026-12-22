@@ -73,10 +73,11 @@ Stored in `ohs_data.category_samples`.
 | `ValueInt` | `int` |  |
 | `ValueLabel` | `string` |  |
 | `StartDate` | `time.Time` |  |
-| `EndDate` | `time.Time` |  |
+| `EndDate` | `time.Time` | Null when the source gives no end: an entry that is still running. |
 | `SourceName` | `string` |  |
 | `ContentHash` | `string` | De-duplication identity of the source record. Part of the unique key with the time column. |
 | `Metadata` | `map[string]any` | Provider fields kept as sent, plus `timezone` (IANA name) when the provider gives one. |
+| `Replaceable` | `bool` | Writer instruction, not a column: a later copy of an interval replaces the stored one, but a copy without an end never replaces one that has it. |
 
 ### SleepSession
 

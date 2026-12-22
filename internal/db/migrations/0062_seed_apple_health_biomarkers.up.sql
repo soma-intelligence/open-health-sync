@@ -41,3 +41,10 @@ ON CONFLICT (canonical_code) DO UPDATE SET
     hot_table    = EXCLUDED.hot_table,
     promoted     = EXCLUDED.promoted,
     updated_at   = now();
+
+-- A pregnancy, lactation or contraceptive entry is stored while it runs and stored again once it
+-- ends, so a category sample can now be replaced by a later copy of itself, as a quantity sample
+-- is. captured_at orders the two copies (0045); content_mac tells an unchanged sealed row (0050).
+-- NULL in every row written before, which carries no order and is replaced.
+ALTER TABLE ohs_data.category_samples ADD COLUMN IF NOT EXISTS captured_at timestamptz;
+ALTER TABLE ohs_data.category_samples ADD COLUMN IF NOT EXISTS content_mac bytea;

@@ -179,14 +179,14 @@ func TestCategoriesOfTheIOS27SDK(t *testing.T) {
 
 // TestCategoryEntryStillRunning: HealthKit ends an entry the person has not
 // closed in the year 4001 (Date.distantFuture). It is stored without an end
-// and marked ongoing, under another hash than the closed copy that replaces
-// it, so that copy is not dropped as a duplicate.
+// and marked ongoing. The closed copy has the same hash and is Replaceable, so
+// it takes the place of the open one.
 func TestCategoryEntryStillRunning(t *testing.T) {
 	m := New()
-	entry := func(end string) model.CategorySample {
+	entryOf := func(hkType, end string) model.CategorySample {
 		t.Helper()
 		res, err := m.mapRecord(map[string]any{
-			"categoryType": "HKCategoryTypeIdentifierContraceptive", "value": 6.0,
+			"categoryType": "HKCategoryTypeIdentifier" + hkType, "value": 6.0,
 			"startDate": "2026-01-10T14:30:00Z", "endDate": end,
 		}, "user-123")
 		require.NoError(t, err)
@@ -194,6 +194,7 @@ func TestCategoryEntryStillRunning(t *testing.T) {
 		require.Len(t, res.CategorySamples, 1)
 		return res.CategorySamples[0]
 	}
+	entry := func(end string) model.CategorySample { t.Helper(); return entryOf("Contraceptive", end) }
 	start := time.Date(2026, 1, 10, 14, 30, 0, 0, time.UTC)
 
 	open := entry("4001-01-01T00:00:00Z")
@@ -201,16 +202,23 @@ func TestCategoryEntryStillRunning(t *testing.T) {
 	assert.True(t, open.EndDate.IsZero(), "an open entry has no end")
 	assert.Equal(t, true, open.Metadata["ongoing"])
 	assert.Equal(t, "oral", open.ValueLabel)
-	assert.Equal(t, open.ContentHash, entry("4001-01-01T00:00:00.000Z").ContentHash, "as the Swift SDK writes it")
+	assert.True(t, entry("4001-01-01T00:00:00.000Z").EndDate.IsZero(), "as the Swift SDK writes it")
 
 	closed := entry("2026-03-01T09:00:00Z")
 	assert.Equal(t, time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC), closed.EndDate)
 	assert.NotContains(t, closed.Metadata, "ongoing")
-	assert.NotEqual(t, open.ContentHash, closed.ContentHash)
-	assert.Equal(t, model.ComputeContentHash(map[string]string{
+	want := model.ComputeContentHash(map[string]string{
 		"user_id": "user-123", "provider": "apple_health", "category_type": "contraceptive",
 		"start_date": "2026-01-10T14:30:00Z", "value_int": "6",
-	}), closed.ContentHash, "the hash of an entry with an end does not change")
+	})
+	assert.Equal(t, want, closed.ContentHash, "the hash of a category sample does not change")
+	assert.Equal(t, want, open.ContentHash)
+
+	for _, hkType := range []string{"Pregnancy", "Lactation", "Contraceptive"} {
+		assert.True(t, entryOf(hkType, "4001-01-01T00:00:00Z").Replaceable, hkType)
+		assert.True(t, entryOf(hkType, "2026-03-01T09:00:00Z").Replaceable, hkType)
+	}
+	assert.False(t, entryOf("MenstrualFlow", "2026-01-10T15:30:00Z").Replaceable, "any other category sample keeps its first copy")
 
 	// Any other end in the future stays one, for the validator to reject.
 	assert.Equal(t, 4000, entry("4000-12-31T23:59:59Z").EndDate.Year())

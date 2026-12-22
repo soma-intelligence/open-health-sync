@@ -193,9 +193,10 @@ rate, a step count in an hour) that hash can be reversed by trying every candida
 one to one per user. The same key makes the group key of a sealed source:
 `source_key = HMAC(index key, source)` replaces the clear source string in the hourly table.
 
-`daily_summaries` and the other upserts compare rows with `IS DISTINCT FROM` on value columns.
-Sealed bytes differ on every write (fresh nonce), so the comparison moves to a `content_mac`
-column: the HMAC of the row's plaintext. An unchanged row is still not rewritten.
+`daily_summaries`, `category_samples` (since migration 0062) and the other upserts compare rows
+with `IS DISTINCT FROM` on value columns. Sealed bytes differ on every write (fresh nonce), so the
+comparison moves to a `content_mac` column: the HMAC of the row's plaintext. An unchanged row is
+still not rewritten.
 
 ## Aggregates move to Go
 
