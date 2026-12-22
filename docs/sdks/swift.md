@@ -301,6 +301,11 @@ A type the app never asked for is skipped, its anchor is left alone, and
 permission, so a type the user declined is not in that list. `enableBackgroundDelivery` skips the
 same types: after asking for more, call `stopObserving()`, then `enableBackgroundDelivery` again.
 
+**Upgrade the server before the app.** An older server accepts the lines of the new types and skips
+them, and the phone does not send them again. If that happened, upgrade the server, then
+[re-process the user](../self-hosting.md#operating-notes): the raw lines are kept (for
+`OHS_RETENTION_DAYS` when it is set).
+
 **Background delivery.** Call `enableBackgroundDelivery` at every launch, after authorization,
 from `application(_:didFinishLaunchingWithOptions:)`. It turns on HealthKit's background delivery
 for each type and keeps an observer query that runs `sync` when HealthKit reports new samples, even
