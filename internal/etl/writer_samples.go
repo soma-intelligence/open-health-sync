@@ -362,8 +362,9 @@ func mergeUpserts(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, t
 		}
 		for _, st := range copies {
 			at, known := st["captured_at"].(time.Time)
-			if ordered && known && captured.Before(at) {
-				// Stale: the stored copy came from a newer object.
+			if ordered && known && captured.Before(at) && !s.closes(b, st) {
+				// Stale: the stored copy came from a newer object. A copy that
+				// ends a running entry is never stale.
 				m.unchanged++
 				continue
 			}
@@ -560,7 +561,8 @@ var categoryShape = newShape(tCategory, categorySampleColumns, tzPromoted, deriv
 var categoryFigures = []string{"value_int", "value_label", "end_date", "source_name"}
 
 var (
-	categoryLatestWins = latestWins(tCategory, hyperConflict("start_date"), categoryFigures, tzPromoted) +
+	categoryLatestWins = latestWinsFresh(tCategory, hyperConflict("start_date"), categoryFigures, tzPromoted,
+		categoryShape.fresh(tCategory, "EXCLUDED")) +
 		categoryShape.endGuard(tCategory, "EXCLUDED")
 	categoryLatestWinsSealed = categoryShape.latestWinsSealed(hyperConflict("start_date"), categoryFigures)
 )

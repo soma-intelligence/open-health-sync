@@ -37,7 +37,9 @@ const SeriesTable = "series_blobs"
 // passes. The columns the vault migration adds (sealed, content_mac, source_key,
 // worn, tz, derived, synthesized, summary_date) are listed with the tables they
 // were added to (daily_summaries had summary_date already). captured_at
-// (migration 0045) is clear on the five replaceable tables: it is when the raw
+// (migration 0045, later 0053, 0055 and 0062) is clear on the eight tables whose rows
+// a later copy can replace (quantity_samples, category_samples, sleep_sessions, workouts,
+// nutrition_logs, observations, daily_summaries, series_blobs): it is when the raw
 // object a row came from was captured, an ordering timestamp the writer
 // compares in SQL, and it says nothing the clear ingested_at does not.
 

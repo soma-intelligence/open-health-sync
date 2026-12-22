@@ -84,6 +84,36 @@ func TestWriter_ReplaceableCategory(t *testing.T) {
 	})
 }
 
+// A copy with an end replaces a stored one without, whatever the capture times:
+// a closed copy captured before the open one that is stored is not stale, or
+// the entry would stay open for good. Between two copies that both have an end
+// the later capture still wins, and a copy without an end still replaces nothing.
+func TestWriter_ReplaceableCategoryClosedCopyCapturedEarlier(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		start := time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC)
+		end := start.AddDate(0, 0, 5)
+		at := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+		var open time.Time
+		label := func() any { return e.scalar(`SELECT value_label FROM ohs_data.category_samples`) }
+		endOf := func() time.Time {
+			got, _ := e.scalar(`SELECT end_date FROM ohs_data.category_samples`).(time.Time)
+			return got
+		}
+
+		assert.Equal(t, TableCount{Written: 1}, e.writeAt(at.Add(time.Hour), categories(interval(start, open, "open")))[tCategory])
+
+		// Captured an hour before the stored open copy.
+		assert.Equal(t, TableCount{Written: 1}, e.writeAt(at, categories(interval(start, end, "closed")))[tCategory])
+		require.Equal(t, 1, e.count(tCategory))
+		assert.Equal(t, "closed", label())
+		assert.True(t, endOf().Equal(end), "end_date = %s, want %s", endOf(), end)
+
+		// Two copies with an end: the later capture wins, so this older one does not.
+		assert.Equal(t, TableCount{Skipped: 1}, e.writeAt(at.Add(-time.Hour), categories(interval(start, end.AddDate(0, 0, 1), "older")))[tCategory])
+		assert.Equal(t, "closed", label())
+	})
+}
+
 // A category sample that is not Replaceable keeps its first copy, beside
 // Replaceable ones and above the COPY threshold too.
 func TestWriter_CategoryFirstWriteWins(t *testing.T) {

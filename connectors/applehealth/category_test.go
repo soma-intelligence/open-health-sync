@@ -214,11 +214,13 @@ func TestCategoryEntryStillRunning(t *testing.T) {
 	assert.Equal(t, want, closed.ContentHash, "the hash of a category sample does not change")
 	assert.Equal(t, want, open.ContentHash)
 
-	for _, hkType := range []string{"Pregnancy", "Lactation", "Contraceptive"} {
+	for _, hkType := range []string{"Pregnancy", "Lactation", "Contraceptive", "MenstrualFlow",
+		"BleedingDuringPregnancy", "BleedingAfterPregnancy", "BleedingAfterMenopause"} {
+		assert.Equal(t, entryOf(hkType, "4001-01-01T00:00:00Z").ContentHash, entryOf(hkType, "2026-03-01T09:00:00Z").ContentHash, hkType)
 		assert.True(t, entryOf(hkType, "4001-01-01T00:00:00Z").Replaceable, hkType)
 		assert.True(t, entryOf(hkType, "2026-03-01T09:00:00Z").Replaceable, hkType)
 	}
-	assert.False(t, entryOf("MenstrualFlow", "2026-01-10T15:30:00Z").Replaceable, "any other category sample keeps its first copy")
+	assert.False(t, entryOf("CervicalMucusQuality", "2026-01-10T15:30:00Z").Replaceable, "any other category sample keeps its first copy")
 
 	// Any other end in the future stays one, for the validator to reject.
 	assert.Equal(t, 4000, entry("4000-12-31T23:59:59Z").EndDate.Year())

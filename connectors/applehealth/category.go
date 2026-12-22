@@ -100,10 +100,14 @@ var categoryValueLabels = map[string]map[int]string{
 // lactation or a contraceptive entry the person has not closed.
 var openEnd = time.Date(4001, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// closedLater are the categories HealthKit keeps open until the person closes
-// them. Their samples are Replaceable: the copy with an end takes the place of
-// the one without, also from a Health app export, which holds no deletion.
-var closedLater = map[string]bool{"pregnancy": true, "lactation": true, "contraceptive": true}
+// closedLater are the categories HealthKit lets stay open until the person
+// closes them (hasUndeterminedDuration). Their samples are Replaceable: the
+// copy with an end takes the place of the one without, also from a Health app
+// export, which holds no deletion.
+var closedLater = map[string]bool{
+	"pregnancy": true, "lactation": true, "contraceptive": true, "menstrual_flow": true,
+	"bleeding_during_pregnancy": true, "bleeding_after_pregnancy": true, "bleeding_after_menopause": true,
+}
 
 // mapCategory transforms a raw Apple Health category record into a canonical CategorySample.
 func (m *mapper) mapCategory(record map[string]any, userID string) (*model.MapResult, error) {

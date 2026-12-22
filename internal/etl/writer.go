@@ -846,6 +846,13 @@ func replaceableSplit[T any](rows []T, replaceable func(T) bool, key func(T) cop
 // stored (see notStale). extra are the promoted columns read from metadata,
 // which follow it.
 func latestWins(table, conflictCols string, figures, extra []string) string {
+	return latestWinsFresh(table, conflictCols, figures, extra, notStale(table+".captured_at", "EXCLUDED.captured_at"))
+}
+
+// latestWinsFresh is latestWins with the condition fresh in place of notStale,
+// for a table whose rule on what may replace a stored row has more to it
+// (shape.fresh).
+func latestWinsFresh(table, conflictCols string, figures, extra []string, fresh string) string {
 	// The existing row is referenced by the unqualified table name.
 	alias := table
 	set := make([]string, 0, len(figures)+2)
@@ -862,15 +869,16 @@ func latestWins(table, conflictCols string, figures, extra []string) string {
 		set = append(set, x+" = EXCLUDED."+x)
 	}
 	return fmt.Sprintf(" ON CONFLICT (%s) DO UPDATE SET %s WHERE (%s) IS DISTINCT FROM (%s) AND %s",
-		conflictCols, strings.Join(set, ", "), strings.Join(stored, ", "), strings.Join(merged, ", "),
-		notStale(alias+".captured_at", "EXCLUDED.captured_at"))
+		conflictCols, strings.Join(set, ", "), strings.Join(stored, ", "), strings.Join(merged, ", "), fresh)
 }
 
 // notStale is the condition under which a new copy may replace a stored row:
 // it was captured at or after the stored one. Equal times replace, so
 // processing one object again after a mapper fix still corrects its rows. A
 // row stored before captured_at existed, and a copy whose capture time is
-// unknown, carry no order and replace as before.
+// unknown, carry no order and replace as before. A table that keeps its end
+// lets a copy with an end replace a row without one whatever the times
+// (shape.fresh).
 func notStale(stored, incoming string) string {
 	return fmt.Sprintf("(%[1]s IS NULL OR %[2]s IS NULL OR %[2]s >= %[1]s)", stored, incoming)
 }
