@@ -142,24 +142,113 @@ result of a user, erase the provider: `DELETE /v1/users/{id}/data/labs`.
 
 ## Unit normalization
 
-Each result keeps its value and unit as sent. For a few analytes the server also stores the
-value in one canonical unit, `normalized_value` and `normalized_unit`, so results from labs
-that report in different units compare. It converts only where the conversion is exact (a
-fixed molar mass or a defined equation) and never guesses: a unit it does not know exactly, a
-LOINC code outside the table or a result without a LOINC code is left without a normalized
-value. Units match exactly, case included (`mmol/L`, not `mmol/l`).
+Open Health Sync knows 90 analytes by LOINC code: each has a key (`apob`), a display name
+(`Apolipoprotein B`), its LOINC codes, and one canonical unit. Each result keeps its value and
+unit as sent. For a result of a catalog analyte the server also stores the value in the
+canonical unit, `normalized_value` and `normalized_unit`, so results from labs that report in
+different units compare. It converts only where the conversion is exact (a fixed molar mass, a
+fixed factor between unit names or a defined equation) and never guesses: a unit it does not
+know exactly, a LOINC code outside the catalog or a result without a LOINC code is left without
+a normalized value. Units match exactly, case included (`mmol/L`, not `mmol/l`).
 
-| Analyte | LOINC codes | Canonical unit | From | Conversion |
+| Key | Name | LOINC codes | Unit | Converted from |
 |---|---|---|---|---|
-| Glucose | 2345-7, 2339-0, 1558-6, 14749-6, 15074-8 | mg/dL | mmol/L | × 18.0156 (180.156 g/mol) |
-| Cholesterol (total, HDL, LDL) | 2093-3, 14647-2, 35200-5, 2085-9, 13457-7, 18262-6, 2089-1 | mg/dL | mmol/L | × 38.665 (386.65 g/mol) |
-| HbA1c | 4548-4, 17856-6, 59261-8 | % | mmol/mol | ÷ 10.929 + 2.15 (IFCC to NGSP master equation) |
-| Creatinine | 2160-0, 38483-4, 14682-9 | mg/dL | umol/L | ÷ 88.40 (113.12 g/mol) |
-| Vitamin D (25-hydroxy) | 1989-3, 62292-8, 14635-7 | ng/mL | nmol/L | ÷ 2.496 (400.64 g/mol) |
+| `glucose` | Glucose | 2345-7, 2339-0, 1558-6, 14749-6, 15074-8 | mg/dL | mmol/L × 18.0156 (molar mass of glucose 180.156 g/mol) |
+| `cholesterol_total` | Total cholesterol | 2093-3, 14647-2, 35200-5 | mg/dL | mmol/L × 38.665 (molar mass of cholesterol 386.65 g/mol) |
+| `cholesterol_hdl` | HDL cholesterol | 2085-9 | mg/dL | mmol/L × 38.665 (molar mass of cholesterol 386.65 g/mol) |
+| `cholesterol_ldl` | LDL cholesterol | 13457-7, 18262-6, 2089-1 | mg/dL | mmol/L × 38.665 (molar mass of cholesterol 386.65 g/mol) |
+| `hba1c` | HbA1c | 4548-4, 17856-6, 59261-8 | % | mmol/mol ÷ 10.929 + 2.15 (IFCC to NGSP master equation) |
+| `creatinine` | Creatinine | 2160-0, 38483-4, 14682-9 | mg/dL | umol/L ÷ 88.40 (113.12 g/mol) |
+| `vitamin_d_25oh` | Vitamin D (25-hydroxy) | 1989-3, 62292-8, 14635-7 | ng/mL | nmol/L ÷ 2.496 (400.64 g/mol) |
+| `apob` | Apolipoprotein B | 1884-6 | mg/dL | g/L × 100 (1 g/L = 100 mg/dL) |
+| `apoa1` | Apolipoprotein A1 | 1869-7 | mg/dL | g/L × 100 (1 g/L = 100 mg/dL) |
+| `lpa_mass` | Lipoprotein(a) mass | 10835-7 | mg/dL | mg/L × 0.1 (1 mg/L = 0.1 mg/dL) |
+| `lpa_molar` | Lipoprotein(a) molar | 43583-4 | nmol/L | none |
+| `triglycerides` | Triglycerides | 2571-8, 14927-8 | mg/dL | g/L × 100 (1 g/L = 100 mg/dL) |
+| `non_hdl_cholesterol` | Non-HDL cholesterol | 43396-1 | mg/dL | mmol/L × 38.665 (molar mass of cholesterol 386.65 g/mol) |
+| `vldl_cholesterol` | VLDL cholesterol | 13458-5 | mg/dL | mmol/L × 38.665 (molar mass of cholesterol 386.65 g/mol) |
+| `insulin` | Insulin | 20448-7, 27873-9 | u[IU]/mL | m[IU]/L, same value |
+| `c_peptide` | C-peptide | 1986-9 | ng/mL | ug/L, same value |
+| `hs_crp` | High-sensitivity CRP | 30522-7 | mg/L | mg/dL × 10 (1 mg/dL = 10 mg/L) |
+| `crp` | C-reactive protein | 1988-5 | mg/L | mg/dL × 10 (1 mg/dL = 10 mg/L) |
+| `esr` | Erythrocyte sedimentation rate | 4537-7 | mm/h | none |
+| `homocysteine` | Homocysteine | 13965-9, 2428-1 | umol/L | mg/L × 1000/135.19 (molar mass of homocysteine 135.19 g/mol) |
+| `urate` | Uric acid | 3084-1, 14933-6 | mg/dL | umol/L × 0.016811 (molar mass of uric acid 168.11 g/mol) |
+| `il6` | Interleukin-6 | 26881-3 | pg/mL | ng/L, same value |
+| `fibrinogen` | Fibrinogen | 3255-7 | mg/dL | g/L × 100 (1 g/L = 100 mg/dL) |
+| `wbc` | White blood cells | 6690-2 | 10*3/uL | 10*9/L, same value |
+| `platelets` | Platelets | 777-3 | 10*3/uL | 10*9/L, same value |
+| `rbc` | Red blood cells | 789-8 | 10*6/uL | 10*12/L, same value |
+| `hemoglobin` | Hemoglobin | 718-7 | g/dL | g/L × 0.1 (1 g/L = 0.1 g/dL) |
+| `mchc` | MCHC | 786-4 | g/dL | g/L × 0.1 (1 g/L = 0.1 g/dL) |
+| `hematocrit` | Hematocrit | 4544-3 | % | L/L × 100 (1 L/L = 100 %) |
+| `mcv` | MCV | 787-2 | fL | none |
+| `mpv` | MPV | 32623-1 | fL | none |
+| `mch` | MCH | 785-6 | pg | none |
+| `rdw` | RDW | 788-0 | % | none |
+| `neutrophils` | Neutrophils | 751-8 | 10*3/uL | 10*9/L, same value |
+| `lymphocytes` | Lymphocytes | 731-0 | 10*3/uL | 10*9/L, same value |
+| `monocytes` | Monocytes | 742-7 | 10*3/uL | 10*9/L, same value |
+| `eosinophils` | Eosinophils | 711-2 | 10*3/uL | 10*9/L, same value |
+| `basophils` | Basophils | 704-7 | 10*3/uL | 10*9/L, same value |
+| `alt` | ALT | 1742-6 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
+| `ast` | AST | 1920-8 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
+| `alp` | Alkaline phosphatase | 6768-6 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
+| `ggt` | GGT | 2324-2 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
+| `bilirubin_total` | Total bilirubin | 1975-2, 14631-6 | mg/dL | umol/L × 0.05847 (molar mass of bilirubin 584.7 g/mol) |
+| `bilirubin_direct` | Direct bilirubin | 1968-7, 14629-0 | mg/dL | none |
+| `albumin` | Albumin | 1751-7 | g/dL | g/L × 0.1 (1 g/L = 0.1 g/dL) |
+| `total_protein` | Total protein | 2885-2 | g/dL | g/L × 0.1 (1 g/L = 0.1 g/dL) |
+| `egfr` | eGFR | 98979-8 | mL/min/{1.73_m2} | none |
+| `cystatin_c` | Cystatin C | 33863-2 | mg/L | none |
+| `urea_nitrogen` | Urea nitrogen | 3094-0, 22664-7 | mg/dL | mmol/L × 2.8014 (urea holds two nitrogens: 2 x 14.007 g/mol) |
+| `urine_acr` | Urine albumin to creatinine ratio | 9318-7, 14959-1, 32294-1 | mg/g | mg/mmol × 1000/113.12 (molar mass of creatinine 113.12 g/mol) |
+| `sodium` | Sodium | 2951-2 | mmol/L | meq/L, same value |
+| `potassium` | Potassium | 2823-3 | mmol/L | meq/L, same value |
+| `chloride` | Chloride | 2075-0 | mmol/L | meq/L, same value |
+| `bicarbonate` | Bicarbonate | 2028-9 | mmol/L | meq/L, same value |
+| `calcium` | Calcium | 17861-6, 2000-8 | mg/dL | mmol/L × 4.0078 (molar mass of calcium 40.078 g/mol) |
+| `magnesium` | Magnesium | 19123-9, 2601-3 | mg/dL | mmol/L × 2.4305 (molar mass of magnesium 24.305 g/mol) |
+| `phosphate` | Phosphate | 2777-1, 14879-1 | mg/dL | mmol/L × 3.0974 (molar mass of phosphorus 30.974 g/mol, result as phosphorus) |
+| `magnesium_rbc` | Red cell magnesium | 26746-8 | mg/dL | none |
+| `tsh` | TSH | 3016-3, 11580-8 | m[IU]/L | u[IU]/mL, same value |
+| `free_t4` | Free T4 | 3024-7, 14920-3 | ng/dL | pmol/L × 0.077687 (molar mass of thyroxine 776.87 g/mol) |
+| `free_t3` | Free T3 | 3051-0, 14928-6 | pg/mL | pmol/L × 0.65097 (molar mass of triiodothyronine 650.97 g/mol) |
+| `tpo_antibodies` | Thyroid peroxidase antibodies | 8099-4 | [IU]/mL | k[IU]/L, same value |
+| `tg_antibodies` | Thyroglobulin antibodies | 8098-6 | [IU]/mL | k[IU]/L, same value |
+| `ferritin` | Ferritin | 2276-4, 20567-4 | ng/mL | ug/L, same value |
+| `iron` | Iron | 2498-4, 14798-3 | ug/dL | umol/L × 5.5845 (molar mass of iron 55.845 g/mol) |
+| `tibc` | Total iron binding capacity | 2500-7, 14800-7 | ug/dL | umol/L × 5.5845 (molar mass of iron 55.845 g/mol) |
+| `transferrin` | Transferrin | 3034-6 | mg/dL | g/L × 100 (1 g/L = 100 mg/dL) |
+| `transferrin_saturation` | Transferrin saturation | 2502-3 | % | none |
+| `vitamin_b12` | Vitamin B12 | 2132-9, 14685-2 | pg/mL | pmol/L × 1.3554 (molar mass of cobalamin 1355.4 g/mol) |
+| `folate` | Folate | 2284-8, 14732-2 | ng/mL | nmol/L × 0.4414 (molar mass of folic acid 441.4 g/mol) |
+| `zinc` | Zinc | 5763-8 | ug/dL | none |
+| `testosterone_total` | Total testosterone | 2986-8, 14913-8 | ng/dL | nmol/L × 28.84 (molar mass of testosterone 288.4 g/mol) |
+| `testosterone_free` | Free testosterone | 2991-8 | pg/mL | none |
+| `shbg` | SHBG | 13967-5 | nmol/L | none |
+| `estradiol` | Estradiol | 2243-4, 14715-7 | pg/mL | pmol/L × 0.2724 (molar mass of estradiol 272.4 g/mol) |
+| `progesterone` | Progesterone | 2839-9, 14890-8 | ng/mL | nmol/L × 0.3145 (molar mass of progesterone 314.5 g/mol) |
+| `cortisol` | Cortisol | 2143-6, 14675-3 | ug/dL | nmol/L × 0.03625 (molar mass of cortisol 362.5 g/mol) |
+| `dhea_s` | DHEA-S | 2191-5, 14688-6 | ug/dL | umol/L × 36.85 (molar mass of DHEA sulfate 368.5 g/mol) |
+| `lh` | LH | 10501-5 | m[IU]/mL | [IU]/L, same value |
+| `fsh` | FSH | 15067-2 | m[IU]/mL | [IU]/L, same value |
+| `prolactin` | Prolactin | 2842-3 | ng/mL | ug/L, same value |
+| `igf1` | IGF-1 | 2484-4 | ng/mL | ug/L, same value |
+| `amh` | AMH | 38476-8 | ng/mL | ug/L, same value |
+| `pth` | Parathyroid hormone | 2731-8 | pg/mL | ng/L, same value |
+| `psa` | PSA | 2857-1 | ng/mL | ug/L, same value |
+| `nt_probnp` | NT-proBNP | 33762-6 | pg/mL | ng/L, same value |
+| `hs_troponin_t` | High-sensitivity troponin T | 67151-1 | ng/L | pg/mL, same value |
+| `hs_troponin_i` | High-sensitivity troponin I | 89579-7 | ng/L | pg/mL, same value |
+| `ck` | Creatine kinase | 2157-6 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
+| `ldh` | LDH | 2532-0, 14804-9 | U/L | ukat/L × 60 (1 ukat/L = 60 U/L) |
 
-A value already in the canonical unit is copied. Triglycerides are not normalized: their
-molar mass depends on the fatty acids, so there is no exact factor. The reference range is
-never converted.
+A value already in the canonical unit is copied. A pair that is not in the table is not
+converted: triglycerides in mmol/L stay as sent, because their molar mass depends on the fatty
+acids, and so do insulin in pmol/L and lipoprotein(a) mass in nmol/L. The catalog holds no
+reference range and never says what is normal: the range and the flag are the lab's own, and
+they are never converted.
 
 ## Reading them back
 
