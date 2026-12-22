@@ -62,7 +62,8 @@ final class SyncFlowUITests: XCTestCase {
         XCTAssertTrue(scrollUntilExists(allow, in: app, towardTop: true), dump(app))
         allow.tap()
         tapTurnOnAllInHealthSheet(app, retapping: allow)
-        tapAllowInHealthSheet(app)
+        // The button is enabled again once the request ended.
+        allowInHealthSheet(app, until: { allow.exists && allow.isEnabled && allow.isHittable })
         XCTAssertTrue(scrollUntilExists(element(app, startingWith: "Health access requested"), in: app), dump(app))
 
         // First sync: the seeded readings go up.
@@ -104,12 +105,11 @@ final class SyncFlowUITests: XCTestCase {
         app.launch()
 
         // A second run finds the old types decided: no sheet, the sync runs at once.
+        let ended = notice(app, startingWith: "Sync ended")
         if waitForHealthSheet(app, orNotice: "Sync ended") {
             tapTurnOnAllInHealthSheet(app)
-            tapAllowInHealthSheet(app)
+            allowInHealthSheet(app, until: { ended.exists })
         }
-        let ended = notice(app, startingWith: "Sync ended")
-        XCTAssertTrue(ended.waitForExistence(timeout: sheetTimeout), dump(app))
         if #available(iOS 27.0, *) {
             XCTAssertEqual(ended.label, "Sync ended: 37 types skipped.")
         } else {
@@ -173,44 +173,47 @@ final class SyncFlowUITests: XCTestCase {
         XCTFail("no button that turns every type on in the Health sheet\n" + dump(app))
     }
 
-    /// Taps the sheet's Allow button once it is enabled. Allow stays disabled until a type is
-    /// turned on, and a tap that turns every type on made while the sheet is still settling can
-    /// be lost (seen on CI runners), so that button is tapped again while Allow stays disabled.
-    /// iOS 27 has no Allow button at the top of the sheet: swipe toward its end until one shows.
-    private func tapAllowInHealthSheet(_ app: XCUIApplication) {
+    /// Answers the Health sheet, and any system screen after it, until `finished`: taps "Allow",
+    /// or on iOS 27 "Continue", which stands at the end of the sheet above "Don't Allow". Allow
+    /// stays disabled until a type is turned on, and a tap that turns every type on made while
+    /// the sheet is still settling can be lost (seen on CI runners), so that button is tapped
+    /// again while Allow stays disabled.
+    private func allowInHealthSheet(_ app: XCUIApplication, until finished: () -> Bool) {
         let roots = [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")]
         let allow = NSPredicate(format: "identifier == %@ OR label == %@", "UIA.Health.AuthSheet.DoneButton", "Allow")
+        // A text with this label, perhaps inside a button without one.
+        let proceed = NSPredicate(format: "label == %@", "Continue")
+        let sheet = NSPredicate(format: "label IN %@", ["Health Access", "Don't Allow", "Don\u{2019}t Allow"])
         let deadline = Date().addingTimeInterval(sheetTimeout)
         var retryAt = Date().addingTimeInterval(3)
         var retapped = false
         while Date() < deadline {
-            var disabled = false
-            for root in roots {
-                let done = root.buttons.matching(allow).firstMatch
-                guard done.exists && done.isHittable else {
-                    continue
-                }
-                if done.isEnabled {
-                    done.tap()
-                    return
-                }
-                disabled = true
+            if finished() {
+                return
             }
-            if Date() >= retryAt {
+            let answers = roots
+                .flatMap { [$0.buttons.matching(allow).firstMatch, $0.descendants(matching: .any).matching(proceed).firstMatch] }
+                .filter { $0.exists && $0.isHittable }
+            if let answer = answers.first(where: { $0.isEnabled }) {
+                answer.tap()
+                retryAt = Date().addingTimeInterval(3)
+            } else if Date() >= retryAt {
                 let all = roots.map { $0.descendants(matching: .any).matching(turnOnAll).firstMatch }
                     .first { $0.exists && $0.isHittable }
-                // With Allow out of sight, only the button's label tells whether the tap was lost.
-                if let all, disabled || (!retapped && ["Turn On All", "Select All"].contains { all.label.hasPrefix($0) }) {
+                // With no answer in sight, only the button's label tells whether the tap was lost.
+                if let all, !answers.isEmpty
+                    || (!retapped && ["Turn On All", "Select All"].contains { all.label.hasPrefix($0) }) {
                     all.tap()
                     retapped = true
                     retryAt = Date().addingTimeInterval(3)
-                } else if !disabled {
+                } else if answers.isEmpty,
+                          roots.contains(where: { $0.descendants(matching: .any).matching(sheet).firstMatch.exists }) {
                     app.swipeUp(velocity: .fast)
                 }
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        XCTFail("no enabled \"Allow\" in the Health sheet\n" + dump(app))
+        XCTFail("the Health sheet is not answered\n" + dump(app))
     }
 
     /// The list is lazy: rows off screen are not in the accessibility tree until shown. Swipes
