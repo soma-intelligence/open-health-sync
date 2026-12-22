@@ -12,6 +12,15 @@ import XCTest
 ///   OHS_BPM    comma separated heart rates the app writes to Health before syncing
 final class SyncFlowUITests: XCTestCase {
     private let timeout: TimeInterval = 60
+    /// The Health sheet needs longer: the Health service of a simulator that has just booted
+    /// answers after about 40 seconds, more on a loaded machine, and a request waits for it.
+    private let sheetTimeout: TimeInterval = 180
+
+    /// The button of the Health sheet that turns every type on: "Turn On All", and
+    /// "Select All 197 Topics" since iOS 27.
+    private let turnOnAll = NSPredicate(
+        format: "label == %@ OR label BEGINSWITH %@ OR identifier == %@",
+        "Turn On All", "Select All", "UIA.Health.AuthSheet.AllCategoryButton")
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -52,7 +61,7 @@ final class SyncFlowUITests: XCTestCase {
         let allow = app.buttons["Allow Health access"]
         XCTAssertTrue(scrollUntilExists(allow, in: app, towardTop: true), dump(app))
         allow.tap()
-        tapInHealthSheet(app, "Turn On All", retapping: allow)
+        tapTurnOnAllInHealthSheet(app, retapping: allow)
         tapAllowInHealthSheet(app)
         XCTAssertTrue(scrollUntilExists(element(app, startingWith: "Health access requested"), in: app), dump(app))
 
@@ -69,43 +78,83 @@ final class SyncFlowUITests: XCTestCase {
     /// The app asks for read access to every type the SDK supports, as an app that passes
     /// `HealthKitSync.allSupportedTypes` does. HealthKit raises an exception for a type or a
     /// combination it refuses, which ends the app: the sheet must appear and the app must stay
-    /// up. Needs no server. test/e2e/apps.sh runs it with the other test, as it runs the whole scheme.
+    /// up. Needs no server. test/e2e/apps.sh runs it with the other tests, as it runs the whole scheme.
     func testAuthorizingEveryTypeShowsTheSheet() throws {
         let app = XCUIApplication()
-        // A second run finds the types already decided and iOS shows no sheet: start undecided.
-        app.resetAuthorizationStatus(for: .health)
         app.launchEnvironment["OHS_UITEST_REQUEST_ALL_TYPES"] = "1"
         app.launch()
 
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let sheet = NSPredicate(format: "label == %@ OR identifier == %@ OR identifier == %@",
-                                "Turn On All", "UIA.Health.AuthSheet.AllCategoryButton",
-                                "UIA.Health.AuthSheet.DoneButton")
-        let deadline = Date().addingTimeInterval(timeout)
-        var shown = false
-        while Date() < deadline, !shown {
-            XCTAssertNotEqual(app.state, .notRunning, "the app ended while asking for the types")
-            shown = [app, springboard].contains {
-                $0.descendants(matching: .any).matching(sheet).firstMatch.exists
-            }
-            if !shown {
-                Thread.sleep(forTimeInterval: 0.5)
-            }
-        }
-        XCTAssertTrue(shown, "no Health permission sheet\n" + dump(app))
+        // On a simulator where someone answered the sheet before, every type is decided and
+        // iOS shows none. HealthKit then knows the whole list, which is what this test is
+        // about, so the app's notice of it passes too.
+        waitForHealthSheet(app, orNotice: "Every supported type was decided before.")
 
         // A refused type raises its exception a moment after the request: give it time.
         Thread.sleep(forTimeInterval: 3)
-        XCTAssertNotEqual(app.state, .notRunning, "the app ended after the sheet appeared")
+        XCTAssertNotEqual(app.state, .notRunning, "the app ended after the request")
     }
 
-    /// The Health sheet is a system view shown over the app; look for the control in the app and
-    /// in SpringBoard, since the host process differs between iOS versions.
+    /// An app that asked for the types of before the biomarkers and then syncs every type the
+    /// SDK supports, as an update of the package makes it do: the sync ends, and only the types
+    /// never asked for are skipped. Needs no server. It assumes that nobody ever allowed or
+    /// declined the new types for this app on this simulator: the other tests never do.
+    func testSyncingMoreTypesThanAsked() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["OHS_UITEST_SYNC_MORE_TYPES"] = "1"
+        app.launch()
+
+        // A second run finds the old types decided: no sheet, the sync runs at once.
+        if waitForHealthSheet(app, orNotice: "Sync ended") {
+            tapTurnOnAllInHealthSheet(app)
+            tapAllowInHealthSheet(app)
+        }
+        let ended = notice(app, startingWith: "Sync ended")
+        XCTAssertTrue(ended.waitForExistence(timeout: sheetTimeout), dump(app))
+        if #available(iOS 27.0, *) {
+            XCTAssertEqual(ended.label, "Sync ended: 37 types skipped.")
+        } else {
+            // An older iOS does not have all of the new types.
+            XCTAssertNotEqual(ended.label, "Sync ended: 0 types skipped.")
+        }
+    }
+
+    /// Waits until the Health sheet is on screen (true) or the app shows a notice that starts
+    /// with `prefix` (false). Fails when neither comes or the app ends.
+    @discardableResult
+    private func waitForHealthSheet(_ app: XCUIApplication, orNotice prefix: String) -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let sheet = NSCompoundPredicate(orPredicateWithSubpredicates: [
+            turnOnAll, NSPredicate(format: "identifier == %@", "UIA.Health.AuthSheet.DoneButton"),
+        ])
+        let deadline = Date().addingTimeInterval(sheetTimeout)
+        while Date() < deadline {
+            XCTAssertNotEqual(app.state, .notRunning, "the app ended while asking for the types")
+            for root in [app, springboard] where root.descendants(matching: .any).matching(sheet).firstMatch.exists {
+                return true
+            }
+            if notice(app, startingWith: prefix).exists {
+                return false
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTFail("no Health permission sheet\n" + dump(app))
+        return false
+    }
+
+    /// The notice the app keeps at the bottom of the screen during a UI test request.
+    private func notice(_ app: XCUIApplication, startingWith prefix: String) -> XCUIElement {
+        return app.staticTexts.matching(identifier: "uiTestNotice")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    /// Taps the button that turns every type on. The Health sheet is a system view shown over
+    /// the app; look for the control in the app and in SpringBoard, since the host process
+    /// differs between iOS versions.
     /// With `retapping`, taps that button again when the sheet has not shown after a while and
     /// the button is enabled again, that is when the first tap started nothing.
-    private func tapInHealthSheet(_ app: XCUIApplication, _ label: String, retapping button: XCUIElement? = nil) {
+    private func tapTurnOnAllInHealthSheet(_ app: XCUIApplication, retapping button: XCUIElement? = nil) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = Date().addingTimeInterval(sheetTimeout)
         var retapAt = button == nil ? Date.distantFuture : Date().addingTimeInterval(15)
         while Date() < deadline {
             if Date() >= retapAt, let button, button.exists, button.isHittable, button.isEnabled {
@@ -113,8 +162,7 @@ final class SyncFlowUITests: XCTestCase {
                 retapAt = .distantFuture
             }
             for root in [app, springboard] {
-                let control = root.descendants(matching: .any)
-                    .matching(NSPredicate(format: "label == %@ OR identifier == %@", label, label)).firstMatch
+                let control = root.descendants(matching: .any).matching(turnOnAll).firstMatch
                 if control.exists && control.isHittable {
                     control.tap()
                     return
@@ -122,36 +170,42 @@ final class SyncFlowUITests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        XCTFail("no \"\(label)\" in the Health sheet\n" + dump(app))
+        XCTFail("no button that turns every type on in the Health sheet\n" + dump(app))
     }
 
     /// Taps the sheet's Allow button once it is enabled. Allow stays disabled until a type is
-    /// turned on, and a "Turn On All" tap made while the sheet is still settling can be lost
-    /// (seen on CI runners), so "Turn On All" is tapped again while Allow stays disabled.
+    /// turned on, and a tap that turns every type on made while the sheet is still settling can
+    /// be lost (seen on CI runners), so that button is tapped again while Allow stays disabled.
+    /// iOS 27 has no Allow button at the top of the sheet: swipe toward its end until one shows.
     private func tapAllowInHealthSheet(_ app: XCUIApplication) {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let deadline = Date().addingTimeInterval(timeout)
-        var turnOnAt = Date().addingTimeInterval(3)
+        let roots = [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")]
+        let allow = NSPredicate(format: "identifier == %@ OR label == %@", "UIA.Health.AuthSheet.DoneButton", "Allow")
+        let deadline = Date().addingTimeInterval(sheetTimeout)
+        var retryAt = Date().addingTimeInterval(3)
+        var retapped = false
         while Date() < deadline {
-            for root in [app, springboard] {
-                let done = root.buttons
-                    .matching(NSPredicate(format: "identifier == %@ OR label == %@",
-                                          "UIA.Health.AuthSheet.DoneButton", "Allow")).firstMatch
-                guard done.exists else {
+            var disabled = false
+            for root in roots {
+                let done = root.buttons.matching(allow).firstMatch
+                guard done.exists && done.isHittable else {
                     continue
                 }
-                if done.isEnabled && done.isHittable {
+                if done.isEnabled {
                     done.tap()
                     return
                 }
-                if Date() >= turnOnAt {
-                    let all = root.descendants(matching: .any)
-                        .matching(NSPredicate(format: "label == %@ OR identifier == %@",
-                                              "Turn On All", "UIA.Health.AuthSheet.AllCategoryButton")).firstMatch
-                    if all.exists && all.isHittable {
-                        all.tap()
-                    }
-                    turnOnAt = Date().addingTimeInterval(3)
+                disabled = true
+            }
+            if Date() >= retryAt {
+                let all = roots.map { $0.descendants(matching: .any).matching(turnOnAll).firstMatch }
+                    .first { $0.exists && $0.isHittable }
+                // With Allow out of sight, only the button's label tells whether the tap was lost.
+                if let all, disabled || (!retapped && ["Turn On All", "Select All"].contains { all.label.hasPrefix($0) }) {
+                    all.tap()
+                    retapped = true
+                    retryAt = Date().addingTimeInterval(3)
+                } else if !disabled {
+                    app.swipeUp(velocity: .fast)
                 }
             }
             Thread.sleep(forTimeInterval: 0.5)

@@ -11,11 +11,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         AppModel.shared.resumeBackgroundDelivery()
-        #if DEBUG
-        if UITestSeed.requestsAllTypes {
-            Task { await AppModel.shared.requestAllTypesForUITest() }
-        }
-        #endif
         return true
     }
 }
@@ -28,6 +23,9 @@ struct ExampleApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(AppModel.shared)
+                #if DEBUG
+                .modifier(UITestRequest(model: .shared))
+                #endif
         }
     }
 }

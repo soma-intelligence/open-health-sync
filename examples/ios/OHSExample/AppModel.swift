@@ -122,11 +122,32 @@ final class AppModel: ObservableObject {
     #if DEBUG
     /// Asks for read access to every type the SDK supports, as the UI test
     /// `testAuthorizingEveryTypeShowsTheSheet` needs. HealthKit raises an exception for a type
-    /// it refuses, which ends the app and fails that test.
+    /// it refuses, which ends the app and fails that test. iOS shows no sheet once every type
+    /// is decided: the notice then says so. A status Health cannot tell is not taken for that.
     func requestAllTypesForUITest() async {
+        let types = HealthKitSync.allSupportedTypes
+        let status = try? await healthStore.statusForAuthorizationRequest(
+            toShare: [], read: HealthKitSync.authorizationTypes(for: types))
+        if status == .unnecessary {
+            notice = "Every supported type was decided before."
+            return
+        }
         do {
-            try await healthSync.requestAuthorization(for: HealthKitSync.allSupportedTypes)
+            try await healthSync.requestAuthorization(for: types)
             notice = "Health access requested for every supported type."
+        } catch {
+            notice = ErrorText.lines(for: error).joined(separator: "\n")
+        }
+    }
+
+    /// Asks for the types of before the biomarkers, then syncs every supported type, as an
+    /// updated app that has not asked again does (`testSyncingMoreTypesThanAsked`).
+    func syncMoreTypesThanAskedForUITest() async {
+        let sync = UITestSeed.syncWithoutServer(store: healthStore)
+        do {
+            try await sync.requestAuthorization(for: HealthKitSync.typesBeforeBiomarkers)
+            let report = try await sync.sync(types: HealthKitSync.allSupportedTypes)
+            notice = "Sync ended: \(report.typesWithoutPermission.count) types skipped."
         } catch {
             notice = ErrorText.lines(for: error).joined(separator: "\n")
         }
