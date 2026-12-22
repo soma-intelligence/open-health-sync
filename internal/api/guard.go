@@ -70,6 +70,11 @@ func (s *server) limitedLookup(lookup auth.Lookup, live *liveLimiter) auth.Looku
 			return p, nil
 		}
 		if ok, wait, _ := l.allow(limitKey(p), ""); !ok {
+			// The auth slot stays empty on throttling. Retain the trusted
+			// actor for classification without changing the audit decision.
+			if result := hostedResult(ctx); result != nil {
+				result.limited = &p
+			}
 			s.metrics.rateLimited[groupAPI].Add(1)
 			slog.DebugContext(ctx, "api: rate limited", "route_group", groupAPI)
 			return auth.Principal{}, &auth.LimitedError{RetryAfter: wait}

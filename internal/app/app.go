@@ -45,6 +45,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/deletion"
 	"github.com/soma-intelligence/open-health-sync/internal/etl"
 	"github.com/soma-intelligence/open-health-sync/internal/etl/automation"
+	"github.com/soma-intelligence/open-health-sync/internal/hostedmetrics"
 	"github.com/soma-intelligence/open-health-sync/internal/memlimit"
 	"github.com/soma-intelligence/open-health-sync/internal/ops"
 	"github.com/soma-intelligence/open-health-sync/internal/providerset"
@@ -506,6 +507,13 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			// process, ended when the server shuts down.
 			deps.Stream = api.NewStreamHub(pool, api.StreamOptions{Max: cfg.StreamMax, MaxPerTenant: cfg.StreamMaxPerTenant})
 			goRole("event stream", func() error { return deps.Stream.Run(ctx) })
+		}
+		if opts.lookup != nil {
+			if enabled, _ := opts.lookup("OHS_HOSTED_READ_METRICS"); enabled == "true" {
+				reads := hostedmetrics.New(pool, true)
+				defer reads.Close()
+				deps.HostedReads = reads
+			}
 		}
 		srv := newHTTPServer(cfg.Listen, api.NewRouter(deps), logger)
 		if deps.Stream != nil {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -45,6 +46,10 @@ const DefaultIngestLimit = 8
 
 // Deps is what the router needs.
 type Deps struct {
+	HostedReads interface {
+		ObserveRead(tenantID uuid.UUID, at time.Time, status int, complete, externalProjectKey, nonempty bool)
+		Gap()
+	}
 	Pool  *pgxpool.Pool
 	Store *tenant.Store
 	Raw   rawstore.Store
@@ -372,6 +377,11 @@ func (s *server) instrument(next http.Handler) http.Handler {
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(semconv.HTTPRequestMethodKey.String(method), attribute.String(tracing.AttrRequestID, id)))
 		ctx, slot := auth.WithSlot(reqid.With(ctx, id))
+		var result *sampleResult
+		if s.d.HostedReads != nil && r.Method == http.MethodGet {
+			result = &sampleResult{}
+			ctx = context.WithValue(ctx, sampleResultKey{}, result)
+		}
 		r = r.WithContext(s.sealedReads(withAuditNotes(ctx)))
 		slot.OnFailure(func(auth.Failure) (time.Duration, bool) { return s.refused(r) })
 		slot.RequireScope(routeScope)
@@ -382,6 +392,9 @@ func (s *server) instrument(next http.Handler) http.Handler {
 		defer func() {
 			v := recover()
 			if v == http.ErrAbortHandler {
+				if result != nil && !result.console && r.Pattern == samplesPattern {
+					s.d.HostedReads.Gap()
+				}
 				span.SetStatus(codes.Error, "")
 				span.End()
 				panic(v)
@@ -397,6 +410,14 @@ func (s *server) instrument(next http.Handler) http.Handler {
 				code = http.StatusOK
 			}
 			s.metrics.count(r.Pattern, code)
+			if result != nil && !result.console && r.Pattern == samplesPattern {
+				p, ok := slot.Principal()
+				if !ok && result.limited != nil {
+					p, ok = *result.limited, true
+				}
+				complete := result.encoded && !sw.writeFailed && v == nil && r.Context().Err() == nil
+				s.observeSamples(p, ok, code, complete, result.nonempty)
+			}
 			if p, ok := slot.Principal(); ok {
 				s.audit(r, p, code, slot.MissingScope())
 			} else if f, ok := slot.Failure(); ok && code == http.StatusUnauthorized {
@@ -420,4 +441,35 @@ func (s *server) instrument(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(sw, r)
 	})
+}
+
+type sampleResultKey struct{}
+type sampleResult struct {
+	console           bool
+	encoded, nonempty bool
+	limited           *auth.Principal
+}
+
+func hostedResult(ctx context.Context) *sampleResult {
+	result, _ := ctx.Value(sampleResultKey{}).(*sampleResult)
+	return result
+}
+
+func (s *server) observeSamples(p auth.Principal, authenticated bool, code int, complete, nonempty bool) {
+	sink := s.d.HostedReads
+	if !authenticated {
+		// Refused requests contribute only an anonymous response class.
+		sink.ObserveRead(uuid.Nil, time.Now().UTC(), code, false, false, false)
+		return
+	}
+	if p.Admin || p.UserID != nil || p.SessionID != uuid.Nil || p.ActorTenantID != uuid.Nil {
+		return
+	}
+	if p.HostedExternal == nil || p.KeyID == "" || p.TenantID == uuid.Nil {
+		sink.Gap()
+		return
+	}
+	if *p.HostedExternal {
+		sink.ObserveRead(p.TenantID, time.Now().UTC(), code, complete, true, complete && nonempty)
+	}
 }

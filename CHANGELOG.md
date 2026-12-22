@@ -9,6 +9,10 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- Hosted operators can opt in with `OHS_HOSTED_READ_METRICS=true` to local daily samples
+  response classes, empty/nonempty totals and first successful project reads. Only keys
+  provisioned as exclusively external qualify. Collection defaults off; nothing is sent.
+
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

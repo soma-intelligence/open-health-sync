@@ -647,15 +647,16 @@ func (s *Store) LookupKey(ctx context.Context, hash string) (auth.Principal, err
 		stale    bool
 		admin    bool
 		granted  []string
+		external *bool
 	)
 	err := s.pool.QueryRow(ctx,
 		`SELECT k.tenant_id, k.id,
-		        k.last_used_at IS NULL OR k.last_used_at < now() - $2::interval, t.admin, k.scopes
+		        k.last_used_at IS NULL OR k.last_used_at < now() - $2::interval, t.admin, k.scopes, k.hosted_external
 		 FROM ohs_core.api_keys k JOIN ohs_core.tenants t ON t.id = k.tenant_id
 		 WHERE k.key_hash = $1 AND k.revoked_at IS NULL
 		   AND (k.expires_at IS NULL OR k.expires_at > now())`,
 		hash, fmt.Sprintf("%d microseconds", touchEvery.Microseconds()),
-	).Scan(&tenantID, &keyID, &stale, &admin, &granted)
+	).Scan(&tenantID, &keyID, &stale, &admin, &granted, &external)
 	if err == nil {
 		if stale {
 			// Best effort, and at most once a minute per key.
@@ -663,7 +664,7 @@ func (s *Store) LookupKey(ctx context.Context, hash string) (auth.Principal, err
 				slog.DebugContext(ctx, "tenant: touch api key", "error", terr)
 			}
 		}
-		return auth.Principal{TenantID: tenantID, KeyID: keyID.String(), Admin: admin, KeyScopes: granted}, nil
+		return auth.Principal{TenantID: tenantID, KeyID: keyID.String(), Admin: admin, KeyScopes: granted, HostedExternal: external}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return auth.Principal{}, fmt.Errorf("tenant: lookup key: %w", err)

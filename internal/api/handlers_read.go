@@ -14,8 +14,10 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 )
 
+const samplesPattern = "GET /v1/users/{id}/samples"
+
 func (s *server) mountReads(mux *http.ServeMux) {
-	s.tenantRoute(mux, "GET /v1/users/{id}/samples", listRoute(s, read.Samples))
+	s.tenantRoute(mux, samplesPattern, listRoute(s, read.Samples))
 	s.tenantRoute(mux, "GET /v1/users/{id}/samples/stats", s.sampleStats)
 	s.tenantRoute(mux, "GET /v1/users/{id}/category-samples", listRoute(s, read.CategorySamples))
 	s.tenantRoute(mux, "GET /v1/users/{id}/sleep", listRoute(s, read.Sleep))
@@ -53,7 +55,12 @@ func listRoute[T any](s *server, fn listFunc[T]) http.HandlerFunc {
 			readError(w, r, err, "user")
 			return
 		}
-		writeJSON(w, http.StatusOK, newPage(pg.Records, pg.NextCursor))
+		err = writeJSONChecked(w, http.StatusOK, newPage(pg.Records, pg.NextCursor))
+		if err == nil && r.Pattern == samplesPattern {
+			if result := hostedResult(r.Context()); result != nil {
+				result.encoded, result.nonempty = true, len(pg.Records) > 0
+			}
+		}
 	}
 }
 

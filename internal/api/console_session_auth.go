@@ -35,6 +35,11 @@ func (s *server) sessionAuth(r *http.Request, token string) (auth.Principal, err
 	if err != nil {
 		return auth.Principal{}, err
 	}
+	// A resolved console session remains a preview even when an origin
+	// check or rate limit rejects it before the auth slot is populated.
+	if result := hostedResult(r.Context()); result != nil {
+		result.console = true
+	}
 	if !sameOrigin(r, s.d.PublicURL) {
 		return auth.Principal{}, &auth.ForbiddenError{Detail: auth.DetailOrigin}
 	}
