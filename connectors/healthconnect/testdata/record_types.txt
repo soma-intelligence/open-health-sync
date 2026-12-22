@@ -1,0 +1,46 @@
+# Health Connect record types, without the Record suffix, client library 1.2.0-alpha06.
+# Source: https://developer.android.com/reference/kotlin/androidx/health/connect/client/records/package-summary,
+# read 2026-12-21 (no extraction command: read from that page; ActivityIntensityRecord was added in 1.2.0-alpha06).
+# 42 types: the 22 wire names of HealthConnectRecordType.kt, then 20 others, one per line, sorted.
+ActiveCaloriesBurned
+ActivityIntensity
+BasalBodyTemperature
+BasalMetabolicRate
+BloodGlucose
+BloodPressure
+BodyFat
+BodyTemperature
+BodyWaterMass
+BoneMass
+CervicalMucus
+CyclingPedalingCadence
+Distance
+ElevationGained
+ExerciseSession
+FloorsClimbed
+HeartRate
+HeartRateVariabilityRmssd
+Height
+Hydration
+IntermenstrualBleeding
+LeanBodyMass
+MenstruationFlow
+MenstruationPeriod
+MindfulnessSession
+Nutrition
+OvulationTest
+OxygenSaturation
+PlannedExerciseSession
+Power
+RespiratoryRate
+RestingHeartRate
+SexualActivity
+SkinTemperature
+SleepSession
+Speed
+Steps
+StepsCadence
+TotalCaloriesBurned
+Vo2Max
+Weight
+WheelchairPushes

@@ -3,6 +3,8 @@
 package consent
 
 import (
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -142,4 +144,44 @@ func TestPolicyAllows(t *testing.T) {
 	assert.True(t, p.Allows(Heart))
 	assert.False(t, p.Allows(Sleep))
 	assert.False(t, p.Allows(Glucose), "a category without a row is refused once consent is recorded")
+}
+
+// filedUnderOther lists the declared quantities no consent category describes
+// today. A quantity leaves it when a rule files it elsewhere.
+var filedUnderOther = map[string]bool{
+	"blood_alcohol_content":         true,
+	"electrodermal_activity":        true,
+	"environmental_audio_exposure":  true,
+	"environmental_sound_reduction": true,
+	"headphone_audio_exposure":      true,
+	"nike_fuel":                     true,
+	"number_of_alcoholic_beverages": true,
+	"number_of_times_fallen":        true,
+	"readiness_score":               true,
+	"recovery_high_time":            true,
+	"reported_pain":                 true,
+	"underwater_depth":              true,
+	"uv_exposure":                   true,
+}
+
+// TestDeclaredQuantitiesUnderOther makes filing a declared quantity under
+// Other a decision: every such name is listed in filedUnderOther, and every
+// listed name is still filed there.
+func TestDeclaredQuantitiesUnderOther(t *testing.T) {
+	declared := model.StorageUnits()
+	var unlisted, stale []string
+	for name := range declared {
+		if Of(name) == Other && !filedUnderOther[name] {
+			unlisted = append(unlisted, name)
+		}
+	}
+	for name := range filedUnderOther {
+		if _, ok := declared[name]; !ok || Of(name) != Other {
+			stale = append(stale, name)
+		}
+	}
+	sort.Strings(unlisted)
+	sort.Strings(stale)
+	assert.Empty(t, unlisted, "declared quantities filed under Other, not in filedUnderOther: %s", strings.Join(unlisted, ", "))
+	assert.Empty(t, stale, "rows of filedUnderOther no longer filed under Other (or not declared): %s", strings.Join(stale, ", "))
 }

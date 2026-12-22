@@ -1,0 +1,74 @@
+{
+  "active_energy_burned": {
+    "rows": 1498,
+    "sha256": "7a1a3a970ffa2e7a2168b35f70bec7cd0b243e5aadd9311e3319dbc26b78bae2"
+  },
+  "basal_metabolic_rate": {
+    "rows": 90,
+    "sha256": "670e3a8cdc698828b2454eeb3cd2f3992aa738073da8374a06f2a0482db8c49c"
+  },
+  "blood_glucose": {
+    "rows": 2924,
+    "sha256": "1fd3a391724721012a6f6ea2ba19b1e7e65cc652a7af21034aaca81e54c9640f"
+  },
+  "blood_pressure_diastolic": {
+    "rows": 12,
+    "sha256": "0c0c3800da0b6033e26310d69e4fdbbb47082b7c1f18a3f00f61aec519d937d9"
+  },
+  "blood_pressure_systolic": {
+    "rows": 12,
+    "sha256": "c7c0ea651f629c8f456db776b1f003ada21d7dec4556791afa4d63f64f5710e9"
+  },
+  "body_fat_percentage": {
+    "rows": 76,
+    "sha256": "a99b0fd9f5eac28973c8e72d7c3c654fd6808639008213129a1414c8b6112179"
+  },
+  "body_mass": {
+    "rows": 76,
+    "sha256": "4788d41b4965a816fa933f154f233978108c3393a39127769b6b9e470800b8dc"
+  },
+  "body_temperature": {
+    "rows": 90,
+    "sha256": "b0ba8e35dce6d9c5a753b69872a7ef9f631f606a43d4bb0efca5af3b787d61ef"
+  },
+  "distance_walking_running": {
+    "rows": 1485,
+    "sha256": "409cb5a5cab520a2204237038fe4194c040b2094ca5d96ac1555b77336a1a994"
+  },
+  "heart_rate": {
+    "rows": 131700,
+    "sha256": "ec0c53b8d4dc891d725d45317b6c6691b06537b8819a15d90fdc4818793ce3fe"
+  },
+  "height": {
+    "rows": 3,
+    "sha256": "aeb851c68df47d31977cf6b196ddd9c905019912d411931de76607fedee35aa9"
+  },
+  "hrv_rmssd": {
+    "rows": 90,
+    "sha256": "e2228d2b934213e8cf84a415b9c1ca33994ee410ffba4c462466e35e361d12c3"
+  },
+  "menstrual_flow": {
+    "rows": 7,
+    "sha256": "97edc34f13b9c322f855ba7169f9565f6e93daee7e8f588656829a8cdd66d31a"
+  },
+  "oxygen_saturation": {
+    "rows": 90,
+    "sha256": "581fadc068bfe01c865f1fe64cc4dfbb5e8268ce60e3fba4908ebb9fa9e5adbd"
+  },
+  "respiratory_rate": {
+    "rows": 90,
+    "sha256": "5d6065efbff096b188dcaa07a72a103a6d554db744e88739d8a194c6140796d4"
+  },
+  "resting_heart_rate": {
+    "rows": 90,
+    "sha256": "6472fcbbf54b038f3658110311f60b377e35da3621ab5a3cf76c2cdc540336ec"
+  },
+  "step_count": {
+    "rows": 1485,
+    "sha256": "e0a0f4bdf88132f1702ba4982efc2862fa49c1e2b5e198aea0fddfa56da14e75"
+  },
+  "total_energy_burned": {
+    "rows": 90,
+    "sha256": "cea3ad82570e6caff86e1a71c1583b517c623a4806189a07755343372d31f867"
+  }
+}
