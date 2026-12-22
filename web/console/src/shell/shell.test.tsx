@@ -43,6 +43,22 @@ describe("shell", () => {
     window.localStorage.clear();
   });
 
+  it("links out to the docs, the portal, the site and GitHub, in a new tab", () => {
+    renderWithApp(null, { session: tenantSession });
+    const out = within(within(nav()).getByRole("list", { name: "Open Health Sync elsewhere" }));
+    const links = out.getAllByRole("link");
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([
+      "https://openhealthsync.com/docs",
+      "https://app.openhealthsync.com/portal",
+      "https://openhealthsync.com",
+      "https://github.com/soma-intelligence/open-health-sync",
+    ]);
+    links.forEach((l) => {
+      expect(l).toHaveAttribute("target", "_blank");
+      expect(l).toHaveAccessibleName(/opens in a new tab/);
+    });
+  });
+
   it("shows the tenant, the pages and sign out", () => {
     renderWithApp(null, { session: tenantSession });
     const n = within(nav());

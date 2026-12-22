@@ -1,3 +1,4 @@
+import { SiteFooter } from "@/components/layout/footer";
 import { Header } from "@/components/layout/header";
 
 export default function Layout({ children }: LayoutProps<"/">) {
@@ -5,6 +6,7 @@ export default function Layout({ children }: LayoutProps<"/">) {
     <div className="ohs-docs">
       <Header />
       {children}
+      <SiteFooter />
     </div>
   );
 }

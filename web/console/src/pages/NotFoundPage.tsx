@@ -13,8 +13,16 @@ export function NotFoundPage() {
         </div>
       </header>
       <Card>
-        <EmptyState title="Nothing here">
-          The link may be old or mistyped. <Link to="/overview">Go to the overview</Link>.
+        <EmptyState
+          icon="search"
+          title="Nothing here"
+          action={
+            <Link className="btn" to="/overview">
+              Go to the overview
+            </Link>
+          }
+        >
+          The link may be old or mistyped. Search with the box at the top, or start again from the overview.
         </EmptyState>
       </Card>
     </div>

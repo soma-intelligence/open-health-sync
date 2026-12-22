@@ -29,7 +29,17 @@ export function SourcesCard({ sources }: { sources: readonly Source[] }) {
   return (
     <Card title="Sources" actions={<Link to="/providers">All providers</Link>}>
       {shown.length === 0 ? (
-        <EmptyState title="No source on yet">Turn on a provider so users can connect.</EmptyState>
+        <EmptyState
+          icon="plug"
+          title="No source on yet"
+          action={
+            <Link className="btn" to="/providers">
+              Choose a provider
+            </Link>
+          }
+        >
+          Turn on a provider so users can connect their accounts, or let your app upload device data.
+        </EmptyState>
       ) : (
         <div className="table-scroll">
           <table className="data-table sources-table" role="table">

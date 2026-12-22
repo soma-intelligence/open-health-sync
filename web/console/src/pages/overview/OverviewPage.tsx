@@ -6,6 +6,7 @@ import { isDemoUser } from "../../lib/demo";
 import { relTime } from "../../lib/format";
 import { gettingStarted, needsYou } from "../../lib/pipeline";
 import { useInspect, type InspectorEntry } from "../../inspector/InspectorProvider";
+import { useOnline } from "../../shell/OfflineNotice";
 import { useSession } from "../../session/SessionProvider";
 import { Button } from "../../ui/Button";
 import { ErrorPanel } from "../../ui/ErrorPanel";
@@ -22,13 +23,46 @@ import { PipelineBand } from "./PipelineBand";
 import { SourcesCard } from "./SourcesCard";
 import { Skeleton } from "../../ui/Skeleton";
 
-function Probe({ path, ok, bad }: { path: "/healthz" | "/readyz"; ok: string; bad: string }) {
-  const probe = useProbe(path);
+/**
+ * What the probes say, honestly: a pill that stayed green while the browser was offline or the
+ * server stopped answering would tell the operator all is well when nobody knows.
+ */
+export function probeState(
+  kind: "health" | "ready",
+  probe: { isPending: boolean; isError: boolean; error: unknown },
+  online: boolean,
+): { tone: "ok" | "warn" | "bad" | "off"; text: string; title: string } | null {
+  if (!online) {
+    return kind === "health"
+      ? { tone: "off", text: "Offline", title: "This browser has no connection: the state of the API is unknown until it is back." }
+      : null;
+  }
   if (probe.isPending) return null;
-  const detail = probe.error instanceof ApiError ? probe.error.detail : undefined;
+  if (!probe.isError) {
+    return kind === "health"
+      ? { tone: "ok", text: "API live", title: "GET /healthz answered just now." }
+      : { tone: "ok", text: "Ready", title: "GET /readyz answered: the database and the raw store are reachable." };
+  }
+  const error = probe.error;
+  // No answer at all: the server is down, restarting or out of reach. Readiness then says nothing more.
+  if (!(error instanceof ApiError)) {
+    return kind === "health"
+      ? { tone: "bad", text: "API unreachable", title: "GET /healthz got no answer. Check that the server is running and reachable from this browser." }
+      : null;
+  }
+  const detail = error.detail !== "" ? error.detail : `HTTP ${String(error.status)}`;
+  if (kind === "ready") return { tone: "bad", text: "Not ready", title: `GET /readyz: ${detail}` };
+  return { tone: "warn", text: "API degraded", title: `GET /healthz answered ${String(error.status)}: ${detail}` };
+}
+
+function Probe({ path }: { path: "/healthz" | "/readyz" }) {
+  const probe = useProbe(path);
+  const online = useOnline();
+  const state = probeState(path === "/healthz" ? "health" : "ready", probe, online);
+  if (!state) return null;
   return (
-    <span title={detail}>
-      <Pill tone={probe.isError ? "bad" : "ok"}>{probe.isError ? bad : ok}</Pill>
+    <span title={state.title}>
+      <Pill tone={state.tone}>{state.text}</Pill>
     </span>
   );
 }
@@ -37,6 +71,7 @@ export function OverviewPage() {
   const { session } = useSession();
   const queryClient = useQueryClient();
   const pipeline = usePipelineQuery();
+  const online = useOnline();
   const { data, error } = pipeline;
   // Endpoints are only listed when the pipeline counts one in trouble, so a quiet tenant reads no list.
   const troubled = data !== undefined && data.delivery.endpoints_failing + data.delivery.endpoints_disabled > 0;
@@ -73,8 +108,8 @@ export function OverviewPage() {
           {session ? <p className="page-sub">{`Everything flowing into ${session.acting_tenant.name}, right now.`}</p> : null}
         </div>
         <div className="page-actions">
-          <Probe path="/healthz" ok="API live" bad="API down" />
-          <Probe path="/readyz" ok="Ready" bad="Not ready" />
+          <Probe path="/healthz" />
+          <Probe path="/readyz" />
           <Button onClick={refresh} disabled={pipeline.isFetching} aria-busy={pipeline.isFetching}>
             <Icon name="refresh" size="sm" />
             {pipeline.isFetching && !pipeline.isPending ? "Refreshing" : "Refresh"}
@@ -103,6 +138,7 @@ export function OverviewPage() {
           <PipelineBand
             pipeline={data}
             stale={error !== null}
+            offline={!online}
             foot={
               items.length === 0 ? (
                 <p className="all-clear">

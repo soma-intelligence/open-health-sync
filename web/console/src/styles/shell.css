@@ -290,9 +290,36 @@
   text-align: center;
 }
 
+/* Out of the console: the docs, the portal, the site, the code. Quiet text links above the theme switch. */
+.nav-out {
+  margin: auto 0 0;
+  padding: var(--op-s4) 0 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-out a {
+  display: flex;
+  align-items: center;
+  gap: var(--op-s2);
+  min-height: 30px;
+  padding: 0 var(--op-s2);
+  border-radius: var(--op-s2);
+  color: var(--op-fg-2);
+  font: var(--op-text-small);
+  text-decoration: none;
+  transition: background-color var(--op-dur-1) var(--op-ease);
+}
+
+.nav-out a:hover {
+  color: var(--op-fg);
+  background: var(--op-card-2);
+}
+
 .nav-foot {
-  margin-top: auto;
-  padding-top: var(--op-s4);
+  padding-top: var(--op-s3);
   display: flex;
   flex-direction: column;
   gap: var(--op-s2);
@@ -448,4 +475,23 @@
   .search {
     width: 44px;
   }
+}
+
+.tenant-switch-error {
+  margin: var(--op-s1) 0 0;
+  color: var(--danger);
+  font: var(--op-text-small);
+}
+
+/* A button that reads as a link, inside a sentence. */
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--op-accent-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }

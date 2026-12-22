@@ -52,15 +52,28 @@ export class ApiError extends Error {
   readonly detail: string;
   readonly requestId: string | null;
   readonly body: unknown;
+  /** Seconds to wait before trying again, from Retry-After on a 429 or a 503; null without one. */
+  readonly retryAfter: number | null;
 
-  constructor(status: number, detail: string, requestId: string | null, body: unknown) {
+  constructor(status: number, detail: string, requestId: string | null, body: unknown, retryAfter: number | null = null) {
     super(`HTTP ${String(status)}${detail ? ": " + detail : ""}`);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
     this.requestId = requestId;
     this.body = body;
+    this.retryAfter = retryAfter;
   }
+}
+
+/** Retry-After in seconds: a number of seconds or an HTTP date. Null when absent or unreadable. */
+export function parseRetryAfter(value: string | null, now = Date.now()): number | null {
+  if (value === null || value.trim() === "") return null;
+  const v = value.trim();
+  if (/^\d+$/.test(v)) return Number(v);
+  const at = Date.parse(v);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, Math.ceil((at - now) / 1000));
 }
 
 /** The window's own fetch, for the one place that may call it. */
@@ -142,7 +155,7 @@ export function createClient(deps: ClientDeps): ApiClient {
       const signIn = method === "POST" && path === SESSION_PATH;
       // An anonymous call carries no session, so its 401 says nothing about it.
       if (res.status === 401 && !signIn && !opts.anonymous) deps.onUnauthorized();
-      throw new ApiError(res.status, p.detail, p.requestId, p.body);
+      throw new ApiError(res.status, p.detail, p.requestId, p.body, parseRetryAfter(res.headers.get("Retry-After")));
     }
 
     let data: unknown;

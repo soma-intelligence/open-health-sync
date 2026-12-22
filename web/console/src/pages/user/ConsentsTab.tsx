@@ -30,7 +30,11 @@ export function ConsentsTab({ userId }: { userId: string }) {
       <Card title="Current consents">
         {consents.error !== null && consents.data === undefined ? <ErrorPanel error={consents.error} retry /> : null}
         {consents.isPending ? <Skeleton count={3} /> : null}
-        {consents.data && consents.data.data.length === 0 ? <EmptyState title="No consent recorded yet" /> : null}
+        {consents.data && consents.data.data.length === 0 ? (
+          <EmptyState compact title="No consent recorded yet">
+            {"They appear once your app records what the user allows from each source, with PUT /v1/users/{id}/consents/{provider}."}
+          </EmptyState>
+        ) : null}
         {consents.data?.data.map((source) => (
           <div key={source.provider} className="consent-source">
             <h4>{providerLabel(null, source.provider)}</h4>
@@ -49,7 +53,11 @@ export function ConsentsTab({ userId }: { userId: string }) {
         {events.isPending ? <Skeleton count={3} /> : null}
         {events.data ? (
           <>
-            <DataTable columns={history} rows={events.data.data} rowKey={(e) => String(e.id)} empty={<EmptyState title="No consent change yet" />} />
+            <DataTable columns={history} rows={events.data.data} rowKey={(e) => String(e.id)} empty={
+                <EmptyState compact title="No consent change yet">
+                  Every grant and withdrawal is listed here with its date, once there is one.
+                </EmptyState>
+              } />
             <Pager pager={pager} nextCursor={events.data.next_cursor} loading={events.isPlaceholderData} />
           </>
         ) : null}

@@ -73,6 +73,22 @@
   font: var(--op-text-small);
 }
 
+.signin-help {
+  display: flex;
+  flex-direction: column;
+  gap: var(--op-s2);
+  padding-top: var(--op-s4);
+  border-top: 1px solid var(--op-line);
+  color: var(--op-fg-2);
+  font: var(--op-text-small);
+}
+
+.signin-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--op-s1) var(--op-s4);
+}
+
 .setup-panel .form-error {
   color: var(--danger);
 }

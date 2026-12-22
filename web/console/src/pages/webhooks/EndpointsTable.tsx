@@ -2,7 +2,9 @@ import type { Webhook } from "../../api/types";
 import { classifyWebhook, webhookLabel } from "../../lib/classify";
 import { absTime, relTime } from "../../lib/format";
 import { DataTable, type Column } from "../../ui/DataTable";
+import { LINKS } from "../../lib/links";
 import { EmptyState } from "../../ui/EmptyState";
+import { Icon } from "../../ui/Icon";
 import { Pill } from "../../ui/Pill";
 
 export function eventsLabel(w: Webhook): string {
@@ -51,7 +53,20 @@ export function EndpointsTable({ rows, selectedId, onSelect }: EndpointsTablePro
       selectedKey={selectedId}
       onSelect={onSelect}
       to={(w) => `/console/webhooks/${w.id}`}
-      empty={<EmptyState title="No webhook endpoint">Add one to push new data to your systems as it lands.</EmptyState>}
+      empty={
+        <EmptyState
+          icon="hook"
+          title="No webhook endpoint"
+          action={
+            <a className="btn ghost" href={`${LINKS.docs}/guides/webhooks`} target="_blank" rel="noreferrer">
+              How webhooks are signed
+              <Icon name="external" size="sm" />
+            </a>
+          }
+        >
+          Add one with New endpoint, and new data is pushed to your systems as it lands, instead of you polling for it.
+        </EmptyState>
+      }
     />
   );
 }

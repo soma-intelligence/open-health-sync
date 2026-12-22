@@ -24,15 +24,27 @@ export function pipelineSummary(stages: readonly Stage[]): { tone: Tone; text: s
  * stale: the last refresh failed, so the figures are the last ones that came back, not live ones.
  * foot: one line under the stages (the page puts "Nothing needs you" there when the list is empty).
  */
-export function PipelineBand({ pipeline, stale = false, foot }: { pipeline: Pipeline; stale?: boolean; foot?: ReactNode }) {
+export function PipelineBand({
+  pipeline,
+  stale = false,
+  offline = false,
+  foot,
+}: {
+  pipeline: Pipeline;
+  stale?: boolean;
+  /** The browser has no connection: nothing refreshes until it is back. */
+  offline?: boolean;
+  foot?: ReactNode;
+}) {
   const stages = pipelineStages(pipeline);
   const summary = pipelineSummary(stages);
-  const label = stale ? "Pipeline, last known" : "Pipeline, live";
+  const old = stale || offline;
+  const label = old ? "Pipeline, last known" : "Pipeline, live";
   return (
     <section className="card pipeline" aria-label={label}>
       <header className="card-h">
         <h2>Pipeline</h2>
-        <span className={stale ? "live stale" : "live"}>{stale ? "Last known" : "Live"}</span>
+        <span className={old ? "live stale" : "live"}>{offline ? "Offline, last known" : stale ? "Last known" : "Live"}</span>
         <span className="pipeline-updated">Updated {relTime(pipeline.generated_at)}</span>
         <div className="card-r">
           <Pill tone={summary.tone}>{summary.text}</Pill>

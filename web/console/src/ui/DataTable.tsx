@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { routerPath } from "../lib/basename";
@@ -26,6 +26,24 @@ export interface DataTableProps<T> {
   empty: ReactNode;
 }
 
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/**
+ * The rows that just joined the list, so they can slide into place: a row created or brought back,
+ * not a whole new page (more than three new rows, or nothing in common with before, is a new page).
+ */
+export function useFreshKeys(keys: readonly string[]): ReadonlySet<string> {
+  const list = keys.join("\n");
+  const [seen, setSeen] = useState(() => ({ list, keys: new Set(keys), fresh: NO_KEYS }));
+  if (seen.list !== list) {
+    const added = keys.filter((k) => !seen.keys.has(k));
+    const kept = keys.length - added.length;
+    const few = added.length > 0 && added.length <= 3 && (kept > 0 || seen.keys.size === 0);
+    setSeen({ list, keys: new Set(keys), fresh: few ? new Set(added) : NO_KEYS });
+  }
+  return seen.fresh;
+}
+
 /**
  * A table the keyboard drives: Tab to it, arrows move the selection, Enter opens the row.
  * A click on a row selects it (for the inspector). When rows open, the first cell is a real
@@ -34,6 +52,7 @@ export interface DataTableProps<T> {
  */
 export function DataTable<T>({ columns, rows, rowKey, onSelect, selectedKey, to, empty }: DataTableProps<T>) {
   const navigate = useNavigate();
+  const fresh = useFreshKeys(rows.map(rowKey));
   if (rows.length === 0) return <>{empty}</>;
 
   const index = rows.findIndex((r) => rowKey(r) === selectedKey);
@@ -99,7 +118,7 @@ export function DataTable<T>({ columns, rows, rowKey, onSelect, selectedKey, to,
                 key={key}
                 role="row"
                 aria-current={key === selectedKey ? "true" : undefined}
-                className={key === selectedKey ? "selected" : undefined}
+                className={[key === selectedKey ? "selected" : "", fresh.has(key) ? "row-new" : ""].filter(Boolean).join(" ") || undefined}
                 onClick={(e) => {
                   onSelect?.(row);
                   e.currentTarget.closest("table")?.focus();

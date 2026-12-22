@@ -8,6 +8,8 @@ import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorPanel } from "../../ui/ErrorPanel";
+import { Icon } from "../../ui/Icon";
+import { LINKS } from "../../lib/links";
 import { useOpenCreate } from "../../palette/useOpenCreate";
 import { Pager, usePager } from "../../ui/Pager";
 import { PAGE_SIZE, useUsersQuery } from "./api";
@@ -55,9 +57,50 @@ export function UsersPage() {
 
   let empty: ReactNode;
   if (externalRef !== "") {
-    empty = <EmptyState title={`No user with external id ${externalRef}`}>Ids match exactly, capitals included.</EmptyState>;
+    empty = (
+      <EmptyState
+        icon="search"
+        title={`No user with external id ${externalRef}`}
+        action={
+          <Button
+            onClick={() => {
+              search("");
+            }}
+          >
+            Show all users
+          </Button>
+        }
+      >
+        Ids match exactly, capitals included.
+      </EmptyState>
+    );
   } else {
-    empty = <EmptyState title="No users yet">Create one here, or let your app do it with POST /v1/users.</EmptyState>;
+    empty = (
+      <EmptyState
+        icon="users"
+        title="No users yet"
+        action={
+          <>
+            {canWrite ? (
+              <Button
+                onClick={() => {
+                  setCreating(true);
+                }}
+              >
+                <Icon name="plus" size="sm" />
+                Create the first user
+              </Button>
+            ) : null}
+            <a className="btn ghost" href={`${LINKS.apiGuide}#users`} target="_blank" rel="noreferrer">
+              POST /v1/users in the docs
+              <Icon name="external" size="sm" />
+            </a>
+          </>
+        }
+      >
+        A user is one person whose devices and accounts feed this tenant. Make one here, or let your app do it with the API.
+      </EmptyState>
+    );
   }
 
   return (

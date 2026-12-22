@@ -126,7 +126,11 @@ export function CoveragePanel({
   const rows = sourceRows(coverage, connections, freshness);
   return (
     <Card title="Sources">
-      <DataTable columns={columns} rows={rows} rowKey={(s) => s.provider} empty={<EmptyState title="No data has landed yet" />} />
+      <DataTable columns={columns} rows={rows} rowKey={(s) => s.provider} empty={
+          <EmptyState compact title="No data has landed yet">
+            Records appear here per source once a provider is connected or the app uploads a file.
+          </EmptyState>
+        } />
       {coverage.pending_jobs > 0 ? <p className="card-hint">{`${formatCount(coverage.pending_jobs)} jobs of this user are still waiting.`}</p> : null}
       {coverage.parked_jobs > 0 ? <p className="card-hint err">{`${formatCount(coverage.parked_jobs)} jobs of this user are parked.`}</p> : null}
       {coverage.rejected_records > 0 ? (

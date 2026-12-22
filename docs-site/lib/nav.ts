@@ -46,6 +46,7 @@ function toGroup(folder: Folder): NavGroup {
     name: text(folder.name),
     ...(count ? { count } : {}),
     ...(folder.defaultOpen ? { defaultOpen: true } : {}),
+    ...(folder.index ? { url: folder.index.url } : {}),
     entries,
   };
 }

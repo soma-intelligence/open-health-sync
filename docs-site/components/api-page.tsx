@@ -158,24 +158,28 @@ function scopesOf(security: { scopes: string[] }[][]): string[] {
 
 /** Copies "GET /v1/users/{id}/samples", the line a developer pastes into an issue or a client. */
 function CopyRoute({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {}
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+    setTimeout(() => setState("idle"), 2000);
   }
+  const label = state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : "Copy method and path";
   return (
-    <button
-      type="button"
-      className="ohs-copy-btn"
-      onClick={copy}
-      aria-label={copied ? "Copied" : "Copy method and path"}
-      title={copied ? "Copied" : "Copy method and path"}
-    >
-      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-    </button>
+    <>
+      {state === "failed" ? (
+        <span className="ohs-copy-failed" role="status">
+          Could not copy
+        </span>
+      ) : null}
+      <button type="button" className="ohs-copy-btn" onClick={copy} aria-label={label} title={label}>
+        {state === "copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      </button>
+    </>
   );
 }
 

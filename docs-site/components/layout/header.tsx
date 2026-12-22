@@ -4,19 +4,20 @@ import { Menu, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Logo } from "@/components/logo";
-import { consoleUrl, docsRoute, latestVersion, repoUrl, signupUrl, siteUrl } from "@/lib/shared";
+import { docsRoute, latestVersion, portalUrl, repoUrl, signinUrl, signupUrl, siteUrl } from "@/lib/shared";
 
 /**
- * Header links, the same as the portal's: the project site, the console of the hosted beta and the
- * source. Guides, API reference and hosted platform are the three roots at the top of the sidebar.
+ * Header links: the project site, the developer portal of the hosted beta and the source. The
+ * portal is not the admin console a self-hosted instance serves at /console. Guides, API reference and hosted platform are the three roots at the top of the sidebar.
  */
 export const headerLinks = [
   { id: "site", label: "Site", href: siteUrl },
-  { id: "console", label: "Console", href: consoleUrl },
+  { id: "portal", label: "Portal", href: portalUrl },
   { id: "github", label: "GitHub", href: repoUrl },
 ] as const;
 
 export const signupHref = `${signupUrl}?utm_source=docs&utm_medium=docs&utm_campaign=header`;
+export const signinHref = signinUrl;
 
 /** "⌘K" on Apple devices, "Ctrl K" elsewhere; set after hydration so the server HTML stays stable. */
 function useShortcutLabel() {
@@ -78,6 +79,9 @@ export function Header({
       >
         <Search aria-hidden="true" />
       </button>
+      <a href={signinHref} className="ohs-btn ohs-btn-ghost ohs-signin">
+        Sign in
+      </a>
       <a href={signupHref} className="ohs-btn ohs-btn-primary ohs-signup">
         Sign up
       </a>

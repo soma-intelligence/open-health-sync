@@ -30,7 +30,11 @@ export function SyncRunsTab({ userId }: { userId: string }) {
       {runs.error !== null && runs.data === undefined ? <ErrorPanel error={runs.error} retry /> : null}
       {runs.data ? (
         <>
-          <DataTable columns={columns} rows={runs.data.data} rowKey={(r) => String(r.id)} empty={<EmptyState title="No sync run yet" />} />
+          <DataTable columns={columns} rows={runs.data.data} rowKey={(r) => String(r.id)} empty={
+              <EmptyState compact title="No sync run yet">
+                A run is listed here each time a connected provider is pulled. Connect one from the Connections tab to start.
+              </EmptyState>
+            } />
           <Pager pager={pager} nextCursor={runs.data.next_cursor} loading={runs.isPlaceholderData} />
         </>
       ) : null}

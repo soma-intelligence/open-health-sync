@@ -58,7 +58,14 @@ export function ProviderSwitch({ provider }: { provider: AdminProvider }) {
           danger={!asking}
           onConfirm={async () => {
             const next = await update.mutateAsync({ enabled: asking });
-            toast(`${provider.name} is ${providerStatusLabel(next.status).toLowerCase()}.`);
+            const was = !asking;
+            toast(`${provider.name} is ${providerStatusLabel(next.status).toLowerCase()}.`, "ok", {
+              action: {
+                label: "Undo",
+                run: () => update.mutateAsync({ enabled: was }),
+                done: `${provider.name} is ${was ? "on" : "off"} again.`,
+              },
+            });
           }}
           onClose={() => {
             setAsking(null);
