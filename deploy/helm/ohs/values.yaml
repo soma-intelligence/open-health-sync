@@ -143,7 +143,7 @@ migrations:
 # migrated: an old pod that restarts in that window fails until the rollout
 # replaces it, and `helm rollback` to an older image fails the same way.
 # true starts the pods with `--allow-newer-schema`, which accepts a newer
-# schema (never an older or a half migrated one). The flag exists from 0.3.0:
+# schema (never an older or a half migrated one). The flag exists from 0.4.0:
 # an older image.tag exits on it. Only safe while the newer
 # migrations add things and remove nothing: see docs/helm.md, "Upgrade".
 allowNewerSchema: false
@@ -194,7 +194,7 @@ workerReadinessProbe:
   periodSeconds: 5
   timeoutSeconds: 4
   failureThreshold: 3
-# With an image older than 0.3.0 (no ops listener), or splitRoles.opsPort=0,
+# With an image older than 0.4.0 (no ops listener), or splitRoles.opsPort=0,
 # probe the workers from inside the pod instead: set workerStartupProbe and
 # workerReadinessProbe to null, and workerLivenessProbe to
 #   httpGet: null

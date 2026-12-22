@@ -36,7 +36,7 @@ Flutter 3.41 or later, iOS 15, Android API 26 (`minSdk = 26`, `compileSdk = 36`)
 
 1. The iOS side is a Swift package that depends on the Swift SDK of this repository. Swift
    Package Manager is on by default from Flutter 3.44; there is no podspec. Until the
-   repository has a version tag with the `Package.swift` at its root (`v0.3.0`), build with
+   repository has a version tag with the `Package.swift` at its root (`v0.4.0`), build with
    the absolute path of a checkout in `OHS_SWIFT_SDK_PATH`:
 
    ```sh

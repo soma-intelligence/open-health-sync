@@ -63,7 +63,7 @@ DC="docker compose --env-file .env -f deploy/docker-compose.yml"
   take a new backup, and expire the older ones and the archived WAL, which still hold them
   ([self-hosting.md](self-hosting.md#remove-the-clear-values-from-disk)).
 - **Set a strong `POSTGRES_PASSWORD`** before the first `up`: `openssl rand -hex 24`, as the
-  quickstart does. Since 0.3.0 the compose file has no default and refuses to run without one.
+  quickstart does. Since 0.4.0 the compose file has no default and refuses to run without one.
   It only applies when the volume is created; afterwards, and to leave the old default `ohs` of
   an earlier install, use `ALTER USER ohs PASSWORD '...'`, see
   [self-hosting.md](self-hosting.md#rotating-secrets).
@@ -87,7 +87,7 @@ DC="docker compose --env-file .env -f deploy/docker-compose.yml"
 
 - **Encrypt the disks** that hold the Postgres volume, the raw store and backups. The vault
   seals health values and raw payloads, but ids, record types, times, units and providers stay
-  in clear, and rows stored before 0.3.0 stay in clear until they are sealed (above).
+  in clear, and rows stored before 0.4.0 stay in clear until they are sealed (above).
 - **Keep the raw folder private** to the container user:
   `chown -R 65532:65532 <folder> && chmod 750 <folder>`. Files are created 0600.
 - **On S3, turn on default server-side encryption** and block public access on the bucket,

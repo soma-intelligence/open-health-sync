@@ -74,7 +74,7 @@ your own database, and exports it as CSV or Parquet or serves it over REST. See
 
 No software is compliant on its own, and Open Health Sync is not certified or audited. What it
 gives you is control: the data stays on infrastructure you choose, deletion and erasure are single
-calls, consent is enforced per source and category, provider tokens are encrypted, and from 0.3.0
+calls, consent is enforced per source and category, provider tokens are encrypted, and from 0.4.0
 health records and raw payloads are sealed per user by the health data vault. Whether a
 deployment meets HIPAA or GDPR depends on how you run it. See the
 [security model](security-model.md).

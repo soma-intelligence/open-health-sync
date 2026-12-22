@@ -49,7 +49,7 @@ curl -s -X DELETE $OHS/v1/users/$USER_ID/tokens/3fa1c0d29b7e4a15 -H "Authorizati
 curl -s -X DELETE $OHS/v1/users/$USER_ID/tokens -H "Authorization: Bearer $KEY"
 ```
 
-Tokens minted before version 0.3.0 are tied to no key: they are revoked by these routes or by
+Tokens minted before version 0.4.0 are tied to no key: they are revoked by these routes or by
 their expiry, not by revoking a key.
 
 An API key lives until it is revoked, unless it was created with an expiry:
@@ -59,7 +59,7 @@ that time on, with the user tokens it minted. Key listings show `expires_at` (nu
 ### Key scopes
 
 An API key holds scopes: what it may do in its tenant. A key created without scopes holds `*`,
-everything, and so does every key created before version 0.3.0. Give a service only what it
+everything, and so does every key created before version 0.4.0. Give a service only what it
 needs:
 
 ```sh
@@ -109,7 +109,7 @@ The rules:
   `data:write` for the token scope `upload`, `connections:write` for `connect`, `data:read` for
   `read`. Each call made with the token is checked against that key's scopes as well: a `read`
   token downloads the user archive only if its key holds `exports:read`. A token tied to no key
-  (minted before version 0.3.0) has no such limit.
+  (minted before version 0.4.0) has no such limit.
 - `/mcp` needs `data:read`. Its tools `list_users` and `list_connections` answer under that
   scope too.
 - `GET /v1/tenant` shows the scopes of the key in use (`key.scopes`), and key listings show the

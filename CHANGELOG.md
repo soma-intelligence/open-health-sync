@@ -7,9 +7,17 @@ release may change the API, the configuration or the database schema.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+Health data is sealed at rest under keys of each user, and what an earlier version stored is sealed in
+the background after the upgrade. A patient can connect an EHR over SMART on FHIR (preview), lab results
+are stored and served, large reads and imports are many times faster, and the console is new. Migrations
+`0044` to `0065` apply on start. Back up `OHS_ENCRYPTION_KEY` and set `POSTGRES_PASSWORD` first: read the
+[release notes](docs/release-notes/v0.4.0.md) before you upgrade.
+
 ### Added
 
-- What a version before 0.3.0 stored in clear is sealed without a command: the `etl` role converts it in the background
+- What a version before 0.4.0 stored in clear is sealed without a command: the `etl` role converts it in the background
   after an upgrade, one process at a time and at half speed, resumes after a restart and ends once nothing is left
   (`OHS_VAULT_AUTO_SEAL`, on by default; `false` leaves it to `ohs vault seal`). Sealed data does not open without the
   vault's root key: back up `OHS_ENCRYPTION_KEY`, or the root key when it has its own, before the upgrade.
@@ -1642,7 +1650,8 @@ First public release, an early preview. See the
   `ghcr.io/soma-intelligence/open-health-sync`, and static binaries for Linux and macOS on
   amd64 and arm64 with SHA-256 checksums.
 
-[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.0.2...v0.1.0

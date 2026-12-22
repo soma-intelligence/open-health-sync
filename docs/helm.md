@@ -206,7 +206,7 @@ object encrypted by the service as it is written, add `sse=AES256`, or `sse=aws:
 | `env`, `extraEnvFrom` | `[]` | Extra environment, as Kubernetes `env` and `envFrom` entries |
 | `service.type`, `service.port` | `ClusterIP`, `8080` | |
 | `startupProbe`, `livenessProbe`, `readinessProbe` | `/healthz`, `/healthz`, `/readyz` | Probes of the pods that serve HTTP |
-| `workerStartupProbe`, `workerLivenessProbe`, `workerReadinessProbe` | `/healthz`, `/healthz`, `/readyz` on the ops port | Probes of the `-collect` and `-etl` pods; `null` removes one. With an image older than 0.3.0 or `splitRoles.opsPort=0`, use the `ohs doctor --quick` exec probe that `values.yaml` shows |
+| `workerStartupProbe`, `workerLivenessProbe`, `workerReadinessProbe` | `/healthz`, `/healthz`, `/readyz` on the ops port | Probes of the `-collect` and `-etl` pods; `null` removes one. With an image older than 0.4.0 or `splitRoles.opsPort=0`, use the `ohs doctor --quick` exec probe that `values.yaml` shows |
 | `terminationGracePeriodSeconds` | `35` | `ohs` gives work in flight 25 s on SIGTERM |
 | `serviceAccountName` | empty | An existing ServiceAccount |
 | `podSecurityContext`, `securityContext` | non-root 65532, read-only root | |
@@ -258,11 +258,11 @@ Two things follow from step 1.
 
 **Migrations must be additive for the old pods** (expand, then contract: see
 [self-hosting.md](self-hosting.md#schema-version-check)). The project writes them that way from
-0.3.0 on and says so in the release notes when a release cannot. For such a release, scale the
+0.4.0 on and says so in the release notes when a release cannot. For such a release, scale the
 Deployments to zero before `helm upgrade` (`kubectl -n ohs scale deploy -l app.kubernetes.io/instance=ohs --replicas=0`):
 the upgrade then starts the new pods on the migrated schema and nothing old ever reads it.
 
-**An old pod cannot start again after the Job.** Since 0.3.0 `ohs serve` refuses a database
+**An old pod cannot start again after the Job.** Since 0.4.0 `ohs serve` refuses a database
 that is not at its own schema version, at start only. Old pods that are running stay ready and
 keep serving. But one that restarts between the Job and its replacement (a crash, an eviction,
 a scale up of the old ReplicaSet) exits with `database schema is ahead of this binary` and goes

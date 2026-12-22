@@ -9,7 +9,7 @@ import PackageDescription
 //
 // Where the Swift SDK comes from:
 // - by default, from the repository by URL, from the first tag that has the Package.swift at
-//   its root (v0.3.0, see docs/sdks/swift.md);
+//   its root (v0.4.0, see docs/sdks/swift.md);
 // - before that tag, or to work on the SDK, from a checkout: set OHS_SWIFT_SDK_PATH to the
 //   absolute path of the repository root in the environment of the build
 //   (`OHS_SWIFT_SDK_PATH=/path/to/open-health-sync flutter run`).
@@ -18,7 +18,7 @@ let sdk: Package.Dependency
 if let path = ProcessInfo.processInfo.environment["OHS_SWIFT_SDK_PATH"], !path.isEmpty {
     sdk = .package(name: sdkPackage, path: path)
 } else {
-    sdk = .package(url: "https://github.com/soma-intelligence/open-health-sync", from: "0.3.0")
+    sdk = .package(url: "https://github.com/soma-intelligence/open-health-sync", from: "0.4.0")
 }
 
 let package = Package(

@@ -123,7 +123,7 @@ func storageFixtures() []storageFixture {
 
 // TestSeriesStorage measures the bytes on disk per stored point of ECG
 // voltages, route fixes and heartbeats, in clear and sealed mode, and logs
-// them (docs/release-notes/v0.3.0.md quotes the numbers). Each fixture is
+// them (docs/release-notes/v0.4.0.md quotes the numbers). Each fixture is
 // written three times so the fixed cost of an empty page weighs less.
 func TestSeriesStorage(t *testing.T) {
 	ctx := context.Background()

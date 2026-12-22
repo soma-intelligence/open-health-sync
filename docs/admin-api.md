@@ -30,7 +30,7 @@ revoke the old one). A key cannot revoke itself, so the tooling cannot lock itse
 An admin key is an API key like any other: it holds [scopes](api.md#key-scopes). The routes
 here need `admin:read` for a `GET` and `admin:write` for everything else, whatever the route
 does for the tenant it names. A key of an admin tenant created without scopes holds `*`: it
-reaches every tenant, as before version 0.3.0.
+reaches every tenant, as before version 0.4.0.
 
 Two reduced admin credentials exist:
 
