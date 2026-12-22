@@ -83,6 +83,7 @@ var idPrefixes = []struct {
 	{ECGIDPrefix, read.KindECG, false},
 	{NutritionIDPrefix, read.KindNutrition, false},
 	{LabIDPrefix, read.KindLab, false},
+	{EHRObservationIDPrefix, read.KindEHR, false},
 }
 
 // RecordID is the stable id of the Observation made from r.
@@ -105,6 +106,8 @@ func RecordID(r read.ObservationRecord) string {
 		return NutritionIDPrefix + strconv.FormatInt(r.Nutrition.ID, 10)
 	case read.KindLab:
 		return LabIDPrefix + strconv.FormatInt(r.Lab.ID, 10)
+	case read.KindEHR:
+		return EHRObservationIDPrefix + strconv.FormatInt(r.EHR.ID, 10)
 	}
 	return ""
 }
@@ -153,6 +156,8 @@ func FromRecord(user uuid.UUID, r read.ObservationRecord) Observation {
 		return FromNutritionLog(user, *r.Nutrition)
 	case read.KindLab:
 		return FromLabResult(user, *r.Lab)
+	case read.KindEHR:
+		return FromEHRObservation(user, *r.EHR)
 	}
 	if r.Partner != nil {
 		return FromBloodPressure(user, *r.Sample, *r.Partner)

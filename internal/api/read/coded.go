@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 // CodedSample is a quantity sample with the standard codes the quantity type
@@ -49,6 +50,9 @@ const (
 	KindNutrition Kind = 6
 	// KindLab is a lab result (a row of ohs_data.observations, read.LabResult).
 	KindLab Kind = 7
+	// KindEHR is another observation of a health record (also a row of
+	// ohs_data.observations, read.EHRObservation).
+	KindEHR Kind = 8
 )
 
 // The two halves of a blood pressure reading.
@@ -72,6 +76,7 @@ type ObservationRecord struct {
 	ECG       *ECGRecordingDetail
 	Nutrition *NutritionLog
 	Lab       *LabResult
+	EHR       *EHRObservation
 }
 
 // ObservationFilter says which records a merged list holds.
@@ -92,11 +97,19 @@ type ObservationFilter struct {
 	// canonical codes (lab:loinc:<code>, lab:local:<code>).
 	Labs     bool
 	LabCodes []string
+	// EHR keeps the other observations of a health record; EHRCodes, when not
+	// nil, only those of these canonical codes, and EHRCategory, when set, only
+	// those of this HL7 observation category. A category is sealed with its
+	// record, so those of another are dropped from a page after it is read:
+	// the page may come back short, with a cursor.
+	EHR         bool
+	EHRCodes    []string
+	EHRCategory string
 }
 
 // AllObservations is the filter that keeps every record.
 func AllObservations() ObservationFilter {
-	return ObservationFilter{Quantities: true, Sleep: true, Workouts: true, Daily: true, ECG: true, Nutrition: true, Labs: true}
+	return ObservationFilter{Quantities: true, Sleep: true, Workouts: true, Daily: true, ECG: true, Nutrition: true, Labs: true, EHR: true}
 }
 
 // And is the filter that keeps what both f and g keep.
@@ -109,21 +122,14 @@ func (f ObservationFilter) And(g ObservationFilter) ObservationFilter {
 		ECG:        f.ECG && g.ECG,
 		Nutrition:  f.Nutrition && g.Nutrition,
 		Labs:       f.Labs && g.Labs,
+		EHR:        f.EHR && g.EHR && (f.EHRCategory == "" || g.EHRCategory == "" || f.EHRCategory == g.EHRCategory),
 	}
 	if out.Labs {
-		switch {
-		case f.LabCodes == nil:
-			out.LabCodes = g.LabCodes
-		case g.LabCodes == nil:
-			out.LabCodes = f.LabCodes
-		default:
-			out.LabCodes = []string{}
-			for _, c := range f.LabCodes {
-				if slices.Contains(g.LabCodes, c) {
-					out.LabCodes = append(out.LabCodes, c)
-				}
-			}
-		}
+		out.LabCodes = both(f.LabCodes, g.LabCodes)
+	}
+	if out.EHR {
+		out.EHRCodes = both(f.EHRCodes, g.EHRCodes)
+		out.EHRCategory = max(f.EHRCategory, g.EHRCategory)
 	}
 	if !out.Quantities {
 		return out
@@ -136,26 +142,37 @@ func (f ObservationFilter) And(g ObservationFilter) ObservationFilter {
 	case f.PanelsOnly || g.PanelsOnly:
 		out.PanelsOnly = true
 		out.Quantities = keepsPanels(f) && keepsPanels(g)
-	case f.Types == nil:
-		out.Types = g.Types
-	case g.Types == nil:
-		out.Types = f.Types
 	default:
-		out.Types = []string{}
-		for _, t := range f.Types {
-			if slices.Contains(g.Types, t) {
-				out.Types = append(out.Types, t)
-			}
+		out.Types = both(f.Types, g.Types)
+	}
+	return out
+}
+
+// both is the names a and b both list; nil lists every name.
+func both(a, b []string) []string {
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	}
+	out := []string{}
+	for _, s := range a {
+		if slices.Contains(b, s) {
+			out = append(out, s)
 		}
 	}
 	return out
 }
 
+// keeps reports whether a list of names that was asked for can match: nil
+// lists every name, an empty one none.
+func keeps(names []string) bool { return names == nil || len(names) > 0 }
+
 // Empty reports whether the filter keeps nothing.
 func (f ObservationFilter) Empty() bool {
-	q := f.Quantities && (f.Types == nil || len(f.Types) > 0)
-	l := f.Labs && (f.LabCodes == nil || len(f.LabCodes) > 0)
-	return !q && !l && !f.Sleep && !f.Workouts && !f.Daily && !f.ECG && !f.Nutrition
+	coded := f.Quantities && keeps(f.Types) || f.Labs && keeps(f.LabCodes) || f.EHR && keeps(f.EHRCodes)
+	return !coded && !f.Sleep && !f.Workouts && !f.Daily && !f.ECG && !f.Nutrition
 }
 
 // Blood pressure pairing. A systolic and a diastolic sample pair when they
@@ -247,7 +264,7 @@ func decodeObsCursor(c string) (time.Time, Kind, int64, error) {
 	t, err1 := time.Parse(time.RFC3339Nano, parts[0])
 	k, err2 := strconv.Atoi(parts[1])
 	id, err3 := strconv.ParseInt(parts[2], 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || k < int(KindQuantity) || k > int(KindLab) {
+	if err1 != nil || err2 != nil || err3 != nil || k < int(KindQuantity) || k > int(KindEHR) {
 		return time.Time{}, 0, 0, ErrInvalidCursor
 	}
 	return t, Kind(k), id, nil
@@ -299,10 +316,11 @@ func cutPage(keys []obsKey, limit int) ([]obsKey, string) {
 }
 
 // Observations lists, in one page, the records f keeps: quantity samples,
-// sleep sessions, workouts, daily summaries, ECG recordings, nutrition logs
-// and lab results, ordered by time (a sample's start, a session's bedtime, a
-// workout's start, a day's date at midnight UTC, a recording's or a log's
-// start, a lab result's collection), then kind, then id. q.Type is
+// sleep sessions, workouts, daily summaries, ECG recordings, nutrition logs,
+// lab results and the other observations of a health record, ordered by time
+// (a sample's start, a session's bedtime, a workout's start, a day's date at
+// midnight UTC, a recording's or a log's start, a lab result's collection, an
+// observation's effective time), then kind, then id. q.Type is
 // ignored (it belongs in f). A systolic sample paired with a diastolic one
 // comes with it as Partner, and the diastolic one is not listed on its own,
 // so a pair is never split across pages. A page holds at most MaxECGPerPage
@@ -333,7 +351,7 @@ func Observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 		{"ohs_data.daily_summaries WHERE " + mine, "(summary_date::timestamp AT TIME ZONE 'UTC')"},
 		{"ohs_data.ecg_recordings WHERE " + mine, "start_date"},
 		{"ohs_data.nutrition_logs WHERE " + mine, "start_date"},
-		{"ohs_data.observations WHERE " + mine + " AND " + labCond, "ts"},
+		{"ohs_data.observations WHERE " + mine + " AND (" + labCond + " OR " + ehrCond + ")", "ts"},
 	}
 	first := func(from time.Time) (time.Time, error) {
 		return firstFrom(ctx, db, sets, []any{tenantID, userID}, from)
@@ -574,13 +592,20 @@ func (o *observationList) page(ctx context.Context, end time.Time) (Page[Observa
 		// No merged view either: two apps logging one meal are two entries.
 		branch(KindNutrition, "ohs_data.nutrition_logs", "n", "n.start_date", nil)
 	}
-	if f.Labs && (f.LabCodes == nil || len(f.LabCodes) > 0) {
+	if f.Labs && keeps(f.LabCodes) {
 		// No merged view: each lab result is its own record.
 		where := []string{labCondOn("o")}
 		if f.LabCodes != nil {
 			where = append(where, "o.canonical_code = ANY("+arg(f.LabCodes)+"::text[])")
 		}
 		branch(KindLab, "ohs_data.observations", "o", "o.ts", where)
+	}
+	if f.EHR && keeps(f.EHRCodes) {
+		where := []string{"o." + ehrCond}
+		if f.EHRCodes != nil {
+			where = append(where, "o.canonical_code = ANY("+arg(f.EHRCodes)+"::text[])")
+		}
+		branch(KindEHR, "ohs_data.observations", "o", "o.ts", where)
 	}
 	var keys []obsKey
 	if len(branches) > 0 {
@@ -642,7 +667,8 @@ func (o *observationList) page(ctx context.Context, end time.Time) (Page[Observa
 	}
 	for _, k := range keys {
 		// A record deleted between the two queries is left out.
-		if r, ok := recs[obsKey{kind: k.kind, id: k.id}]; ok {
+		r, ok := recs[obsKey{kind: k.kind, id: k.id}]
+		if ok && (r.EHR == nil || f.EHRCategory == "" || slices.Contains(r.EHR.Categories, f.EHRCategory)) {
 			out.Records = append(out.Records, r)
 		}
 	}
@@ -859,6 +885,22 @@ func fetchRecords(ctx context.Context, db Querier, tenantID, userID uuid.UUID, k
 				return nil
 			}
 			out[obsKey{kind: KindLab, id: x.ID}] = ObservationRecord{Kind: KindLab, Lab: &x}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(ids[KindEHR]) > 0 {
+		err := fetchByIDs(ctx, db, "ohs_data.observations", ehrSel.List("r"), tenantID, userID, ids[KindEHR], spans[KindEHR], "ts", "timestamptz", func(r pgx.Rows) error {
+			x, err := scanEHR(ctx, rd, r)
+			if err != nil {
+				return err
+			}
+			if !strings.HasPrefix(x.Code, model.EHRCodePrefix) {
+				return nil
+			}
+			out[obsKey{kind: KindEHR, id: x.ID}] = ObservationRecord{Kind: KindEHR, EHR: &x}
 			return nil
 		})
 		if err != nil {

@@ -657,6 +657,15 @@ curl -s "$OHS/v1/users/$USER_ID/labs?code=2345-7" -H "Authorization: Bearer $KEY
 curl -s "$OHS/v1/users/$USER_ID/labs?analyte=glucose" -H "Authorization: Bearer $KEY"
 ```
 
+## Health records
+
+The record a user's EHR holds, pulled by the [SMART on FHIR connector](connectors/smart-fhir.md), is
+read as FHIR: `GET /v1/users/{id}/fhir/Condition`, `/AllergyIntolerance`, `/MedicationRequest`,
+`/Immunization`, `/Procedure` and `/DiagnosticReport` (`data:read`), one resource with
+`/{resource_id}`, or everything with `$everything`. Its lab results are in
+`GET /v1/users/{id}/labs` and its vital signs in the samples, next to those of the user's devices.
+What is served and what is left out: [fhir.md](fhir.md#health-records).
+
 ## Share links
 
 `POST /v1/users/{id}/shares` makes a SMART Health Link: a snapshot of the user's records of some

@@ -20,8 +20,9 @@ import (
 )
 
 // mixSeed1 is the SHA-256 of the JSON of 30 days of the mix persona, seed 1,
-// generated on today: the records of every version before the personas.
-const mixSeed1 = "cb437ec617eeacb05bd05b0e1a6e5e10981a3b0414dd539bad2aa987d1b20929"
+// generated on today: the records of every version before the personas. A field
+// added to the canonical model changes it too, with the records the same.
+const mixSeed1 = "407218d1c638b5654a4610d67b2f2d58bd9c41bd01b7218cbd7253161639323a"
 
 func TestMixUnchanged(t *testing.T) {
 	for _, persona := range []string{"", demo.PersonaMix} {

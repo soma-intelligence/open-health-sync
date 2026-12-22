@@ -26,7 +26,8 @@ chose. Open Health Sync does not show consent screens itself.
 | `nutrition` | Food, drinks, water, caffeine |
 | `reproductive` | Menstrual cycle and menstruation periods, ovulation, basal body temperature, sexual activity, contraception, pregnancy, lactation, bleeding, menopause |
 | `mental` | Mindfulness and mindfulness sessions, state of mind, mood, stress, reported feeling, mood, stress and energy |
-| `labs` | Lab results uploaded to `POST /v1/users/{id}/labs` ([labs.md](labs.md)) |
+| `labs` | Lab results and their reports, uploaded to `POST /v1/users/{id}/labs` or pulled from an EHR ([labs.md](labs.md)) |
+| `clinical` | The rest of a health record pulled from an EHR: conditions, allergies, medications, immunizations, procedures, imaging and other reports, smoking status and questionnaires ([smart-fhir.md](connectors/smart-fhir.md)) |
 | `other` | Anything no category above describes, reported pain included |
 
 A record goes with its parent: route points are `location` but also go when `activity` is not
@@ -35,6 +36,9 @@ workout or a daily summary that stays loses the figures it carries of a refused 
 heart rate and HRV (`heart`), respiratory rate, SpO2 and VO2 max (`respiratory`), a day's sleep
 score (`sleep`), as [share links](share-links.md) file them. `GET /v1/users/{id}/consents`
 returns the list of categories, so your consent screen can follow it.
+
+The vital signs of a health record keep their own category: a blood pressure measured at the clinic
+is `blood_pressure`.
 
 ## How it is enforced
 

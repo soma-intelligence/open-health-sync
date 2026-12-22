@@ -1,7 +1,7 @@
 {
   "resourceType": "CapabilityStatement",
   "status": "active",
-  "date": "2026-10-13",
+  "date": "2026-12-22",
   "kind": "instance",
   "implementation": {
     "description": "Open Health Sync, the records of one user",
@@ -97,8 +97,143 @@
               "name": "category",
               "definition": "http://hl7.org/fhir/SearchParameter/DiagnosticReport-category",
               "type": "token",
-              "documentation": "LAB or laboratory: every report is a lab report"
+              "documentation": "one category code: LAB or laboratory for the lab reports, or a code the health system files its reports under"
             },
+            {
+              "name": "start",
+              "type": "date",
+              "documentation": "start \u003c= the record's time (RFC 3339 or YYYY-MM-DD)"
+            },
+            {
+              "name": "end",
+              "type": "date",
+              "documentation": "the record's time \u003c end"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "documentation": "page size, 1 to 1000 (default 100)"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "documentation": "the cursor of the next link"
+            }
+          ]
+        },
+        {
+          "type": "Condition",
+          "interaction": [
+            {
+              "code": "read"
+            },
+            {
+              "code": "search-type"
+            }
+          ],
+          "searchParam": [
+            {
+              "name": "limit",
+              "type": "number",
+              "documentation": "page size, 1 to 1000 (default 100)"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "documentation": "the cursor of the next link"
+            }
+          ]
+        },
+        {
+          "type": "AllergyIntolerance",
+          "interaction": [
+            {
+              "code": "read"
+            },
+            {
+              "code": "search-type"
+            }
+          ],
+          "searchParam": [
+            {
+              "name": "limit",
+              "type": "number",
+              "documentation": "page size, 1 to 1000 (default 100)"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "documentation": "the cursor of the next link"
+            }
+          ]
+        },
+        {
+          "type": "MedicationRequest",
+          "interaction": [
+            {
+              "code": "read"
+            },
+            {
+              "code": "search-type"
+            }
+          ],
+          "searchParam": [
+            {
+              "name": "limit",
+              "type": "number",
+              "documentation": "page size, 1 to 1000 (default 100)"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "documentation": "the cursor of the next link"
+            }
+          ]
+        },
+        {
+          "type": "Immunization",
+          "interaction": [
+            {
+              "code": "read"
+            },
+            {
+              "code": "search-type"
+            }
+          ],
+          "searchParam": [
+            {
+              "name": "start",
+              "type": "date",
+              "documentation": "start \u003c= the record's time (RFC 3339 or YYYY-MM-DD)"
+            },
+            {
+              "name": "end",
+              "type": "date",
+              "documentation": "the record's time \u003c end"
+            },
+            {
+              "name": "limit",
+              "type": "number",
+              "documentation": "page size, 1 to 1000 (default 100)"
+            },
+            {
+              "name": "cursor",
+              "type": "string",
+              "documentation": "the cursor of the next link"
+            }
+          ]
+        },
+        {
+          "type": "Procedure",
+          "interaction": [
+            {
+              "code": "read"
+            },
+            {
+              "code": "search-type"
+            }
+          ],
+          "searchParam": [
             {
               "name": "start",
               "type": "date",

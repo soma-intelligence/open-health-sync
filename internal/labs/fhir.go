@@ -608,6 +608,40 @@ func (p *pool) result(at string, o *fResource, dr *fResource) (Result, error) {
 		v := float64(*o.ValueInteger)
 		r.Value = &v
 	}
+	p.details(&r, o)
+	var err error
+	if r.CollectedAt, r.CollectedEnd, err = effective(at, o); err != nil {
+		return Result{}, err
+	}
+	if r.IssuedAt, err = fhirTime(at+"issued", o.Issued); err != nil {
+		return Result{}, err
+	}
+	r.Performer = p.name(o, o.Performer)
+	if r.CollectedAt == nil {
+		// The report's collection time applies (Check copies it), else the
+		// result's or the report's issued time stands in.
+		var drEff *time.Time
+		if dr != nil {
+			drEff, _, _ = effective(at, dr)
+		}
+		if drEff == nil {
+			issued := r.IssuedAt
+			if issued == nil && dr != nil {
+				issued, _ = fhirTime(at+"issued", dr.Issued)
+			}
+			if issued != nil {
+				t := *issued
+				r.CollectedAt = &t
+				r.IssuedAsCollected = true
+			}
+		}
+	}
+	return r, nil
+}
+
+// details reads what an Observation says about its value: why it has none, the
+// reference range, the interpretation and the specimen.
+func (p *pool) details(r *Result, o *fResource) {
 	if o.DataAbsentReason != nil {
 		_, code, _, display := codeOf(o.DataAbsentReason)
 		r.Absent = code
@@ -658,34 +692,6 @@ func (p *pool) result(at string, o *fResource, dr *fResource) (Result, error) {
 			}
 		}
 	}
-	var err error
-	if r.CollectedAt, r.CollectedEnd, err = effective(at, o); err != nil {
-		return Result{}, err
-	}
-	if r.IssuedAt, err = fhirTime(at+"issued", o.Issued); err != nil {
-		return Result{}, err
-	}
-	r.Performer = p.name(o, o.Performer)
-	if r.CollectedAt == nil {
-		// The report's collection time applies (Check copies it), else the
-		// result's or the report's issued time stands in.
-		var drEff *time.Time
-		if dr != nil {
-			drEff, _, _ = effective(at, dr)
-		}
-		if drEff == nil {
-			issued := r.IssuedAt
-			if issued == nil && dr != nil {
-				issued, _ = fhirTime(at+"issued", dr.Issued)
-			}
-			if issued != nil {
-				t := *issued
-				r.CollectedAt = &t
-				r.IssuedAsCollected = true
-			}
-		}
-	}
-	return r, nil
 }
 
 // unitOf is a quantity's UCUM code, else its unit text.

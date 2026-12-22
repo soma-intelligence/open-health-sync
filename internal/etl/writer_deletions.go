@@ -30,7 +30,8 @@ import (
 //     only gave samples, a WHOOP recovery whose sleep stays). The match is a
 //     range on the (tenant_id, user_id, provider, external_id COLLATE "C")
 //     index (migration 0014), see deletionExternalMatch;
-//  4. the nutrition logs of that id are deleted;
+//  4. the nutrition logs, the observations (under the id or "<id>_<suffix>",
+//     like the samples) and the clinical records of that id are deleted;
 //  5. when the deletion names ClearSummaryFields, those figures are set to
 //     NULL in the provider's daily summaries of the days the removed quantity
 //     samples name (model.MetadataSummaryDate), and a summary left without
@@ -89,6 +90,12 @@ var (
 	deletionCategory = `DELETE FROM ohs_data.category_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3` + deletionExternalMatch("$4", "$5", "$6")
 	deletionNutrition = `DELETE FROM ohs_data.nutrition_logs
+		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND external_id = $4`
+	// deletionObservations reads the partial index of migration 0055, which
+	// holds only the observations with a source id.
+	deletionObservations = `DELETE FROM ohs_data.observations
+		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3` + deletionExternalMatch("$4", "$5", "$6")
+	deletionClinical = `DELETE FROM ohs_data.clinical_records
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND external_id = $4`
 	tombstonesAny = `SELECT EXISTS (SELECT 1 FROM ohs_data.deleted_records WHERE tenant_id = $1 AND user_id = $2)`
 	tombstonesOf  = `SELECT provider, external_id, deleted_at FROM ohs_data.deleted_records
@@ -239,6 +246,16 @@ func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear 
 	tag, err = tx.Exec(ctx, deletionNutrition, sc.tenant, sc.user, k.provider, k.id)
 	if err != nil {
 		return 0, false, fmt.Errorf("delete record: %w", err)
+	}
+	removed += int(tag.RowsAffected())
+	tag, err = tx.Exec(ctx, deletionObservations, sc.tenant, sc.user, k.provider, k.id, k.id+"_", k.id+"`")
+	if err != nil {
+		return 0, false, fmt.Errorf("delete observations: %w", err)
+	}
+	removed += int(tag.RowsAffected())
+	tag, err = tx.Exec(ctx, deletionClinical, sc.tenant, sc.user, k.provider, k.id)
+	if err != nil {
+		return 0, false, fmt.Errorf("delete clinical record: %w", err)
 	}
 	removed += int(tag.RowsAffected())
 	return removed, fresh, nil
@@ -421,6 +438,14 @@ func dropTombstoned(ctx context.Context, tx TxLike, sc scope, acc *model.MapResu
 			add(d.Provider, id)
 		}
 	}
+	for _, o := range acc.Observations {
+		for _, id := range sampleRecordIDs(o.ExternalID) {
+			add(o.Provider, id)
+		}
+	}
+	for _, r := range acc.ClinicalRecords {
+		add(r.Provider, r.ExternalID)
+	}
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -525,6 +550,12 @@ func dropTombstonedRecords(acc *model.MapResult, isDead deadFunc, c Counts) {
 	})
 	acc.DailySummaries = filterKeep(acc.DailySummaries, tDaily, c, func(d model.DailySummary) bool {
 		return !anyDead(d.Provider, d.RecordID, d.Metadata, isDead)
+	})
+	acc.Observations = filterKeep(acc.Observations, tObservation, c, func(o model.Observation) bool {
+		return !anyDead(o.Provider, o.ExternalID, o.Metadata, isDead)
+	})
+	acc.ClinicalRecords = filterKeep(acc.ClinicalRecords, tClinical, c, func(r model.ClinicalRecord) bool {
+		return !isDead(r.Provider, r.ExternalID, sourceModified(r.SourceModified))
 	})
 }
 

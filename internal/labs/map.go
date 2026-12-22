@@ -30,23 +30,27 @@ const (
 	MetaIssuedAt           = "issued_at"
 	MetaAbsent             = "absent"
 	MetaIssuedAsCollected  = "issued_as_collected"
-	MetaReportCode         = "report_code"
-	MetaReportLOINC        = "report_loinc"
-	MetaReportSystem       = "report_system"
-	MetaReportDisplay      = "report_display"
-	MetaReportStatus       = "report_status"
-	MetaReportIssuedAt     = "report_issued_at"
-	MetaReportCollectedAt  = "report_collected_at"
-	MetaOrderer            = "orderer"
+	// MetaReportPrefix starts every key about the report of a result.
+	MetaReportPrefix      = "report_"
+	MetaReportCode        = "report_code"
+	MetaReportLOINC       = "report_loinc"
+	MetaReportSystem      = "report_system"
+	MetaReportDisplay     = "report_display"
+	MetaReportStatus      = "report_status"
+	MetaReportIssuedAt    = "report_issued_at"
+	MetaReportCollectedAt = "report_collected_at"
+	MetaOrderer           = "orderer"
 )
 
 // ContentHash is the identity of a stored lab result: its owner and its
 // source id. The collection time and the value are left out, so an amended
 // copy of the result is the same record.
-func ContentHash(user, externalID string) string {
+func ContentHash(user, externalID string) string { return contentHash(user, Slug, externalID) }
+
+func contentHash(user, provider, externalID string) string {
 	return model.ComputeContentHash(map[string]string{
 		"user_id":     user,
-		"provider":    Slug,
+		"provider":    provider,
 		"kind":        "lab_result",
 		"external_id": externalID,
 	})
@@ -54,16 +58,20 @@ func ContentHash(user, externalID string) string {
 
 // Observations maps checked reports to one observation per result.
 func Observations(user string, reports []Report) []model.Observation {
+	return observations(user, Slug, reports)
+}
+
+func observations(user, provider string, reports []Report) []model.Observation {
 	var out []model.Observation
 	for _, rep := range reports {
 		for _, r := range rep.Results {
-			out = append(out, observation(user, rep, r))
+			out = append(out, observation(user, provider, rep, r))
 		}
 	}
 	return out
 }
 
-func observation(user string, rep Report, r Result) model.Observation {
+func observation(user, provider string, rep Report, r Result) model.Observation {
 	meta := map[string]any{MetaStatus: r.Status}
 	put := func(k, v string) {
 		if v != "" {
@@ -99,6 +107,7 @@ func observation(user string, rep Report, r Result) model.Observation {
 	if r.IssuedAsCollected {
 		meta[MetaIssuedAsCollected] = true
 	}
+	putTime(model.MetadataSourceModified, r.modified)
 	put(MetaReportCode, rep.Code)
 	put(MetaReportLOINC, rep.LOINC)
 	put(MetaReportSystem, rep.System)
@@ -118,7 +127,7 @@ func observation(user string, rep Report, r Result) model.Observation {
 		ValueCode:       r.ValueCode,
 		ValueText:       r.ValueString,
 		UnitUCUM:        r.Unit,
-		Provider:        Slug,
+		Provider:        provider,
 		SourceName:      r.Performer,
 		IsPrimarySource: true,
 		TypeConcept:     TypeConcept,
@@ -127,7 +136,7 @@ func observation(user string, rep Report, r Result) model.Observation {
 		ExternalID:      r.ID,
 		ReportID:        rep.ID,
 		Replaceable:     true,
-		ContentHash:     ContentHash(user, r.ID),
+		ContentHash:     contentHash(user, provider, r.ID),
 	}
 	if o.SourceValue == "" {
 		o.SourceValue = r.LOINC

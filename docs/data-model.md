@@ -285,7 +285,7 @@ Stored in `ohs_data.series_blobs`: one compressed blob per series, the beats of 
 
 Observation is a generic coded health fact (the long-tail catch-all).
 
-Stored in `ohs_data.observations`. Lab results are its only rows today (canonical code `lab:...`, provider `labs`), served by `/labs` ([labs.md](labs.md)); no other connector writes it yet.
+Stored in `ohs_data.observations`. Lab results (canonical code `lab:...`), uploaded or read from a health system, served by `/labs` ([labs.md](labs.md)); and the other coded values a health system's record holds (canonical code `ehr:...`), served as FHIR Observations ([fhir.md](fhir.md#health-records)).
 
 | Field | Type | Note |
 |---|---|---|
@@ -310,7 +310,25 @@ Stored in `ohs_data.observations`. Lab results are its only rows today (canonica
 | `Metadata` | `map[string]any` | Provider fields kept as sent, plus `timezone` (IANA name) when the provider gives one. |
 | `ExternalID` | `string` | The source's id of the record. Clear: an id carries no value. |
 | `ReportID` | `string` | The source's id of the report (panel) a lab result belongs to. Clear, like ExternalID. |
+| `KeepReport` | `bool` | Writer instruction, not a column: the copy was read without its report, so the stored copy keeps the report it names. |
 | `Replaceable` | `bool` | Writer instruction, not a column: the latest copy of the source record (same provider and external id) replaces every stored copy whole, also under another time (an amended lab result). |
+
+### ClinicalRecord
+
+ClinicalRecord is one resource of a user's health record as the health system returned it (FHIR R4): a condition, an allergy, a prescription.
+
+Stored in `ohs_data.clinical_records`. The chart a health system returned: conditions, allergies, medications, immunizations, procedures and reports, stored as FHIR and served by the FHIR endpoints ([specs/health-records.md](specs/health-records.md)).
+
+| Field | Type | Note |
+|---|---|---|
+| `TenantID` | `string` | Owning tenant. Set by the pipeline. |
+| `UserID` | `string` | Owning end user. Set by the pipeline. |
+| `Provider` | `string` |  |
+| `ResourceType` | `string` | FHIR R4 resource type (`Condition`). |
+| `ExternalID` | `string` | The resource's reference at the source, `<type>/<id>`. Clear: an id carries no value. |
+| `Category` | `string` | Consent category the resource is filed under: `clinical`, or `labs` for the report of laboratory results. |
+| `Resource` | `json.RawMessage` | The FHIR JSON of the resource, stored sealed. |
+| `SourceModified` | `time.Time` | When the source last changed the resource. Not a column: it tells whether a copy is newer than a deletion. |
 
 ### MapResult
 
@@ -330,6 +348,7 @@ MapResult holds all canonical records produced from a single input record.
 | `HeartbeatSamples` | `[]HeartbeatSample` |  |
 | `DailySummaries` | `[]DailySummary` |  |
 | `Observations` | `[]Observation` |  |
+| `ClinicalRecords` | `[]ClinicalRecord` |  |
 | `HighFrequency` | `bool` | The result holds high volume data and is written with COPY. |
 | `SourceKey` | `string` | Raw object the batch was mapped from. Child records use it to find a parent that arrived in another object. |
 | `Deletions` | `[]Deletion` | Provider records the provider deleted: their stored rows are removed and a tombstone in `ohs_data.deleted_records` keeps older copies from being written again (a copy whose source modified it after the deletion is written). |

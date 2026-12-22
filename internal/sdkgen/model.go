@@ -144,7 +144,9 @@ type Named struct {
 	Doc    string
 	Fields []*Field // an object when Alias is nil
 	Alias  *Type
-	line   int // position in the document, for ordering
+	// Open says that the object may hold members the schema does not list.
+	Open bool
+	line int // position in the document, for ordering
 }
 
 // Field is a member of a Named object.
@@ -343,6 +345,7 @@ func (b *builder) fill(n *Named, s *openapi3.Schema) error {
 		n.Alias = t
 		return nil
 	}
+	n.Open = s.AdditionalProperties.Has != nil && *s.AdditionalProperties.Has
 	for _, p := range props {
 		t, err := b.typeOf(p.ref, n.Name+pascal(singular(p.name)))
 		if err != nil {

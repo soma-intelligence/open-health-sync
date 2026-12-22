@@ -24,8 +24,8 @@ const (
 )
 
 // Shareable are the consent categories a share may hold, in documentation
-// order: those with records in the FHIR view. The others (location, ecg,
-// nutrition, reproductive, mental) have none there yet.
+// order. location, reproductive and mental have no record in the FHIR view;
+// ecg, nutrition, labs and clinical do, and a share does not take them yet.
 var Shareable = []string{consent.Activity, consent.Heart, consent.BloodPressure, consent.Glucose,
 	consent.Respiratory, consent.Body, consent.Sleep, consent.Other}
 

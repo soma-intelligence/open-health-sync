@@ -25,6 +25,19 @@ release may change the API, the configuration or the database schema.
 - The response an `Idempotency-Key` request stores for 24 hours is sealed under a key derived from the tenant key, and a
   share link's label under the user's data key. Values stored before are read clear until they are converted;
   `ohs vault status` counts them.
+- SMART on FHIR connector (`smart_fhir`, preview): a patient connects their health system's
+  patient portal (Epic MyChart and any certified US EHR) with a standalone SMART launch and PKCE,
+  and the server pulls their record from its FHIR R4 API. Every resource is kept raw. Vital signs
+  become quantity samples and laboratory Observations lab results, with the report that names them.
+  An amended value replaces the stored one and one entered in error is removed. See
+  [docs/connectors/smart-fhir.md](docs/connectors/smart-fhir.md).
+- Health records on the FHIR endpoints ([fhir.md](docs/fhir.md#health-records)): the conditions, allergies,
+  medications, immunizations, procedures and reports of a user's EHR, as the health system wrote them
+  (`GET /v1/users/{id}/fhir/Condition`, `/AllergyIntolerance`, `/MedicationRequest`, `/Immunization`, `/Procedure`),
+  in the `DiagnosticReport` search, after the Observations of `$everything` and in the user's archive. Each resource is
+  sealed whole under the user's key and falls under the new consent category `clinical`. Smoking status and
+  questionnaire answers are Observations (`ehrobs-` ids), found by `category` and `code`. Migration `0065` adds
+  `ohs_data.clinical_records`.
 - App records ([app-records.md](docs/app-records.md)): the JSON documents an app keeps for a user (a journal page, a
   check-in), in collections the app names. `POST /v1/users/{id}/app-records/{collection}` writes changes on top of the
   revision a device last saw and answers each one `applied`, `conflict` or `rejected`; `GET` lists what changed after a

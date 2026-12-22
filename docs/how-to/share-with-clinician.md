@@ -47,7 +47,8 @@ and make another. A retry after a lost answer makes a second link.
 | `glucose`, `respiratory`, `body`, `other` | The quantity samples of the category |
 | `sleep` | Sleep sessions and the quantity samples of the category |
 
-`location`, `ecg`, `nutrition`, `reproductive` and `mental` are refused for now (400). When two
+`location`, `ecg`, `nutrition`, `reproductive`, `mental`, `labs` and `clinical` are refused for
+now (400). When two
 devices recorded the same thing, the link holds your preferred source's records
 ([merged view](merge-multiple-wearables.md)). A figure of another category inside a record (the
 resting heart rate of a sleep session, say) is only included if that category is shared too.

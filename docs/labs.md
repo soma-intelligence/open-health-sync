@@ -7,9 +7,11 @@ a blood count, an order), and a lab may send a result again: preliminary first, 
 then amended or corrected.
 
 Open Health Sync takes lab results from your backend or the person's app, as FHIR R4 or as a
-simple JSON form, and stores them next to the synced data. They are read, exported, served as
-FHIR, consented to, retained and erased like any other record. The server interprets nothing:
-it keeps the flag the lab gave and computes no score.
+simple JSON form, and stores them next to the synced data. The
+[SMART on FHIR connector](connectors/smart-fhir.md) pulls those of an EHR as the same records,
+provider `smart_fhir`. They are read, exported, served as FHIR, consented to, retained and erased
+like any other record. The server interprets nothing: it keeps the flag the lab gave and computes
+no score.
 
 ## A result
 
@@ -138,7 +140,7 @@ moved, the result moves with it. A cancelled copy clears the earlier value. The 
 changes when a result is replaced.
 
 A result that a later version of its report no longer lists stays stored. To remove every lab
-result of a user, erase the provider: `DELETE /v1/users/{id}/data/labs`.
+result your app uploaded for a user, erase the provider: `DELETE /v1/users/{id}/data/labs`.
 
 ## Unit normalization
 
@@ -264,7 +266,8 @@ they are never converted.
   report id, both codes, `analyte` and `analyte_name` (null for a code outside the catalog and
   for a source's own code), the value as sent, the normalized value, the range, the flag,
   `critical` (true for `HH`, `LL`, `AA`), the status, the times, the lab, the orderer and the
-  provenance (`provider` and `source` are `labs`).
+  provenance (`provider` and `source` are `labs`, or the connector's). A report pulled from an EHR
+  has the id `smart_fhir:<report id>`, so it never meets one your app uploaded.
 - `GET /v1/users/{id}/labs/reports/{report_id}`: one report with its results. Its panel code,
   status, issued time and orderer come from its most recently uploaded result.
 - FHIR ([fhir.md](fhir.md)): each result is an Observation `lab-<id>` of category
@@ -276,7 +279,9 @@ they are never converted.
   of its id, so no source id is in the URL) with category `LAB`, its source id as
   `identifier` and a reference to each result: `GET .../fhir/DiagnosticReport` lists them,
   `GET .../fhir/DiagnosticReport/{id}` reads one, and `$everything` includes the reports of
-  each page's results. The normalized value has no FHIR element and is left out.
+  each page's results. The report of a result pulled from an EHR is a
+  [health record](fhir.md#health-records) instead: the DiagnosticReport the health system wrote,
+  conclusion included, id `ehr-<id>`. The normalized value has no FHIR element and is left out.
 - Exports: the `labs` dataset (`GET /v1/users/{id}/exports/labs`, CSV or Parquet) and a
   `labs` file in the user archive ([exports.md](exports.md)).
 - MCP: the tool `get_lab_results`, with the same filters ([mcp.md](mcp.md)).
@@ -285,15 +290,15 @@ Lab results are not served as Open mHealth data points and cannot be put in a sh
 
 ## Consent, retention and erasure
 
-Lab results have their own consent category, `labs`: a user who revokes it for the `labs`
-source has their lab results withheld from every read and purged like any other category
+Lab results have their own consent category, `labs`: a user who revokes it for a source (`labs`,
+`smart_fhir`) has its lab results withheld from every read and purged like any other category
 ([consent.md](consent.md)). Retention prunes them by collection time, erasing the user or the
 `labs` provider removes them, and they are counted in coverage under `lab_result`.
 
 ## Storage
 
 Each result is one row of `ohs_data.observations`, with the code `lab:loinc:<code>` (or
-`lab:local:<code>`) and the provider and source `labs`. Migration `0055` adds three clear
+`lab:local:<code>`) and the provider and source `labs` (or the connector's). Migration `0055` adds three clear
 columns: `external_id` (the result id), `report_id` and `captured_at` (when the upload holding
 this copy was received, which orders two copies of one result). With the vault on, the value,
 the normalized value and the details (range, flag, status, specimen, times, lab, orderer, the
