@@ -223,6 +223,13 @@ func purge(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, user uuid
 		}
 	}
 
+	// A resource of a chart names its category: the report of laboratory
+	// results is filed under labs, the rest under clinical.
+	if err := exec(`DELETE FROM ohs_data.clinical_records
+		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND category = $4`, cat); err != nil {
+		return 0, err
+	}
+
 	const ofWorkouts = `workout_id IN (SELECT id FROM ohs_data.workouts
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3)`
 	var aliased, stmts []string

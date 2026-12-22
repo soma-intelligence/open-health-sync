@@ -295,6 +295,22 @@ var Schema = map[string]Table{
 		Clear:    []string{"tenant_id", "user_id", "collection", "id", "revision", "deleted", "updated_at", "sealed"},
 		Identity: []string{"collection", "id"},
 	},
+	// clinical_records (migration 0065) holds one FHIR resource of a health
+	// record per row, sealed whole: what a person has, takes or was given, and
+	// when, is in no clear column. resource_type, category (its consent
+	// category) and external_id ("<type>/<id>" at the source) are the type
+	// names and the source id every table keeps clear. The identity is the
+	// source's: a provider slug holds no capital letter and a FHIR type starts
+	// with one, so the two cannot trade bytes.
+	"clinical_records": {
+		Name: "clinical_records",
+		Sealed: []Column{
+			{"resource", 1, KindJSON},
+		},
+		Clear:    []string{"id", "tenant_id", "user_id", "provider", "resource_type", "external_id", "category", "sealed", "content_mac", "captured_at", "ingested_at", "updated_at"},
+		Identity: []string{"provider", "external_id"},
+		MAC:      true,
+	},
 	// failed_records: the id is GENERATED ALWAYS and the identity of the row, but
 	// the multi-row INSERT of the writer gives no ids. The writer must reserve ids
 	// first (nextval(pg_get_serial_sequence(...)) and INSERT ... OVERRIDING SYSTEM

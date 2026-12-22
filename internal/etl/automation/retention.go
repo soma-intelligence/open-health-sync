@@ -50,6 +50,12 @@ var retentionTables = []struct {
 	// a heartbeat series that straddles the cutoff stays until it is all
 	// past it.
 	{table: "series_blobs", col: "end_at"},
+	// A chart (migration 0065) is a state read again at each pull: it goes by
+	// when a resource was last seen, not by its clinical dates, which are
+	// sealed. An unchanged chart is stored again only once its raw object has
+	// expired, so a row is given a week past the cutoff for that pull to renew
+	// it; what the health system stopped listing then goes.
+	{table: "clinical_records", col: "(coalesce(captured_at, ingested_at) + interval '7 days')"},
 }
 
 // retentionKept are the ohs_data tables with a user_id that retention leaves

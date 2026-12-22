@@ -26,8 +26,9 @@ type Sealer struct{}
 
 var _ vault.RowSealer = Sealer{}
 
-// The tables without a write shape of their own: a failed record, a time tag
-// and an app record are sealed under their id, and a track summary is derived
+// The tables whose clear rows are not converted by their content hash: a
+// failed record, a time tag, an app record and a clinical record are sealed
+// under their id, and a track summary is derived
 // from the route of its workout, so a clear one is dropped and built again on
 // demand.
 const (
@@ -48,7 +49,7 @@ var sealOrder = []string{
 	tQuantity, tCategory, tHeartbeat, tNutrition, tObservation, tDaily,
 	tSleep, tWorkouts, tECG,
 	tPhases, tRoutes, tECGSamples,
-	tFailed, tTimeTags, tAppRecords, tTracks, tSeries,
+	tFailed, tTimeTags, tAppRecords, tClinical, tTracks, tSeries,
 }
 
 // sealParent names, for a child table, its parent and the column that links
@@ -67,7 +68,7 @@ var sealTime = map[string]string{
 	tQuantity: "start_date", tCategory: "start_date", tHeartbeat: "timestamp", tNutrition: "start_date",
 	tObservation: "ts", tDaily: "summary_date", tSleep: "bedtime_start", tWorkouts: "start_date", tECG: "start_date",
 	tPhases: "start_date", tRoutes: "timestamp", tECGSamples: "ts",
-	tFailed: "created_at", tTimeTags: "created_at", tAppRecords: "updated_at", tTracks: "started_at", tSeries: "start_at",
+	tFailed: "created_at", tTimeTags: "created_at", tAppRecords: "updated_at", tClinical: "ingested_at", tTracks: "started_at", tSeries: "start_at",
 	vault.HourlyTable: "bucket",
 }
 
@@ -179,7 +180,7 @@ func (Sealer) SealClear(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, ten
 		c, err = sealClearSeries(ctx, q, sc, limit)
 	case table == tTracks:
 		c, err = dropClearTracks(ctx, tx, sc, limit)
-	case table == tFailed || table == tTimeTags || table == tAppRecords:
+	case table == tFailed || table == tTimeTags || table == tAppRecords || table == tClinical:
 		c, err = sealByID(ctx, q, sc, table, from, limit)
 	case sealParent[table].table != "":
 		c, err = sealChildren(ctx, q, sc, table, limit)
@@ -492,10 +493,14 @@ func sealByID(ctx context.Context, tx *queuedTx, sc scope, table string, from va
 	for _, col := range t.Sealed {
 		set = append(set, col.Name+" = NULL")
 	}
-	// The identity is the id, and the collection of an app record with it.
+	// The identity is the id (with the collection of an app record), or the
+	// provider and source id of a clinical record.
 	var locate []string
 	for i, col := range t.Identity {
 		locate = append(locate, fmt.Sprintf("%s = $%d", quoteCols([]string{col}), i+4))
+	}
+	if t.MAC {
+		set = append(set, fmt.Sprintf("content_mac = $%d", len(t.Identity)+4))
 	}
 	update := `UPDATE ` + qualified(table) + ` SET ` + strings.Join(set, ", ") + `
 		WHERE tenant_id = $1 AND user_id = $2 AND ` + strings.Join(locate, " AND ") + ` AND sealed IS NULL`
@@ -515,6 +520,9 @@ func sealByID(ctx context.Context, tx *queuedTx, sc scope, table string, from va
 		args := []any{sc.tenant, sc.user, sealed}
 		for _, col := range t.Identity {
 			args = append(args, r[col])
+		}
+		if t.MAC {
+			args = append(args, sc.uv.ContentMAC(t, vals))
 		}
 		if _, err := tx.Exec(ctx, update, args...); err != nil {
 			return c, fmt.Errorf("seal %s row: %w", table, err)

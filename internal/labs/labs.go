@@ -143,6 +143,9 @@ type Result struct {
 	// IssuedAsCollected says the source gave no collection time and the
 	// issued time stands in for it (FHIR only).
 	IssuedAsCollected bool `json:"issued_as_collected,omitempty"`
+
+	// modified is when a health system last changed the result (chart.go).
+	modified *time.Time
 }
 
 // Upload is the simple JSON form of an upload.

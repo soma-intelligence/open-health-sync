@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"strings"
 	"time"
 
+	"github.com/soma-intelligence/open-health-sync/internal/labs"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -104,6 +107,9 @@ func (w *Writer) replaceObservations(ctx context.Context, tx TxLike, sc scope, o
 	)
 	for _, o := range keep {
 		k := sourceRecord{sc.providerOr(o.Provider), o.ExternalID}
+		if o.KeepReport && o.ReportID == "" {
+			o = withStoredReport(o, stored[k])
+		}
 		base := observationRow(sc, o, observationHash(sc, o))
 		copies := stored[k]
 		if newerCopy(copies, sc.captured) {
@@ -144,6 +150,33 @@ func (w *Writer) replaceObservations(ctx context.Context, tx TxLike, sc scope, o
 	n, k, err := w.insertBatches(ctx, tx, tObservation, insertHead(tObservation, columns),
 		doNothing(hyperConflict("ts")), len(columns), rows)
 	return written + n, skipped + k, err
+}
+
+// withStoredReport returns o with the report its stored copy names, and what
+// that copy says about the report (the labs.MetaReport keys).
+func withStoredReport(o model.Observation, copies []Row) model.Observation {
+	for _, c := range copies {
+		id := asString(c["report_id"])
+		if id == "" {
+			continue
+		}
+		o.ReportID = id
+		md := maps.Clone(o.Metadata)
+		if md == nil {
+			md = map[string]any{}
+		}
+		if m, ok := jsonValue(c["metadata"]); ok {
+			old, _ := m.(map[string]any)
+			for k, v := range old {
+				if _, has := md[k]; !has && strings.HasPrefix(k, labs.MetaReportPrefix) {
+					md[k] = v
+				}
+			}
+		}
+		o.Metadata = md
+		break
+	}
+	return o
 }
 
 // newerCopy reports whether a stored copy comes from an object captured

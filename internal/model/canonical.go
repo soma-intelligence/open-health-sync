@@ -6,7 +6,10 @@
 // access, so the ETL and the tests can use it freely.
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // QuantitySample represents a single scalar health measurement.
 type QuantitySample struct {
@@ -314,10 +317,49 @@ type Observation struct {
 	ExternalID string
 	// ReportID is the source's id of the report a lab result belongs to.
 	ReportID string
+	// KeepReport is a writer instruction, not a column: this copy was read
+	// without its report, so an empty ReportID does not say that the result has
+	// none. The stored copy's report stays. Requires Replaceable.
+	KeepReport bool
 	// Replaceable is a writer instruction, not a column: the latest copy of
 	// the source record (same provider and ExternalID) replaces every stored
 	// copy of it, value, unit and metadata included.
 	Replaceable bool
+}
+
+// EHRCodePrefix starts the canonical code of an observation read from a health
+// record that is neither a vital sign nor a lab result: "ehr:loinc:<code>", or
+// "ehr:<system>|<code>" when the source has no LOINC code for it.
+const EHRCodePrefix = "ehr:"
+
+// The consent categories a ClinicalRecord is filed under (internal/consent).
+const (
+	CategoryClinical = "clinical"
+	CategoryLabs     = "labs"
+)
+
+// ClinicalRecord is one resource of a user's health record as the health
+// system returned it (FHIR R4): a condition, an allergy, a prescription. It is
+// stored and served as FHIR, not mapped to a model of its own. The latest copy
+// of a resource (same provider and ExternalID) replaces the stored one.
+type ClinicalRecord struct {
+	TenantID string // owning tenant; set by the pipeline
+	UserID   string
+	Provider string
+	// ResourceType is the FHIR type ("Condition").
+	ResourceType string
+	// ExternalID is the resource's reference at the source, "<type>/<id>": an
+	// id alone is unique within its type only.
+	ExternalID string
+	// Category is the consent category the resource is filed under:
+	// CategoryClinical, or CategoryLabs for the report of laboratory results.
+	Category string
+	// Resource is the FHIR JSON of the resource.
+	Resource json.RawMessage
+	// SourceModified is when the source last changed the resource
+	// (meta.lastUpdated), zero when it does not say. A copy modified after the
+	// resource's deletion was captured is written again.
+	SourceModified time.Time
 }
 
 // MapResult holds all canonical records produced from a single input record.
@@ -336,6 +378,7 @@ type MapResult struct {
 	HeartbeatSamples []HeartbeatSample
 	DailySummaries   []DailySummary
 	Observations     []Observation
+	ClinicalRecords  []ClinicalRecord
 
 	// HighFrequency signals to the pipeline that this result contains
 	// high-volume data that should use COPY protocol for writes.
@@ -418,6 +461,7 @@ func (r *MapResult) IsEmpty() bool {
 		len(r.HeartbeatSamples) == 0 &&
 		len(r.DailySummaries) == 0 &&
 		len(r.Observations) == 0 &&
+		len(r.ClinicalRecords) == 0 &&
 		len(r.Deletions) == 0
 }
 
@@ -436,5 +480,6 @@ func (r *MapResult) RecordCount() int {
 		len(r.HeartbeatSamples) +
 		len(r.DailySummaries) +
 		len(r.Observations) +
+		len(r.ClinicalRecords) +
 		len(r.Deletions)
 }

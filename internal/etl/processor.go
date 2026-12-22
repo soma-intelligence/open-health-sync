@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -478,6 +479,9 @@ func stampOwner(mr *model.MapResult, sc scope) {
 	for i := range mr.Observations {
 		mr.Observations[i].TenantID, mr.Observations[i].UserID = t, u
 	}
+	for i := range mr.ClinicalRecords {
+		mr.ClinicalRecords[i].TenantID, mr.ClinicalRecords[i].UserID = t, u
+	}
 }
 
 func metricTypeFromRecord(record map[string]any) string {
@@ -526,6 +530,11 @@ const (
 	// coverageKeyLab counts every lab result under one key: the test codes
 	// stay out of the coverage table.
 	coverageKeyLab = "lab_result"
+	// coverageKeyClinical counts what a health record holds beside its vital
+	// signs and lab results, codes and types left out: an observation on its
+	// day, and the resources of a chart on the day they were read, because a
+	// chart is a state, not a series, and its clinical dates stay sealed.
+	coverageKeyClinical = "clinical_record"
 )
 
 // coverageBuilder counts mapped records per (canonical metric, local data
@@ -590,11 +599,17 @@ func (b *coverageBuilder) add(mr *model.MapResult) {
 		b.addAt(coverageKeyDaily, dateOnly(d.SummaryDate), nil)
 	}
 	for _, o := range mr.Observations {
-		if labs.IsLab(o.CanonicalCode) {
+		switch {
+		case labs.IsLab(o.CanonicalCode):
 			b.addAt(coverageKeyLab, o.TS, o.Metadata)
-			continue
+		case strings.HasPrefix(o.CanonicalCode, model.EHRCodePrefix):
+			b.addAt(coverageKeyClinical, o.TS, o.Metadata)
+		default:
+			b.addAt(o.CanonicalCode, o.TS, o.Metadata)
 		}
-		b.addAt(o.CanonicalCode, o.TS, o.Metadata)
+	}
+	for range mr.ClinicalRecords {
+		b.addAt(coverageKeyClinical, time.Time{}, nil)
 	}
 }
 

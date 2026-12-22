@@ -151,7 +151,9 @@ Every table of `ohs_data` that holds a value about a person:
 
 `quantity_samples`, `category_samples`, `heartbeat_samples`, `ecg_recordings`, `ecg_samples`,
 `sleep_sessions`, `sleep_phases`, `workouts`, `workout_tracks`, `route_points`,
-`nutrition_logs`, `observations`, `daily_summaries`, `time_tags`, `app_records`, `failed_records`, the derived
+`nutrition_logs`, `observations`, `daily_summaries`, `time_tags`, `app_records`,
+`clinical_records` (migration 0065: the FHIR resources of a health record,
+[health-records.md](health-records.md)), `failed_records`, the derived
 rollup and profile tables when they land, self-reports, and the new
 `quantity_hourly_sealed`, and `series_blobs` (migration 0053: one compressed, sealed blob per
 ECG recording, workout route or heartbeat series, replacing the per-point rows of

@@ -192,6 +192,7 @@ func Accumulate(dst, src *model.MapResult) {
 	dst.HeartbeatSamples = append(dst.HeartbeatSamples, src.HeartbeatSamples...)
 	dst.DailySummaries = append(dst.DailySummaries, src.DailySummaries...)
 	dst.Observations = append(dst.Observations, src.Observations...)
+	dst.ClinicalRecords = append(dst.ClinicalRecords, src.ClinicalRecords...)
 	dst.Deletions = append(dst.Deletions, src.Deletions...)
 	dst.HighFrequency = dst.HighFrequency || src.HighFrequency
 	dst.AliasExternalIDs = dst.AliasExternalIDs || src.AliasExternalIDs
@@ -351,6 +352,9 @@ func (bw *batchWrite) writeRecords(ctx context.Context, tx TxLike, acc *model.Ma
 		}),
 		flat(tObservation, len(acc.Observations), func() (int, int, error) {
 			return w.writeObservations(ctx, tx, sc, acc.Observations)
+		}),
+		flat(tClinical, len(acc.ClinicalRecords), func() (int, int, error) {
+			return w.writeClinicalRecords(ctx, tx, sc, acc.ClinicalRecords)
 		}),
 	}
 	for _, s := range steps {
