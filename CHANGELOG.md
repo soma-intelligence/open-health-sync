@@ -299,6 +299,9 @@ release may change the API, the configuration or the database schema.
 
 ### Changed
 
+- The statistics of samples (`GET /v1/users/{user_id}/samples/stats`) read only the sealed hours of a
+  history that is sealed, and no longer slow down 50 times while the database has no planner
+  statistics (after a restore or a first import).
 - The console signs in with a server session instead of keeping the key in the browser tab and sending it as a
   bearer header. The key is sent once and never stored; the cookie is `HttpOnly` and requests need the CSRF
   token. Plain http works only on `localhost`, `127.0.0.1` and `[::1]`; elsewhere sign in is refused until
