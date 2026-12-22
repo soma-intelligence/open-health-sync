@@ -425,7 +425,8 @@ func (g *renderer) bioMeta(origin, method, devType, maker, model string, modifie
 	return g.metaFrom(g.bio, origin, method, devType, maker, model, modified)
 }
 
-// bodyComposition writes the masses the scale reports with the weight.
+// bodyComposition writes the masses the scale reports with the weight. As the
+// Withings app does, LeanBodyMass is the muscle mass: the bone is not in it.
 func (g *renderer) bodyComposition(now time.Time) {
 	tl := g.tl
 	for _, w := range tl.Weighs {
@@ -435,8 +436,9 @@ func (g *renderer) bodyComposition(now time.Time) {
 		m := func() synth.Doc {
 			return g.bioMeta(withings, "automatic", "scale", "Withings", "Body Smart", w.At.Add(time.Minute))
 		}
-		g.instantRec("LeanBodyMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(w.WeightKG*(1-w.BodyFat), 2)})
-		g.instantRec("BoneMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(w.WeightKG*0.04, 2)})
+		bone := w.WeightKG * 0.04
+		g.instantRec("LeanBodyMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(w.WeightKG*(1-w.BodyFat)-bone, 2)})
+		g.instantRec("BoneMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(bone, 2)})
 		g.instantRec("BodyWaterMass", w.At, m(), synth.Doc{"massKilograms": synth.Round(w.WeightKG*0.55, 2)})
 	}
 }

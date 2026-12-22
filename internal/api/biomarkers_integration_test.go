@@ -391,8 +391,8 @@ func hcRecord(recordType, id, fields string) hcLine {
 		strings.Replace(hcMeta, "%s", id, 1) + `,` + fields + `}`}
 }
 
-// hcBiomarkerLines is one line of each of the 19 record types the biomarkers
-// work maps, with invented values.
+// hcBiomarkerLines is one line of each of the 19 record types added after the
+// first 22, with invented values.
 func hcBiomarkerLines() []hcLine {
 	at := `"time":"2026-03-01T10:00:00Z","zoneOffset":"+01:00"`
 	span := `"startTime":"2026-03-01T08:00:00Z","endTime":"2026-03-01T08:25:00Z","startZoneOffset":"+01:00"`

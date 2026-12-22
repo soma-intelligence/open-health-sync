@@ -75,9 +75,6 @@ One Health Connect record per line, as a JSON object. Field names follow the and
 | `Nutrition` | `energyKilocalories`, `energyFromFatKilocalories`, every mass as `<field>Grams` (`proteinGrams`, `totalCarbohydrateGrams`, `sodiumGrams`, `vitaminDGrams`...), `name`, `mealType` | a nutrition log |
 | `Hydration` | `volumeLiters` | a nutrition log with `nutrients.water` (mL) |
 | `Vo2Max` | `vo2MillilitersPerMinuteKilogram`, `measurementMethod` | `vo2_max` |
-| `LeanBodyMass` | `massKilograms` | `lean_body_mass` |
-| `BoneMass` | `massKilograms` | `bone_mass` |
-| `BodyWaterMass` | `massKilograms` | `water_mass` |
 | `BasalBodyTemperature` | `temperatureCelsius`, `measurementLocation` | `basal_body_temperature` |
 | `FloorsClimbed` | `floors` | `flights_climbed` |
 | `WheelchairPushes` | `count` | `push_count` |

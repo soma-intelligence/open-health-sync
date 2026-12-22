@@ -457,9 +457,6 @@ func TestMapBiomarkerRecords(t *testing.T) {
 			"vo2_max", "mL/kg/min", 45, map[string]any{"measurement_method": "cooper_test"}},
 		{"Vo2Max", map[string]any{"vo2MillilitersPerMinuteKilogram": 45.0, "measurementMethod": "other"},
 			"vo2_max", "mL/kg/min", 45, nil},
-		{"LeanBodyMass", map[string]any{"massKilograms": 55.5}, "lean_body_mass", "kg", 55.5, nil},
-		{"BoneMass", map[string]any{"massKilograms": 55.5}, "bone_mass", "kg", 55.5, nil},
-		{"BodyWaterMass", map[string]any{"massKilograms": 55.5}, "water_mass", "kg", 55.5, nil},
 		{"BasalBodyTemperature", map[string]any{"temperatureCelsius": 36.4, "measurementLocation": "mouth"},
 			"basal_body_temperature", "celsius", 36.4, map[string]any{"measurement_location": "mouth"}},
 	}

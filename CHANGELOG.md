@@ -20,15 +20,15 @@ release may change the API, the configuration or the database schema.
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
-- Health Connect: 19 more record types are stored: VO2 max, lean, bone and water mass, basal body temperature,
+- Health Connect: 16 more record types are stored, beside the three masses below: VO2 max, basal body temperature,
   floors climbed, wheelchair pushes, elevation gained, the cadence, power and speed series, skin temperature (a
   nightly `body_temperature_deviation` and, with a baseline, `skin_temperature` points), activity intensity (as
   `moderate_activity_time` and `vigorous_activity_time`), mindfulness sessions, menstruation periods, sexual
   activity, ovulation tests and cervical mucus ([health-connect.md](docs/connectors/health-connect.md)). The
   title and notes of a mindfulness session are not kept. A menstruation period or a mindfulness session that an
   app extends under the same record id keeps its latest end. Menstruation periods do not feed the
-  [menstrual cycles](docs/menstrual-cycles.md). Migration `0063` seeds the new names. The Kotlin SDK reads 18 of
-  them (40 record types in all; `ActivityIntensity` waits for a `connect-client` that has the record). An app that
+  [menstrual cycles](docs/menstrual-cycles.md). Migration `0063` seeds the new names. The Kotlin SDK reads 18
+  more types, the three masses included (40 in all; `ActivityIntensity` waits for a `connect-client` that has the record). An app that
   passes `HealthConnectSync.allSupportedTypes` now asks the user for 15 more Health Connect permissions after the
   update, and must declare them in its manifest; cadence and period records come with `READ_STEPS`, `READ_EXERCISE`
   and `READ_MENSTRUATION`, so an app that already holds those starts sending them with no new prompt. Pass the new

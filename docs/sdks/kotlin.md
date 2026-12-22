@@ -331,7 +331,7 @@ the server's mapper, and compares each line the SDK writes with the server's own
 | `NUTRITION` | `NutritionRecord` | `READ_NUTRITION` | a nutrition log |
 | `HYDRATION` | `HydrationRecord` | `READ_HYDRATION` | a nutrition log with water |
 | `VO2_MAX` | `Vo2MaxRecord` | `READ_VO2_MAX` | `vo2_max`, the measurement method in its metadata |
-| `LEAN_BODY_MASS` | `LeanBodyMassRecord` | `READ_LEAN_BODY_MASS` | `lean_body_mass` |
+| `LEAN_BODY_MASS` | `LeanBodyMassRecord` | `READ_LEAN_BODY_MASS` | `lean_body_mass`, or `muscle_mass` from the Withings app |
 | `BONE_MASS` | `BoneMassRecord` | `READ_BONE_MASS` | `bone_mass` |
 | `BODY_WATER_MASS` | `BodyWaterMassRecord` | `READ_BODY_WATER_MASS` | `water_mass` |
 | `BASAL_BODY_TEMPERATURE` | `BasalBodyTemperatureRecord` | `READ_BASAL_BODY_TEMPERATURE` | `basal_body_temperature` |
