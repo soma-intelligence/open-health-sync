@@ -271,6 +271,27 @@ still sync `HKCorrelationType` for blood pressure instead of the two quantity ty
 then travel in one line. `requestAuthorization` asks for the member types in its place, since
 HealthKit refuses an authorization request for a correlation type.
 
+Since this release the table also holds the Apple Health biomarkers: 26 quantity types (heart rate
+recovery, HRV RMSSD, walking steadiness, walking asymmetry, double support and step length, cycling
+cadence, speed and threshold power, rowing, paddle sports and skiing speeds and distances, the
+workout effort scores, time in daylight, sleeping breathing disturbances, the six minute walk test
+distance and more) and 11 category types (walking steadiness events, sleep apnea and hypertension
+events, headphone audio exposure events, pregnancy, lactation, contraceptive, bleeding during and
+after pregnancy, bleeding after menopause and menopausal state). The effort scores use the
+`appleEffortScore` unit, available from iOS 18. A type the OS version does not have is left out of
+the set, as before.
+
+**An update shows a new permission sheet.** An app that passes `allSupportedTypes` to
+`requestAuthorization` asks for 37 more types than before, so iOS shows its users the Health
+permission sheet again for the new ones. Nothing breaks if they decline: a declined type returns no
+samples. To keep the list an app had before the biomarkers, pass `typesBeforeBiomarkers`, which is
+`allSupportedTypes` as it was (`AppleHealthTypes.identifiersBeforeBiomarkers` holds the same list as
+identifiers, frozen so a later change of the table cannot alter it):
+
+```swift
+try await sync.requestAuthorization(for: HealthKitSync.typesBeforeBiomarkers)
+```
+
 **Background delivery.** Call `enableBackgroundDelivery` at every launch, after authorization,
 from `application(_:didFinishLaunchingWithOptions:)`. It turns on HealthKit's background delivery
 for each type and keeps an observer query that runs `sync` when HealthKit reports new samples, even

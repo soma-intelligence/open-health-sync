@@ -86,6 +86,14 @@ public final class HealthKitSync: @unchecked Sendable {
         return types(AppleHealthTypes.allIdentifiers)
     }
 
+    /// `allSupportedTypes` as it was before the Apple Health biomarkers were added. An app
+    /// that passes it to `requestAuthorization` asks for exactly the permissions it asked for
+    /// before, so an update of this package does not show its users a new Health permission
+    /// sheet.
+    public static var typesBeforeBiomarkers: Set<HKSampleType> {
+        return types(AppleHealthTypes.identifiersBeforeBiomarkers)
+    }
+
     /// Heart, body, activity and hearing quantities (no nutrition).
     public static var quantityTypes: Set<HKSampleType> {
         return types(AppleHealthTypes.quantityIdentifiers)
@@ -804,6 +812,11 @@ public enum HealthKitUnits {
             return HKUnit.liter().unitDivided(by: HKUnit.minute())
         case "IU":
             return HKUnit.internationalUnit()
+        case "appleEffortScore":
+            if #available(iOS 18.0, macOS 15.0, watchOS 11.0, visionOS 2.0, *) {
+                return HKUnit.appleEffortScore()
+            }
+            return nil
         default:
             return nil
         }

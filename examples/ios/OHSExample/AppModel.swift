@@ -119,6 +119,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Asks for read access to every type the SDK supports, as the UI test
+    /// `testAuthorizingEveryTypeShowsTheSheet` needs. HealthKit raises an exception for a type
+    /// it refuses, which ends the app and fails that test.
+    func requestAllTypesForUITest() async {
+        do {
+            try await healthSync.requestAuthorization(for: HealthKitSync.allSupportedTypes)
+            notice = "Health access requested for every supported type."
+        } catch {
+            notice = ErrorText.lines(for: error).joined(separator: "\n")
+        }
+    }
+    #endif
+
     func syncNow() async {
         guard hasToken else {
             lastSync = .failure(ExampleError.missingToken)

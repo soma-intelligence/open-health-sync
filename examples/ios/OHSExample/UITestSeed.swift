@@ -11,8 +11,19 @@ import HealthKit
 /// access" also asks to write heart rate and saves one reading per value, a minute apart, the
 /// last one now. Without that variable, and in every release build, the app never writes to
 /// Health.
+///
+/// With `OHS_UITEST_REQUEST_ALL_TYPES=1` the app asks for read access to every type the SDK
+/// supports (`HealthKitSync.allSupportedTypes`) at launch, so a test can check that HealthKit
+/// accepts the whole list and shows its permission sheet.
 enum UITestSeed {
     static let environmentKey = "OHS_UI_TEST_SEED_BPM"
+
+    static let requestAllTypesKey = "OHS_UITEST_REQUEST_ALL_TYPES"
+
+    /// True when the UI test asks the app to request every supported type at launch.
+    static var requestsAllTypes: Bool {
+        return ProcessInfo.processInfo.environment[requestAllTypesKey] == "1"
+    }
 
     /// The heart rates to write, or nil when the app was not launched by the UI test.
     static var heartRates: [Double]? {

@@ -210,7 +210,64 @@ final class LineContractTests: XCTestCase {
         XCTAssertEqual(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierBodyMass"), "kg")
         XCTAssertEqual(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierBodyTemperature"), "degC")
         XCTAssertEqual(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierDietaryProtein"), "g")
+        XCTAssertEqual(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierCyclingCadence"), "count/min")
+        XCTAssertEqual(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierAppleWalkingSteadiness"), "%")
+        XCTAssertEqual(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierWorkoutEffortScore"), "appleEffortScore")
+        XCTAssertEqual(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierWalkingStepLength"), "m")
         XCTAssertNil(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierNotAType"))
         XCTAssertNil(AppleHealthUnits.wireUnit(forQuantityType: "HKQuantityTypeIdentifierDietaryNotANutrient"))
+    }
+
+    // The list an app got before the biomarkers is frozen: a later edit of the tables cannot
+    // change it, and everything added since is exactly the 37 biomarker types.
+    func testIdentifiersBeforeBiomarkers() {
+        let before = AppleHealthTypes.identifiersBeforeBiomarkers
+        let added: Set<String> = [
+        "HKQuantityTypeIdentifierAtrialFibrillationBurden",
+        "HKQuantityTypeIdentifierPeripheralPerfusionIndex",
+        "HKQuantityTypeIdentifierAppleWalkingSteadiness",
+        "HKQuantityTypeIdentifierWalkingAsymmetryPercentage",
+        "HKQuantityTypeIdentifierWalkingDoubleSupportPercentage",
+        "HKQuantityTypeIdentifierHeartRateRecoveryOneMinute",
+        "HKQuantityTypeIdentifierCyclingCadence",
+        "HKQuantityTypeIdentifierHeartRateVariabilityRMSSD",
+        "HKQuantityTypeIdentifierWorkoutEffortScore",
+        "HKQuantityTypeIdentifierEstimatedWorkoutEffortScore",
+        "HKQuantityTypeIdentifierTimeInDaylight",
+        "HKQuantityTypeIdentifierAppleSleepingBreathingDisturbances",
+        "HKQuantityTypeIdentifierSwimmingStrokeCount",
+        "HKQuantityTypeIdentifierCyclingFunctionalThresholdPower",
+        "HKQuantityTypeIdentifierCyclingSpeed",
+        "HKQuantityTypeIdentifierCrossCountrySkiingSpeed",
+        "HKQuantityTypeIdentifierPaddleSportsSpeed",
+        "HKQuantityTypeIdentifierRowingSpeed",
+        "HKQuantityTypeIdentifierStairAscentSpeed",
+        "HKQuantityTypeIdentifierStairDescentSpeed",
+        "HKQuantityTypeIdentifierDistanceCrossCountrySkiing",
+        "HKQuantityTypeIdentifierDistancePaddleSports",
+        "HKQuantityTypeIdentifierDistanceRowing",
+        "HKQuantityTypeIdentifierDistanceSkatingSports",
+        "HKQuantityTypeIdentifierWalkingStepLength",
+        "HKQuantityTypeIdentifierSixMinuteWalkTestDistance",
+        "HKCategoryTypeIdentifierAppleWalkingSteadinessEvent",
+        "HKCategoryTypeIdentifierSleepApneaEvent",
+        "HKCategoryTypeIdentifierHypertensionEvent",
+        "HKCategoryTypeIdentifierHeadphoneAudioExposureEvent",
+        "HKCategoryTypeIdentifierPregnancy",
+        "HKCategoryTypeIdentifierLactation",
+        "HKCategoryTypeIdentifierContraceptive",
+        "HKCategoryTypeIdentifierBleedingDuringPregnancy",
+        "HKCategoryTypeIdentifierBleedingAfterPregnancy",
+        "HKCategoryTypeIdentifierBleedingAfterMenopause",
+        "HKCategoryTypeIdentifierMenopausalState",
+        ]
+        XCTAssertEqual(added.count, 37)
+        XCTAssertEqual(before.count, 162)
+        XCTAssertEqual(Set(before).count, before.count, "no duplicates")
+        XCTAssertEqual(before, before.sorted())
+        XCTAssertTrue(Set(before).isSubset(of: AppleHealthTypes.allIdentifiers))
+        XCTAssertEqual(Set(AppleHealthTypes.allIdentifiers).subtracting(before), added)
+        XCTAssertTrue(before.contains("HKQuantityTypeIdentifierHeartRate"))
+        XCTAssertFalse(before.contains("HKQuantityTypeIdentifierAppleWalkingSteadiness"))
     }
 }

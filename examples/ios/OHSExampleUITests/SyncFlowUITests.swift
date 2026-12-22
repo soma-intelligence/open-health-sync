@@ -66,6 +66,37 @@ final class SyncFlowUITests: XCTestCase {
         XCTAssertTrue(scrollUntilExists(app.staticTexts["Nothing new since the last sync."], in: app), dump(app))
     }
 
+    /// The app asks for read access to every type the SDK supports, as an app that passes
+    /// `HealthKitSync.allSupportedTypes` does. HealthKit raises an exception for a type or a
+    /// combination it refuses, which ends the app: the sheet must appear and the app must stay
+    /// up. Needs no server. test/e2e/apps.sh runs it with the other test, as it runs the whole scheme.
+    func testAuthorizingEveryTypeShowsTheSheet() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["OHS_UITEST_REQUEST_ALL_TYPES"] = "1"
+        app.launch()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let sheet = NSPredicate(format: "label == %@ OR identifier == %@ OR identifier == %@",
+                                "Turn On All", "UIA.Health.AuthSheet.AllCategoryButton",
+                                "UIA.Health.AuthSheet.DoneButton")
+        let deadline = Date().addingTimeInterval(timeout)
+        var shown = false
+        while Date() < deadline, !shown {
+            XCTAssertNotEqual(app.state, .notRunning, "the app ended while asking for the types")
+            shown = [app, springboard].contains {
+                $0.descendants(matching: .any).matching(sheet).firstMatch.exists
+            }
+            if !shown {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        XCTAssertTrue(shown, "no Health permission sheet\n" + dump(app))
+
+        // A refused type raises its exception a moment after the request: give it time.
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertNotEqual(app.state, .notRunning, "the app ended after the sheet appeared")
+    }
+
     /// The Health sheet is a system view shown over the app; look for the control in the app and
     /// in SpringBoard, since the host process differs between iOS versions.
     /// With `retapping`, taps that button again when the sheet has not shown after a while and
