@@ -136,7 +136,9 @@ connector needs none. See [writing-a-connector.md](writing-a-connector.md).
   rows in one transaction. A crash between the two leaves an orphan raw object, which the
   orphan scanner queues. The scanner looks at the last 7 days only.
 - **Retries.** A failed ETL job is retried with exponential backoff (30 s, doubling) and parked
-  after 5 attempts. A claimed job that is not settled within 10 minutes is claimed again.
+  after 5 attempts. While the raw store or the key provider does not answer, a job waits a minute
+  and tries again without using up an attempt, so an outage parks nothing however long it lasts.
+  A claimed job that is not settled within 10 minutes is claimed again.
   While the database cannot be reached, a worker retries recording the outcome of its job
   (250 ms doubling to 10 s, for up to 5 minutes), so a database restart does not leave the
   jobs in flight running until that timeout.

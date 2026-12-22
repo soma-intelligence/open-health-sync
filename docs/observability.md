@@ -118,7 +118,7 @@ both listeners.
 |---|---|---|
 | `ohs_queue_depth{queue}` | gauge | Jobs due and not claimed yet. `queue` is `etl_standard`, `etl_high_freq` or `webhook` (`etl` role), `pull` (`collect` role). Jobs waiting for a retry or a provider's rate limit are not due and not counted |
 | `ohs_queue_oldest_job_age_seconds{queue}` | gauge | How long the oldest due job has waited; 0 with none. Alert when it keeps rising: the workers do not keep up, or do not run |
-| `ohs_job_duration_seconds{queue,kind,outcome}` | histogram | How long jobs ran, from claim to settle. `queue="etl"`: `kind` is the tier (`standard`, `high_freq`), `outcome` is `completed`, `failed`, `claim_lost` or `settle_error`. `queue="pull"`: `kind` is what started the pull (`scheduled`, `notification`, `backfill`, `manual`), `outcome` is the `ohs.job.outcome` of the [span](#spans) |
+| `ohs_job_duration_seconds{queue,kind,outcome}` | histogram | How long jobs ran, from claim to settle. `queue="etl"`: `kind` is the tier (`standard`, `high_freq`), `outcome` is `completed`, `failed`, `deferred` (the raw store or the key provider did not answer: alert on it), `claim_lost` or `settle_error`. `queue="pull"`: `kind` is what started the pull (`scheduled`, `notification`, `backfill`, `manual`), `outcome` is the `ohs.job.outcome` of the [span](#spans) |
 | `ohs_pull_duration_seconds{provider}` | histogram | How long pulls of a provider took, every outcome together |
 | `ohs_webhook_delivery_duration_seconds{outcome}` | histogram | How long each webhook delivery attempt took; `outcome` is `delivered` or `failed` |
 | `ohs_etl_rows_written_total{table}` | counter | Rows the ETL wrote, by table (`quantity_samples`, `sleep_sessions`, ...). Not fed yet: the series appear with the release that wires the ETL writer to it |
@@ -251,7 +251,7 @@ Notes:
   references do not appear. A path no route matches is named by the catch-all route `/`. A
   method outside the standard ones is recorded as `_OTHER` (span name `HTTP`).
 - **Outcomes.** `ohs.job.outcome` is `completed`, `failed`, `deferred` (the provider's rate
-  limit), `needs_reauth`, `inactive` (the connection or user is gone, or the provider is turned off for the tenant), `claim_lost` (another
+  limit, or for an ETL job a raw store or key provider that does not answer), `needs_reauth`, `inactive` (the connection or user is gone, or the provider is turned off for the tenant), `claim_lost` (another
   worker owns the job now) or `settle_error`. A failed job, a failed delivery attempt, a 5xx API answer and
   a failed query set the span status to error, without a description.
 - **Database spans** exist only under a request, job or delivery span. The polling of the job
