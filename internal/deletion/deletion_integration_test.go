@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth"
+	"github.com/soma-intelligence/open-health-sync/internal/apprecord"
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 	"github.com/soma-intelligence/open-health-sync/internal/collect"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
@@ -222,6 +223,9 @@ func TestDeleteRemovesEverythingOfTheUserOnly(t *testing.T) {
 		_, err = timetag.Create(ctx, e.pool, e.tenant.ID, u.id, timetag.Fields{Kind: "illness",
 			StartAt: time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC), Note: ptr("invented note")})
 		require.NoError(t, err)
+		_, err = apprecord.Push(ctx, e.pool, e.tenant.ID, u.id, "journal", []apprecord.Change{
+			{ID: uuid.New(), Payload: json.RawMessage(`{"note":"invented"}`)}})
+		require.NoError(t, err)
 	}
 
 	// The vault keys of a user are not in ohs_sync or ohs_data: the foreign key
@@ -239,6 +243,8 @@ func TestDeleteRemovesEverythingOfTheUserOnly(t *testing.T) {
 
 	beforeA, beforeB := e.rowsFor(t, a.id), e.rowsFor(t, b.id)
 	require.Equal(t, 1, beforeA["ohs_data.time_tags"], "time tags are user rows")
+	require.Equal(t, 1, beforeA["ohs_data.app_records"], "app records are user rows")
+	require.Equal(t, 1, beforeA["ohs_data.app_record_collections"])
 	require.NotEmpty(t, beforeA["ohs_data.quantity_samples"])
 	require.NotEmpty(t, beforeA["ohs_sync.raw_objects"])
 	require.Equal(t, 1, beforeA["ohs_sync.connections"])

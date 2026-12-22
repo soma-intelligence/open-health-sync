@@ -9,6 +9,17 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- App records ([app-records.md](docs/app-records.md)): the JSON documents an app keeps for a user (a journal page, a
+  check-in), in collections the app names. `POST /v1/users/{id}/app-records/{collection}` writes changes on top of the
+  revision a device last saw and answers each one `applied`, `conflict` or `rejected`; `GET` lists what changed after a
+  revision, deletions included, so several devices of one user stay in step. Both take a user token (`upload`, `read`).
+  Documents are sealed per user, are in the user's archive (`canonical/app-records.ndjson`) and go with the user.
+  Migration `0061` adds `ohs_data.app_records` and `ohs_data.app_record_collections`; a daily `etl` job drops
+  deletions older than 90 days.
+- A user token reads and tags its own user directly, so an app needs no proxy for its reads: scope `read` opens
+  the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
+  deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
+  `read` for the MCP server can now call them too.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

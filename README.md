@@ -123,6 +123,8 @@ gives it back in one clean format, through one API.
   with per-user [source priorities](docs/api.md#several-sources-of-one-metric-the-merged-view).
 - RR intervals and [HRV](docs/hrv.md), [menstrual cycles](docs/menstrual-cycles.md),
   [time tags](docs/time-tags.md) and [self reports](docs/self-reports.md).
+- [App records](docs/app-records.md): the JSON documents an app keeps for a user (a journal, a check-in), sealed
+  like the rest and kept in step between the user's devices.
 
 **Serve**
 

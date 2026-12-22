@@ -1592,6 +1592,59 @@ class TimeTag(TypedDict):
     updated_at: str
 
 
+class _AppRecordChangeRequired(TypedDict):
+    # Chosen by the app, unique within the user's collection.
+    id: str
+
+
+class AppRecordChange(_AppRecordChangeRequired, total=False):
+    # The revision the device last saw; absent, null or 0 for a record it has never seen.
+    base_revision: Optional[int]
+    deleted: bool
+    # The document, whole: at most 128 KiB, 64 levels deep. Required unless `deleted`,
+    # which ignores it.
+    payload: Optional[Dict[str, Any]]
+
+
+class PushAppRecordsRequest(TypedDict):
+    changes: List[AppRecordChange]
+
+
+class AppRecord(TypedDict):
+    id: str
+    # Grows with every write of the collection.
+    revision: int
+    deleted: bool
+    # The document; null on a deleted record.
+    payload: Optional[Dict[str, Any]]
+    # Null in a conflict on a record the server does not hold, or wrote in the same push.
+    updated_at: Optional[str]
+
+
+class _AppRecordOutcomeRequired(TypedDict):
+    id: str
+    outcome: Literal["applied", "conflict", "rejected"]
+
+
+class AppRecordOutcome(_AppRecordOutcomeRequired, total=False):
+    # On `applied`.
+    revision: int
+    record: AppRecord
+    # On `rejected`: the rule the document breaks, never its content.
+    reason: str
+
+
+class PushAppRecordsResponse(TypedDict):
+    outcomes: List[AppRecordOutcome]
+
+
+class AppRecordPage(TypedDict):
+    data: List[AppRecord]
+    # Pass it as `after` on the next read, whether or not `has_more`.
+    next_after: int
+    has_more: bool
+
+
 class CreateSelfReportsRequest(TypedDict):
     reports: List[SelfReportInput]
 
@@ -2723,6 +2776,10 @@ __all__ = [
     "AdminTenantProviderKeysPut",
     "AdminTenantProviderKeysUrl",
     "AdminTenantProviderPatch",
+    "AppRecord",
+    "AppRecordChange",
+    "AppRecordOutcome",
+    "AppRecordPage",
     "AuditEvent",
     "AuditEventActor",
     "CategorySample",
@@ -2871,6 +2928,8 @@ __all__ = [
     "Problem",
     "Provenance",
     "Provider",
+    "PushAppRecordsRequest",
+    "PushAppRecordsResponse",
     "PutSourcePrioritiesRequest",
     "RRInterval",
     "RRIntervalPage",

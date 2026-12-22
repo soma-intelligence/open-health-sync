@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
+	"github.com/soma-intelligence/open-health-sync/internal/apprecord"
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 	"github.com/soma-intelligence/open-health-sync/internal/fhir"
 	"github.com/soma-intelligence/open-health-sync/internal/omh"
@@ -41,7 +42,8 @@ var archiveFolders = map[string]string{
 	"canonical/": "Every record of each list of the REST API, one JSON object per line (NDJSON), " +
 		"the same JSON as the list items: samples, category-samples, sleep, sleep-phases, workouts, " +
 		"workout-routes, nutrition, daily, labs, and ecg (each ECG recording with its voltage samples, as " +
-		"GET /v1/users/{id}/ecg/{ecg_id} returns it). Times are RFC 3339 in UTC, values in canonical units.",
+		"GET /v1/users/{id}/ecg/{ecg_id} returns it). Times are RFC 3339 in UTC, values in canonical units. " +
+		"app-records holds the documents the app keeps for the user, each with the name of its collection.",
 	"fhir/": "bundle.json: a FHIR R4 Bundle of type collection holding every Observation the FHIR " +
 		"endpoints serve for the user (quantity samples, blood pressure panels, sleep sessions, " +
 		"workouts, daily summaries, ECG recordings, nutrition logs, lab results).",
@@ -69,6 +71,45 @@ var archiveLists = []struct {
 	{"daily", archiveList(read.Daily)},
 	{"labs", archiveList(read.AllLabs)},
 	{"ecg", archiveChildren(read.ECGRecordings, func(e read.ECGRecording) int64 { return e.ID }, ecgDetail)},
+	{"app-records", archiveAppRecords},
+}
+
+// archivedAppRecord is an app record in the archive: the item its list
+// returns, with the collection the list is of.
+type archivedAppRecord struct {
+	Collection string `json:"collection"`
+	apprecord.Record
+}
+
+// archiveAppRecords emits the live app records of every collection of the
+// user. A deleted one is a mark for the user's devices with no content.
+func archiveAppRecords(ctx context.Context, db read.Querier, tenantID, user uuid.UUID, emit func(any) error) error {
+	collections, err := apprecord.Collections(ctx, db, tenantID, user)
+	if err != nil {
+		return err
+	}
+	for _, name := range collections {
+		var after int64
+		for {
+			pg, err := apprecord.List(ctx, db, tenantID, user, name, apprecord.Query{After: &after, Limit: apprecord.MaxLimit, Resync: true})
+			if err != nil {
+				return err
+			}
+			for _, rec := range pg.Records {
+				if rec.Deleted {
+					continue
+				}
+				if err := emit(archivedAppRecord{Collection: name, Record: rec}); err != nil {
+					return err
+				}
+			}
+			if !pg.HasMore {
+				break
+			}
+			after = pg.NextAfter
+		}
+	}
+	return nil
 }
 
 // ecgDetail is the one-record list of an ECG recording with its samples.

@@ -18,6 +18,7 @@ from .models import (
     AdminProcesses,
     AdminSettings,
     AdminSettingsPatch,
+    AppRecordPage,
     AuditEvent,
     CategorySample,
     CategorySamplePage,
@@ -90,6 +91,8 @@ from .models import (
     OMHDataPoint,
     OMHDataPointPage,
     Pipeline,
+    PushAppRecordsRequest,
+    PushAppRecordsResponse,
     PutSourcePrioritiesRequest,
     RRInterval,
     RRIntervalPage,
@@ -2106,6 +2109,71 @@ class OpenHealthSync:
             "DELETE",
             f"/v1/users/{_path(user_id)}/tags/{_path(tag_id)}",
             expect="none",
+        )
+
+    def push_app_records(
+        self,
+        user_id: str,
+        collection: str,
+        body: PushAppRecordsRequest,
+    ) -> PushAppRecordsResponse:
+        """Write app records from a device.
+
+        ``POST /v1/users/{id}/app-records/{collection}``
+
+        An app record is a JSON document the app keeps for the user, in step between the
+        user's devices (docs/app-records.md). The server stores it and computes nothing from it.
+
+        Each change names the revision the device last saw (`base_revision`; absent, null or 0
+        for a record it has never seen) and gets its own outcome, in the order sent:
+
+        - `applied`: the change was written, or the record already was what it asks for.
+          `revision` is the record's revision.
+        - `conflict`: another device wrote first. `record` is what the server holds; at
+          revision 0 and `deleted` when it holds no such record.
+        - `rejected`: the document cannot be stored; `reason` says why. The other changes go on.
+
+        Sending a push again is safe: a change that landed is answered `applied`. Documents are
+        health data: never logged, never quoted in an error.
+        """
+        return self._request(
+            "POST",
+            f"/v1/users/{_path(user_id)}/app-records/{_path(collection)}",
+            json_body=body,
+        )
+
+    def list_app_records(
+        self,
+        user_id: str,
+        collection: str,
+        *,
+        after: Optional[int] = None,
+        resync: Optional[bool] = None,
+        limit: Optional[int] = None,
+    ) -> AppRecordPage:
+        """App records changed after a revision.
+
+        ``GET /v1/users/{id}/app-records/{collection}``
+
+        By `revision`, deleted records included. A device keeps `next_after` and passes it as
+        `after` the next time, so it reads only what changed. A deleted record is listed for 90
+        days; a device whose `after` is older than the deletions it missed gets a 410 and reads
+        the collection again from its start with `resync=true`, then drops the records it holds
+        that were not listed.
+
+        Args:
+            after: The `next_after` of the last read. Absent, the list starts at the first record. A
+                revision past the last one of the collection is a 400.
+            resync: True on every page of a read that began at the start, which never answers 410.
+        """
+        return self._request(
+            "GET",
+            f"/v1/users/{_path(user_id)}/app-records/{_path(collection)}",
+            query={
+                "after": after,
+                "resync": resync,
+                "limit": limit,
+            },
         )
 
     def create_self_reports(

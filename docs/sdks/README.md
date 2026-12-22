@@ -108,16 +108,18 @@ app and read every user of the tenant. The API splits the work this way:
 | Your backend | tenant key | everything except the upload: users, tokens, connections and `startConnection`, freshness, every read route, coverage, FHIR |
 | The app | user token with the `upload` scope, minted by your backend | the uploads (`uploadAppleHealthPart`, `uploadParts`, `uploadBluetoothPart`, `uploadHealthConnectPart`), the health store readers, and in Swift `createSelfReports` for its own user |
 
-A user token gets 403 on every other route the SDKs call: they are tenant routes. (A token with
-the `read` scope reads only through the [MCP server](../mcp.md), for a person's own AI agent,
-and the user archive.)
+With the `read` scope the app also reads its own user directly: `samples` and their stats,
+`category-samples`, `sleep`, `workouts`, `nutrition`, `daily`, `hrv`, `ecg`, `coverage`, `labs` and
+`tags`, plus the [MCP server](../mcp.md) and the user archive. The `upload` scope writes time tags
+too. Another user is a 404. Every other route the SDKs call is a tenant route: 403.
 
 1. Your backend creates the user and mints a short-lived upload token with
    `mintUserToken(userId, ["upload"])`.
 2. The app asks your backend for that token and builds the client with it. Each SDK takes a token
    provider function, called before every request, so the app can fetch a new token when the
    old one expires without rebuilding the client.
-3. To show data or connect a provider, the app calls your own backend, which calls Open Health
+3. To show data, mint the token with `["upload", "read"]` and read with it. To connect a provider
+   (or to keep reads on your side), the app calls your own backend, which calls Open Health
    Sync with the tenant key (with the same SDK when it is written in Kotlin, Swift or
    TypeScript) and returns the records or the consent URL.
 

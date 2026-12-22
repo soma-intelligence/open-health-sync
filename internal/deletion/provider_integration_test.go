@@ -237,6 +237,10 @@ func TestProviderDeletionRemovesOnlyThatUserAndProvider(t *testing.T) {
 	// A time tag is the user's own entry, not the provider's: it stays.
 	e.exec(t, `INSERT INTO ohs_data.time_tags (tenant_id, user_id, kind, start_at) VALUES ($1, $2, 'travel', now())`,
 		e.tenant.ID, a.id)
+	e.exec(t, `INSERT INTO ohs_data.app_records (tenant_id, user_id, collection, id, revision, payload)
+		VALUES ($1, $2, 'journal', gen_random_uuid(), 1, '{"note":"invented"}')`, e.tenant.ID, a.id)
+	e.exec(t, `INSERT INTO ohs_data.app_record_collections (tenant_id, user_id, collection, revision)
+		VALUES ($1, $2, 'journal', 1)`, e.tenant.ID, a.id)
 	e.exec(t, `INSERT INTO ohs_sync.source_priorities (tenant_id, user_id, metric, sources)
 		VALUES ($1, $2, 'sleep', ARRAY['oura'])`, e.tenant.ID, a.id)
 	for _, tbl := range seeded {
@@ -267,7 +271,10 @@ func TestProviderDeletionRemovesOnlyThatUserAndProvider(t *testing.T) {
 	assert.NoError(t, err, "the user stays")
 	var tags int
 	require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.time_tags WHERE user_id = $1`, a.id).Scan(&tags))
+	var records int
+	require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.app_records WHERE user_id = $1`, a.id).Scan(&records))
 	assert.Equal(t, 1, tags, "the user's time tags stay")
+	assert.Equal(t, 1, records, "the user's app records stay")
 	var orders int
 	require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FROM ohs_sync.source_priorities WHERE user_id = $1`, a.id).Scan(&orders))
 	assert.Equal(t, 1, orders, "the user's order of sources stays")
