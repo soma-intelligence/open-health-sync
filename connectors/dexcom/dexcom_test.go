@@ -186,6 +186,12 @@ func TestRefreshRefused(t *testing.T) {
 	_, err = c.Refresh(context.Background(), connector.Tokens{})
 	require.ErrorIs(t, err, connector.ErrNeedsReauth)
 
+	// A wrong client id or secret is the operator's mistake, not the user's.
+	f.tokenCode, f.tokenBody = 401, `{"error":"invalid_client"}`
+	_, err = c.Refresh(context.Background(), connector.Tokens{Refresh: "r"})
+	require.ErrorIs(t, err, connector.ErrClientRejected)
+	require.NotErrorIs(t, err, connector.ErrNeedsReauth)
+
 	f.tokenCode, f.tokenBody = 429, `{}`
 	_, err = c.Refresh(context.Background(), connector.Tokens{Refresh: "r"})
 	var rl *connector.RateLimitError
