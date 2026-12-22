@@ -22,6 +22,17 @@ export interface PlatformSupport {
 const hk = (name: string): string => `HKQuantityTypeIdentifier${name}`;
 const hkCategory = (name: string): string => `HKCategoryTypeIdentifier${name}`;
 
+/**
+ * Whether a HealthKit identifier belongs to a group. The groups are expanded by the Swift
+ * SDK, whose reports name their members.
+ */
+const IOS_GROUPS: Readonly<Record<string, (name: string) => boolean>> = {
+  "@nutrition": (name) => name.startsWith(hk("Dietary")),
+  "@workouts": (name) => name === "HKWorkoutTypeIdentifier" || name === "HKWorkoutRouteTypeIdentifier",
+  "@heartRhythm": (name) =>
+    name === "HKDataTypeIdentifierElectrocardiogram" || name === "HKDataTypeIdentifierHeartbeatSeries",
+};
+
 /** Every data type this package names, with what backs it on each platform. */
 export const HEALTH_DATA_TYPES = {
   // On both platforms.
@@ -126,11 +137,13 @@ export function nativeTypeNames(types: readonly HealthDataType[], platform: Heal
 
 /**
  * The data types a native name stands for on `platform` (the reverse of
- * {@link nativeTypeNames}); empty for a name this package has no word for.
+ * {@link nativeTypeNames}), those whose group it belongs to included; empty for a name this
+ * package has no word for.
  */
 export function dataTypesOfNativeName(name: string, platform: HealthPlatform): HealthDataType[] {
   return ALL_HEALTH_DATA_TYPES.filter((type) => {
     const s = support(type);
-    return platform === "ios" ? (s.ios ?? []).includes(name) : s.android === name;
+    if (platform === "android") return s.android === name;
+    return (s.ios ?? []).some((own) => own === name || IOS_GROUPS[own]?.(name) === true);
   });
 }

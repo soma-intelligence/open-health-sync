@@ -20,6 +20,29 @@ release may change the API, the configuration or the database schema.
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
+- Apple Health: the 26 quantity types and 11 category types of the iOS 27 SDK that were skipped are stored, among
+  them `hrv_rmssd`, `apple_walking_steadiness`, the cycling, rowing and skiing speeds and distances, the workout
+  effort scores, `apple_sleeping_breathing_disturbances`, and the pregnancy, bleeding and menopause categories
+  ([apple-health.md](docs/connectors/apple-health.md#types-of-the-ios-27-sdk)). Their consent categories are
+  set (respiratory, reproductive, blood pressure, sleep, activity, heart). History loaded with
+  `ohs import apple-health` before this release has none of them: run the import again
+  ([self-hosting.md](docs/self-hosting.md)). Migration `0062` seeds the new names and adds the columns
+  `captured_at` and `content_mac` to `ohs_data.category_samples`. An entry of a type that can stay open (pregnancy,
+  lactation, contraceptive, menstrual flow and the three bleeding types) that is still running is stored with
+  `end_date` null and `ongoing` in its metadata. Once it is closed, the closed copy replaces it, whether it comes
+  from the app or from a later Health app export, and whatever the order they arrive in; an older export imported
+  afterwards does not open it again.
+- Swift SDK: `HealthKitSync.allSupportedTypes` reads the same 37 new types, and `HealthKitUnits` knows the
+  `appleEffortScore` unit. An app that passes `allSupportedTypes` to `requestAuthorization` shows its users a new
+  Health permission sheet after the update, since the list grew. To keep the list it had before, pass
+  `HealthKitSync.typesBeforeBiomarkers` (`AppleHealthTypes.identifiersBeforeBiomarkers` is the same list as
+  identifiers) to `requestAuthorization`, `sync` and `enableBackgroundDelivery`
+  ([sdks/swift.md](docs/sdks/swift.md#healthkit-sync)).
+- Swift SDK: `HealthKitSync.sync` and `enableBackgroundDelivery` skip a type the app never asked permission for
+  instead of stopping at it, so an app that syncs `allSupportedTypes` before it asks again keeps syncing the types it
+  already had. `SyncReport.typesWithoutPermission` lists the skipped types until the app asks, and
+  `enableBackgroundDelivery` returns them: turn background delivery on again after asking for more types. The React
+  Native and Flutter reports carry the list on iOS too, under the name they already had.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion

@@ -271,7 +271,7 @@ func TestFixtureExportMapsToCanonicalRecords(t *testing.T) {
 
 	// What was read, produced and left out.
 	assert.Equal(t, 19, stats.Records)
-	assert.Equal(t, map[string]int{"HKQuantityTypeIdentifierAppleWalkingSteadiness": 1, "ActivitySummary": 1}, stats.Skipped)
+	assert.Equal(t, map[string]int{"HKQuantityTypeIdentifierFutureMetric": 1, "ActivitySummary": 1}, stats.Skipped)
 	assert.Empty(t, stats.Invalid)
 	assert.Equal(t, 3, stats.RoutePoints)
 	assert.Equal(t, 0, stats.NoRoute)
@@ -509,17 +509,50 @@ func TestInvalidRecordsAreCounted(t *testing.T) {
 	assert.Equal(t, 1, parts[0].Lines)
 }
 
+// TestCategoryEntryStillRunning: an entry without an end is exported with an
+// end in the year 4001, in UTC or in the offset of the phone. It is filed under
+// the day it starts on, and the server stores it as ongoing.
+func TestCategoryEntryStillRunning(t *testing.T) {
+	dir := t.TempDir()
+	xmlDoc := `<?xml version="1.0" encoding="UTF-8"?>
+<HealthData locale="en_US">
+ <ExportDate value="2026-07-15 09:00:00 +0200"/>
+ <Record type="HKCategoryTypeIdentifierPregnancy" startDate="2026-01-10 00:30:00 +0100" endDate="4001-01-01 00:00:00 +0000" value="HKCategoryValueNotApplicable"/>
+ <Record type="HKCategoryTypeIdentifierLactation" startDate="2026-01-10 00:30:00 +0100" endDate="4001-01-01 01:00:00 +0100" value="HKCategoryValueNotApplicable"/>
+ <Record type="HKCategoryTypeIdentifierContraceptive" startDate="2026-01-09 23:30:00 -0800" endDate="4000-12-31 16:00:00 -0800" value="HKCategoryValueContraceptiveOral">
+  <MetadataEntry key="HKTimeZone" value="Europe/Paris"/>
+ </Record>
+</HealthData>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.xml"), []byte(xmlDoc), 0o600))
+	parts, stats := convertFile(t, filepath.Join(dir, "export.xml"), Options{})
+	assert.Empty(t, stats.Invalid)
+	require.Len(t, parts, 3)
+	for _, p := range parts {
+		assert.Equal(t, "2026-01-10", p.Day, p.Type)
+		assert.Equal(t, "4001-01-01T00:00:00Z", lines(t, p)[0]["endDate"], p.Type)
+		mr := mapPart(t, p)
+		require.Len(t, mr.CategorySamples, 1, p.Type)
+		assert.True(t, mr.CategorySamples[0].EndDate.IsZero(), p.Type)
+		assert.Equal(t, true, mr.CategorySamples[0].Metadata["ongoing"], p.Type)
+	}
+}
+
 func TestValueTables(t *testing.T) {
 	assert.Equal(t, 37, workoutActivityType("HKWorkoutActivityTypeRunning"))
 	assert.Equal(t, 3000, workoutActivityType("HKWorkoutActivityTypeSomethingNew"))
 	assert.Equal(t, 13, workoutActivityType("13"))
 
 	for in, want := range map[string]int{
-		"HKCategoryValueSleepAnalysisAsleepREM": 5,
-		"HKCategoryValueSleepAnalysisAsleep":    1,
-		"HKCategoryValueMenstrualFlowHeavy":     4,
-		"HKCategoryValueSeverityModerate":       3,
-		"2":                                     2,
+		"HKCategoryValueSleepAnalysisAsleepREM":                   5,
+		"HKCategoryValueSleepAnalysisAsleep":                      1,
+		"HKCategoryValueMenstrualFlowHeavy":                       4,
+		"HKCategoryValueSeverityModerate":                         3,
+		"HKCategoryValueContraceptiveOral":                        6,
+		"HKCategoryValueVaginalBleedingNone":                      5,
+		"HKCategoryValueMenopausalStateNone":                      3,
+		"HKCategoryValueAppleWalkingSteadinessEventRepeatVeryLow": 4,
+		"HKCategoryValueHeadphoneAudioExposureEventSevenDayLimit": 1,
+		"2": 2,
 	} {
 		got, ok := categoryValue(in)
 		assert.True(t, ok, in)

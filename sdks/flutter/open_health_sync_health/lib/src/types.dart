@@ -183,14 +183,19 @@ enum HealthDataType {
   static Set<HealthDataType> supportedOn(HealthPlatform platform) =>
       values.where((type) => type.isSupportedOn(platform)).toSet();
 
-  /// The types that stand for the native type [identifier] on [platform].
-  /// Groups (`@quantities` and the like) are not looked into.
+  /// The types that stand for the native type [identifier] on [platform],
+  /// [nutrition] for a dietary one included. The groups of every quantity
+  /// and every category ([healthKitQuantities], [healthKitCategories]) are
+  /// not looked into.
   static Set<HealthDataType> fromNative(
     HealthPlatform platform,
     String identifier,
   ) {
+    final dietary = platform == HealthPlatform.healthKit &&
+        identifier.startsWith('HKQuantityTypeIdentifierDietary');
     bool matches(HealthDataType type) =>
-        type.identifiersOn(platform).contains(identifier);
+        type.identifiersOn(platform).contains(identifier) ||
+        (dietary && type == nutrition);
     return values.where(matches).toSet();
   }
 }

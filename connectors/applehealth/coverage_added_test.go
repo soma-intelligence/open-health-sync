@@ -60,3 +60,19 @@ func TestMapAudioExposureEventCategory(t *testing.T) {
 	require.Len(t, result.CategorySamples, 1)
 	assert.Equal(t, "audio_exposure_event", result.CategorySamples[0].CategoryType)
 }
+
+// TestMapHRVRMSSD: the iOS 27 RMSSD type is its own name, never SDNN.
+func TestMapHRVRMSSD(t *testing.T) {
+	m := New()
+	res, err := m.mapRecord(map[string]any{
+		"quantityType": "HKQuantityTypeIdentifierHeartRateVariabilityRMSSD",
+		"value":        42.0, "unit": "ms",
+		"startDate": "2024-01-01T00:00:00Z", "endDate": "2024-01-01T00:01:00Z",
+	}, "user-123")
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.QuantitySamples, 1)
+	assert.Equal(t, "hrv_rmssd", res.QuantitySamples[0].QuantityType)
+	assert.Equal(t, 42.0, res.QuantitySamples[0].Value)
+	assert.Equal(t, "ms", res.QuantitySamples[0].Unit)
+}

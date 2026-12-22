@@ -350,6 +350,10 @@ type shape struct {
 	// derive computes the promoted columns, in promoted order, from a full
 	// base row.
 	derive func(sc scope, get func(column string) any) []any
+	// keepsEnd says that a Replaceable copy without an end_date never
+	// replaces a stored row that has one (reopens, endGuard), and that a copy
+	// with one always replaces a stored row without (closes, fresh).
+	keepsEnd bool
 }
 
 // newShape describes the writes of table. It panics on a table the vault does
@@ -378,6 +382,53 @@ func newShape(table string, base, promoted []string, derive func(scope, func(str
 		}
 	}
 	return s
+}
+
+// keepingEnd sets keepsEnd and returns s.
+func (s *shape) keepingEnd() *shape {
+	s.keepsEnd = true
+	return s
+}
+
+// reopens reports that a new base row would open a stored row again: it has no
+// end_date and the stored one has. Such a copy is older news whatever its
+// capture time (an old export received late), so it writes nothing and does
+// not move the stored capture time either.
+func (s *shape) reopens(base []any, stored Row) bool {
+	return s.keepsEnd && deref(base[s.index["end_date"]]) == nil && stored["end_date"] != nil
+}
+
+// closes reports that a new base row ends a stored row that is still running:
+// it has an end_date and the stored one has none. Such a copy replaces the
+// stored row whatever the capture times: the entry would stay open for good if
+// the closed copy was captured before the open one that is stored.
+func (s *shape) closes(base []any, stored Row) bool {
+	return s.keepsEnd && deref(base[s.index["end_date"]]) != nil && stored["end_date"] == nil
+}
+
+// fresh is the condition under which the copy of src may replace the stored
+// row (alias) as far as capture times go: notStale, or on a table that keeps
+// its end, a copy that closes the stored row (closes). Empty without
+// captured_at.
+func (s *shape) fresh(alias, src string) string {
+	if !s.ordered() {
+		return ""
+	}
+	n := notStale(alias+".captured_at", src+".captured_at")
+	if !s.keepsEnd {
+		return n
+	}
+	return fmt.Sprintf("(%[2]s.end_date IS NOT NULL AND %[1]s.end_date IS NULL OR %[3]s)", alias, src, n)
+}
+
+// endGuard is reopens as an " AND ..." suffix of a conflict action's WHERE:
+// true when the copy of src may touch the stored row (alias). Empty on a table
+// without that rule.
+func (s *shape) endGuard(alias, src string) string {
+	if !s.keepsEnd {
+		return ""
+	}
+	return " AND (" + src + ".end_date IS NOT NULL OR " + alias + ".end_date IS NULL)"
 }
 
 // columns is the column list of a write row for sc.
@@ -535,22 +586,22 @@ func (s *shape) ordered() bool {
 
 // notStale is the capture guard of a sealed upsert, as an " AND ..." suffix
 // of its WHERE: the copy of src replaces the stored row (alias) only when it
-// was not captured before it (see notStale in writer.go). Empty on a table
-// without captured_at.
+// was not captured before it (see notStale in writer.go), or closes it (fresh).
+// Empty on a table without captured_at.
 func (s *shape) notStale(alias, src string) string {
 	if !s.ordered() {
 		return ""
 	}
-	return " AND " + notStale(alias+".captured_at", src+".captured_at")
+	return " AND " + s.fresh(alias, src)
 }
 
 // latestWinsSealed is the conflict action of a Replaceable row written
 // sealed: the merge already ran in Go (mergeStored), and a copy from an older
 // object than the stored row replaces nothing.
 func (s *shape) latestWinsSealed(conflictCols string, figures []string) string {
-	return fmt.Sprintf(" ON CONFLICT (%s) DO UPDATE SET %s WHERE %s%s", conflictCols,
+	return fmt.Sprintf(" ON CONFLICT (%s) DO UPDATE SET %s WHERE %s%s%s", conflictCols,
 		strings.Join(s.sealedSet("EXCLUDED", figures), ", "), s.sealedDistinct(s.t.Name, "EXCLUDED", figures),
-		s.notStale(s.t.Name, "EXCLUDED"))
+		s.notStale(s.t.Name, "EXCLUDED"), s.endGuard(s.t.Name, "EXCLUDED"))
 }
 
 // rowKey is a stored row's identity within one user: content hash and the

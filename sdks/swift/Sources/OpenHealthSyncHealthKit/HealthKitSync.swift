@@ -86,6 +86,14 @@ public final class HealthKitSync: @unchecked Sendable {
         return types(AppleHealthTypes.allIdentifiers)
     }
 
+    /// `allSupportedTypes` as it was before the Apple Health biomarkers were added. An app
+    /// that passes it to `requestAuthorization` asks for exactly the permissions it asked for
+    /// before, so an update of this package does not show its users a new Health permission
+    /// sheet.
+    public static var typesBeforeBiomarkers: Set<HKSampleType> {
+        return types(AppleHealthTypes.identifiersBeforeBiomarkers)
+    }
+
     /// Heart, body, activity and hearing quantities (no nutrition).
     public static var quantityTypes: Set<HKSampleType> {
         return types(AppleHealthTypes.quantityIdentifiers)
@@ -202,28 +210,36 @@ public final class HealthKitSync: @unchecked Sendable {
     }
 
     /// Uploads the samples of `types` added or deleted since the last sync. Calls are
-    /// serialized: a sync started while another runs waits for it.
+    /// serialized: a sync started while another runs waits for it. A type the app never
+    /// asked permission for is left out and listed in `SyncReport.typesWithoutPermission`:
+    /// an app that syncs a longer list than the one it asked for keeps syncing the others.
     public func sync(types: Set<HKSampleType>) async throws -> SyncReport {
         let sorted = types.sorted { $0.identifier < $1.identifier }
         return try await queue.run { [self] in
             var report = SyncReport()
-            for type in sorted {
+            let left = try await forEachType(sorted, neverAsked: HealthKitSync.neverAsked) { type in
                 try await self.syncType(type, report: &report)
             }
+            report.typesWithoutPermission = left.map { $0.identifier }
             return report
         }
     }
 
     /// Turns on background delivery for `types` and runs an observer query per type that
     /// calls `sync` when HealthKit reports new samples. Call it once at every app launch
-    /// (in `application(_:didFinishLaunchingWithOptions:)`), after authorization.
+    /// (in `application(_:didFinishLaunchingWithOptions:)`), after authorization. A type the
+    /// app never asked permission for is left out: after asking for more types, call
+    /// `stopObserving` and then this function again.
+    /// - Returns: the types left out, as sorted HealthKit identifiers.
+    @discardableResult
     public func enableBackgroundDelivery(
         for types: Set<HKSampleType>,
         frequency: HKUpdateFrequency = .immediate,
         onSync: (@Sendable (Result<SyncReport, Error>) -> Void)? = nil
-    ) async throws {
+    ) async throws -> [String] {
         let store = self.store
-        for type in types.sorted(by: { $0.identifier < $1.identifier }) {
+        let sorted = types.sorted { $0.identifier < $1.identifier }
+        let left = try await forEachType(sorted, neverAsked: HealthKitSync.neverAsked) { type in
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 store.enableBackgroundDelivery(for: type, frequency: frequency) { success, error in
                     if let error = error {
@@ -253,6 +269,7 @@ public final class HealthKitSync: @unchecked Sendable {
             store.execute(query)
             addObserver(query)
         }
+        return left.map { $0.identifier }
     }
 
     /// NSLock may not be taken directly in an async function (an error in Swift 6), so the
@@ -282,6 +299,11 @@ public final class HealthKitSync: @unchecked Sendable {
     }
 
     // MARK: - One type
+
+    /// Whether `error` is HealthKit's answer on a type the app never asked permission for.
+    static func neverAsked(_ error: Error) -> Bool {
+        return (error as? HKError)?.code == .errorAuthorizationNotDetermined
+    }
 
     private func syncType(_ type: HKSampleType, report: inout SyncReport) async throws {
         let limit = HealthKitChangeSource.readsSeries(type) ? min(queryLimit, seriesQueryLimit) : queryLimit
@@ -804,6 +826,11 @@ public enum HealthKitUnits {
             return HKUnit.liter().unitDivided(by: HKUnit.minute())
         case "IU":
             return HKUnit.internationalUnit()
+        case "appleEffortScore":
+            if #available(iOS 18.0, macOS 15.0, watchOS 11.0, visionOS 2.0, *) {
+                return HKUnit.appleEffortScore()
+            }
+            return nil
         default:
             return nil
         }

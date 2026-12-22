@@ -456,7 +456,7 @@ nothing.
 | `linesByType`, `deletionsByType` | Counts by the platform's own type name (`HKQuantityTypeIdentifierHeartRate`, `HeartRate`) |
 | `deletionsPendingByType` | iOS: deletions kept until the server says it applies them |
 | `skippedRecords` | Records the server would not store as they are |
-| `typesWithoutPermission` | Android: types skipped because their permission is not granted |
+| `typesWithoutPermission` | Types skipped for their permission. Android: not granted. iOS: never asked for (HealthKit does not tell a refusal). `workouts`, `nutrition` and `heartRhythm` are listed when one of their types was skipped. A HealthKit type that no name of the [table](#data-types) stands for is skipped too, but not listed |
 | `expiredChangesTokenTypes` | Android: types read again over a window after a long gap |
 | `pendingTypes` | iOS: type identifiers not synced because an upload failed before their turn |
 | `unavailableTypes` | Requested types this OS version does not have |
@@ -483,9 +483,11 @@ On both, call `flush()` when the network comes back or the app comes to the fore
 
 - iOS turns on HealthKit background delivery (`frequency`: `immediate` by default, `hourly`,
   `daily`, `weekly`; iOS decides in the end). The setting is remembered, and the observer
-  queries are started again at every launch, including a launch in the background. It does not
-  retry on its own after a failed wake: see [catching up](swift.md#healthkit-sync) on the Swift
-  page, and call `flush()` or `sync()` when the app opens.
+  queries are started again at every launch, including a launch in the background. A type the app
+  has not asked for yet is skipped: after `requestAuthorization` with more types, call
+  `enableBackgroundSync` again. It does not retry on its own after a failed wake: see
+  [catching up](swift.md#healthkit-sync) on the Swift page, and call `flush()` or `sync()` when the
+  app opens.
 - Android schedules a WorkManager job every `intervalMinutes` (60 by default, 15 at least), with
   a network (`requireUnmeteredNetwork` for Wi-Fi only), across restarts. It reads only when the
   user granted background reads (`requestAuthorization(types, { background: true })`); without

@@ -58,7 +58,7 @@ func TestImportAppleHealth(t *testing.T) {
 		t.Fatalf("import: %v\n%s", err, out.String())
 	}
 	text := out.String()
-	for _, want := range []string{"batch ahx-", "records read", "parts", "already stored    0", "ActivitySummary", "HKQuantityTypeIdentifierAppleWalkingSteadiness"} {
+	for _, want := range []string{"batch ahx-", "records read", "parts", "already stored    0", "ActivitySummary", "HKQuantityTypeIdentifierFutureMetric"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}

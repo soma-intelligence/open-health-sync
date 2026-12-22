@@ -495,6 +495,110 @@ var rangeRules = map[string]rangeRule{
 	"intraday_activity": {
 		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 200000,
 	},
+
+	// Apple Health biomarkers (HealthKit types added with the biomarkers work). Bounds
+	// are in the storage unit; the distances and the stroke count are totals the
+	// validator cannot see the window of, so only their soft ceiling bounds them.
+	"atrial_fibrillation_burden": {
+		Unit:    "percent",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"heart_rate_recovery_one_minute": {
+		Unit:    "bpm",
+		HardMin: 0, HardMax: 150, SoftMin: 5, SoftMax: 80,
+	},
+	"peripheral_perfusion_index": {
+		Unit:    "percent",
+		HardMin: 0, HardMax: 100, SoftMin: 0.02, SoftMax: 20,
+	},
+	"apple_sleeping_breathing_disturbances": {
+		Unit:    "count",
+		HardMin: 0, HardMax: 200, SoftMin: 0, SoftMax: 100,
+	},
+	"apple_walking_steadiness": {
+		Unit:    "percent",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 100,
+	},
+	"walking_asymmetry_percentage": {
+		Unit:    "percent",
+		HardMin: 0, HardMax: 100, SoftMin: 0, SoftMax: 50,
+	},
+	"walking_double_support_percentage": {
+		Unit:    "percent",
+		HardMin: 0, HardMax: 100, SoftMin: 10, SoftMax: 60,
+	},
+	"walking_step_length": {
+		Unit:    "m",
+		HardMin: 0, HardMax: 3, SoftMin: 0.2, SoftMax: 1.5,
+	},
+	"six_minute_walk_test_distance": {
+		Unit:    "m",
+		HardMin: 0, HardMax: 2000, SoftMin: 50, SoftMax: 1000,
+	},
+	"stair_ascent_speed": {
+		Unit:    "m/s",
+		HardMin: 0, HardMax: 10, SoftMin: 0.05, SoftMax: 3,
+	},
+	"stair_descent_speed": {
+		Unit:    "m/s",
+		HardMin: 0, HardMax: 10, SoftMin: 0.05, SoftMax: 3,
+	},
+	"time_in_daylight": {
+		Unit:    "min",
+		HardMin: 0, HardMax: 1440, SoftMin: 0, SoftMax: 960,
+	},
+	"cycling_cadence": {
+		Unit:    "count/min",
+		HardMin: 0, HardMax: 300, SoftMin: 20, SoftMax: 160,
+	},
+	"cycling_speed": {
+		Unit:    "m/s",
+		HardMin: 0, HardMax: 50, SoftMin: 0, SoftMax: 30,
+	},
+	"cycling_functional_threshold_power": {
+		Unit:    "W",
+		HardMin: 0, HardMax: 800, SoftMin: 50, SoftMax: 500,
+	},
+	"cross_country_skiing_speed": {
+		Unit:    "m/s",
+		HardMin: 0, HardMax: 40, SoftMin: 0, SoftMax: 20,
+	},
+	"paddle_sports_speed": {
+		Unit:    "m/s",
+		HardMin: 0, HardMax: 20, SoftMin: 0, SoftMax: 10,
+	},
+	"rowing_speed": {
+		Unit:    "m/s",
+		HardMin: 0, HardMax: 20, SoftMin: 0, SoftMax: 10,
+	},
+	"distance_cross_country_skiing": {
+		Unit:    "m",
+		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 200000,
+	},
+	"distance_paddle_sports": {
+		Unit:    "m",
+		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 200000,
+	},
+	"distance_rowing": {
+		Unit:    "m",
+		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 200000,
+	},
+	"distance_skating_sports": {
+		Unit:    "m",
+		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 200000,
+	},
+	"swimming_stroke_count": {
+		Unit:    "count",
+		HardMin: 0, HardMax: unbounded, SoftMin: 0, SoftMax: 20000,
+	},
+	"workout_effort_score": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 10, SoftMin: 1, SoftMax: 10,
+	},
+	"estimated_workout_effort_score": {
+		Unit:    "score",
+		HardMin: 0, HardMax: 10, SoftMin: 1, SoftMax: 10,
+	},
 }
 
 // selfReportRule is the rule of a self report type: its scale, as hard and

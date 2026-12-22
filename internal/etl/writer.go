@@ -218,7 +218,7 @@ func (w *Writer) WriteAccumulated(ctx context.Context, tx TxLike, sc scope, acc 
 	if acc == nil {
 		return Counts{}, nil
 	}
-	bw, err := w.begin(ctx, tx, sc, acc, false)
+	bw, err := w.begin(ctx, tx, sc, acc, bulkCounts{})
 	if err != nil {
 		return nil, err
 	}
@@ -246,9 +246,9 @@ type batchWrite struct {
 // begin starts the write of one object for sc in tx: it takes the alias lock
 // of an aliased object and the merge locks, and applies the object's
 // deletions. acc holds the object's deletions and every record that is not
-// written through writeChunk; bulkQuantity says the chunks will carry quantity
-// samples, which acc then does not show.
-func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulkQuantity bool) (*batchWrite, error) {
+// written through writeChunk; bulk counts the records the chunks will carry,
+// which acc then does not show.
+func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) (*batchWrite, error) {
 	bw := &batchWrite{w: w, sc: sc, c: Counts{}, aliased: acc.AliasExternalIDs}
 	if sc.uv != nil {
 		bw.sc.hours = hourSet{}
@@ -258,7 +258,7 @@ func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapR
 			return nil, err
 		}
 	}
-	if err := lockMerged(ctx, tx, sc, acc, bulkQuantity); err != nil {
+	if err := lockMerged(ctx, tx, sc, acc, bulk); err != nil {
 		return nil, err
 	}
 	if len(acc.Deletions) > 0 {
@@ -447,9 +447,9 @@ func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResul
 // sample recomputes its hourly bucket (RecomputeHours), which takes that lock,
 // and taking it there, after the daily lock of a figure clearing, would break
 // the order. Without keys the merge is one SQL statement and needs no lock.
-// bulkQuantity says the batch has quantity samples acc does not hold (the
-// chunks of a large object).
-func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulkQuantity bool) error {
+// bulk counts the samples of the batch acc does not hold (the chunks of a large
+// object).
+func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) error {
 	if sc.uv == nil {
 		return nil
 	}
@@ -466,7 +466,9 @@ func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, 
 		table string
 		need  bool
 	}{
-		{tQuantity, bulkQuantity || len(acc.QuantitySamples) > 0 || len(acc.Deletions) > 0},
+		{tQuantity, bulk.quantity > 0 || len(acc.QuantitySamples) > 0 || len(acc.Deletions) > 0},
+		{tCategory, bulk.replaceableCategory > 0 ||
+			replaceable(len(acc.CategorySamples), func(i int) bool { return acc.CategorySamples[i].Replaceable })},
 		{tNutrition, replaceable(len(acc.NutritionLogs), func(i int) bool { return acc.NutritionLogs[i].Replaceable })},
 		{tSleep, replaceable(len(acc.SleepSessions), func(i int) bool { return acc.SleepSessions[i].Replaceable })},
 		{tWorkouts, replaceable(len(acc.Workouts), func(i int) bool { return acc.Workouts[i].Replaceable })},
@@ -844,6 +846,13 @@ func replaceableSplit[T any](rows []T, replaceable func(T) bool, key func(T) cop
 // stored (see notStale). extra are the promoted columns read from metadata,
 // which follow it.
 func latestWins(table, conflictCols string, figures, extra []string) string {
+	return latestWinsFresh(table, conflictCols, figures, extra, notStale(table+".captured_at", "EXCLUDED.captured_at"))
+}
+
+// latestWinsFresh is latestWins with the condition fresh in place of notStale,
+// for a table whose rule on what may replace a stored row has more to it
+// (shape.fresh).
+func latestWinsFresh(table, conflictCols string, figures, extra []string, fresh string) string {
 	// The existing row is referenced by the unqualified table name.
 	alias := table
 	set := make([]string, 0, len(figures)+2)
@@ -860,15 +869,16 @@ func latestWins(table, conflictCols string, figures, extra []string) string {
 		set = append(set, x+" = EXCLUDED."+x)
 	}
 	return fmt.Sprintf(" ON CONFLICT (%s) DO UPDATE SET %s WHERE (%s) IS DISTINCT FROM (%s) AND %s",
-		conflictCols, strings.Join(set, ", "), strings.Join(stored, ", "), strings.Join(merged, ", "),
-		notStale(alias+".captured_at", "EXCLUDED.captured_at"))
+		conflictCols, strings.Join(set, ", "), strings.Join(stored, ", "), strings.Join(merged, ", "), fresh)
 }
 
 // notStale is the condition under which a new copy may replace a stored row:
 // it was captured at or after the stored one. Equal times replace, so
 // processing one object again after a mapper fix still corrects its rows. A
 // row stored before captured_at existed, and a copy whose capture time is
-// unknown, carry no order and replace as before.
+// unknown, carry no order and replace as before. A table that keeps its end
+// lets a copy with an end replace a row without one whatever the times
+// (shape.fresh).
 func notStale(stored, incoming string) string {
 	return fmt.Sprintf("(%[1]s IS NULL OR %[2]s IS NULL OR %[2]s >= %[1]s)", stored, incoming)
 }

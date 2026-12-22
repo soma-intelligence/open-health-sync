@@ -245,7 +245,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		// unless the object is streamed, which writes them as it goes.
 		failed := parseFailed
 		if plan.spilled || !plan.acc.IsEmpty() {
-			bw, err := writer.begin(ctx, tx, sc, plan.acc, plan.spilled && plan.n.quantity > 0)
+			bw, err := writer.begin(ctx, tx, sc, plan.acc, plan.n)
 			if err != nil {
 				return nil, "", false, fmt.Errorf("write records: %w", err)
 			}

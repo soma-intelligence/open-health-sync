@@ -355,7 +355,8 @@ never tells an app whether read access was granted. A declined type just returns
 | `deletionsPendingByType` | Deletions kept until the server says it applies them | Empty |
 | `skippedRecords` | Samples the server does not store | Records without an id or a finite value |
 | `partsPending`, `partsDropped`, `uploadError` | 0, 0, null: there is no queue | The [offline queue](kotlin.md#offline-queue-and-retries) |
-| `typesWithoutPermission`, `expiredTokenTypes` | Empty: HealthKit does not say | Yes |
+| `typesWithoutPermission` | Types the app never asked for (HealthKit does not tell a refusal). `nutrition` is listed when one of its types was skipped. A HealthKit type that only `healthKitQuantities` or `healthKitCategories` covers is skipped too, but not listed | Types whose permission is not granted |
+| `expiredTokenTypes` | Empty: anchors do not expire | Types read again over a window |
 | `unsupportedTypes` | The types asked for that the platform does not have | Same |
 
 ### Data types
@@ -424,14 +425,15 @@ The token is never logged and never appears in an error.
 permission of the platform.
 
 - **iOS**: HealthKit background delivery, with an observer query per type that runs a sync when
-  HealthKit reports a change, even when the app was not running. HealthKit wants it turned on
-  at every launch: the plugin remembers the request and does it when it is registered, so one
-  call is enough. `interval` picks the closest HealthKit frequency (immediate under an hour,
-  then hourly, daily, weekly); iOS decides when it really wakes the app. It does not retry: a
-  wake without network or with a locked device fails, and the next change or the next `sync`
-  catches up. So also call `sync()` when your app comes to the foreground. The
-  `BGTaskScheduler` catch-up described for the [Swift SDK](swift.md#healthkit-sync) is not
-  part of the plugin.
+  HealthKit reports a change, even when the app was not running. HealthKit wants it turned on at
+  every launch: the plugin remembers the request and does it when it is registered, so one call
+  is enough. A type your app has not asked for yet is skipped: after `requestAuthorization` with
+  more types, call `enableBackgroundSync` again. `interval` picks the closest HealthKit frequency
+  (immediate under an hour, then hourly, daily, weekly); iOS decides when it really wakes the
+  app. It does not retry: a wake without network or with a locked device fails, and the next
+  change or the next `sync` catches up. So also call `sync()` when your app comes to the
+  foreground. The `BGTaskScheduler` catch-up described for the
+  [Swift SDK](swift.md#healthkit-sync) is not part of the plugin.
 - **Android**: a WorkManager job every `interval` (at least 15 minutes) when a network is up,
   across restarts. It reads only when the user granted reading in the background
   (`requestAuthorization(types, background: true)`, with the permission in the manifest);
