@@ -3,11 +3,11 @@
 package applehealth
 
 import (
-	"bufio"
-	"os"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/soma-intelligence/open-health-sync/internal/synth/synthtest"
 )
 
 // excludedTypes lists the HealthKit identifiers the connector does not store,
@@ -52,35 +52,11 @@ var excludedTypes = map[string]string{
 	"HKQuantityTypeIdentifierWorkoutEffortScore":                 "not mapped yet",
 }
 
-// readTypeList returns the identifiers of a testdata list: one per line,
-// blank lines and lines starting with # skipped.
-func readTypeList(t *testing.T, path string) []string {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatalf("open %s: %v", path, err)
-	}
-	defer f.Close()
-	var out []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		out = append(out, line)
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	return out
-}
-
 // TestEveryHealthKitTypeIsMappedOrExcluded keeps the type list of the iOS SDK
 // and the mapper in step: a listed type is mapped or excluded with a reason,
 // and an exclusion never outlives the mapping.
 func TestEveryHealthKitTypeIsMappedOrExcluded(t *testing.T) {
-	listed := readTypeList(t, "testdata/healthkit_types.txt")
+	listed := synthtest.ReadTypeList(t, "testdata/healthkit_types.txt")
 	inList := map[string]bool{}
 	for _, id := range listed {
 		inList[id] = true

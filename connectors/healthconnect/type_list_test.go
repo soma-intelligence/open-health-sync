@@ -3,11 +3,11 @@
 package healthconnect
 
 import (
-	"bufio"
-	"os"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/soma-intelligence/open-health-sync/internal/synth/synthtest"
 )
 
 // excludedTypes lists the Health Connect record types the connector does not
@@ -32,30 +32,6 @@ var excludedTypes = map[string]string{
 	"WheelchairPushes":       "not mapped yet",
 }
 
-// readRecordTypes returns the record types of testdata/record_types.txt: one
-// per line, blank lines and lines starting with # skipped.
-func readRecordTypes(t *testing.T) []string {
-	t.Helper()
-	f, err := os.Open("testdata/record_types.txt")
-	if err != nil {
-		t.Fatalf("open record_types.txt: %v", err)
-	}
-	defer f.Close()
-	var out []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		out = append(out, line)
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("read record_types.txt: %v", err)
-	}
-	return out
-}
-
 // isMapped reports whether mapRecord knows the record type: a known type
 // without metadata.id is an error, an unknown one gives nil, nil.
 func isMapped(recordType string) bool {
@@ -67,7 +43,7 @@ func isMapped(recordType string) bool {
 // Health Connect client and the mapper in step: a listed type is mapped or
 // excluded with a reason, and an exclusion never outlives the mapping.
 func TestEveryRecordTypeIsMappedOrExcluded(t *testing.T) {
-	listed := readRecordTypes(t)
+	listed := synthtest.ReadTypeList(t, "testdata/record_types.txt")
 	inList := map[string]bool{}
 	for _, id := range listed {
 		inList[id] = true
