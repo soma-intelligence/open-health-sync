@@ -300,6 +300,9 @@ release may change the API, the configuration or the database schema.
   same HTTP 401 as a refused grant; the pull now fails with a message about the keys and is retried,
   and the users have nothing to do once the keys are fixed. WHOOP, Oura, Fitbit and Ultrahuman
   already did this.
+- A provider token refreshed while `ohs` stops (a deploy) is stored. The stop could land between the
+  provider's answer and the commit: the old refresh token was spent, the new one lost, and the user
+  had to connect again.
 
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard

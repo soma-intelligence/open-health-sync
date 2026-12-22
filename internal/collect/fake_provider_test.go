@@ -54,7 +54,10 @@ type fakeProvider struct {
 
 	issued   atomic.Int64 // tokens issued, makes every token unique
 	refreshN atomic.Int64
-	fetchN   atomic.Int64
+	// afterRefresh, when set, runs once the provider answered a refresh and
+	// before the connector returns the new tokens.
+	afterRefresh atomic.Pointer[func()]
+	fetchN       atomic.Int64
 
 	mu       sync.Mutex
 	userOf   map[string]string // code -> provider user id
@@ -241,7 +244,11 @@ func (c fakeConnector) Exchange(ctx context.Context, code, redirect string) (con
 }
 
 func (c fakeConnector) Refresh(ctx context.Context, t connector.Tokens) (connector.Tokens, error) {
-	return c.postToken(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {t.Refresh}, "userid": {t.ProviderUserID}})
+	out, err := c.postToken(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {t.Refresh}, "userid": {t.ProviderUserID}})
+	if hook := c.f.afterRefresh.Load(); hook != nil {
+		(*hook)()
+	}
+	return out, err
 }
 
 func (c fakeConnector) Fetch(ctx context.Context, conn connector.Connection, from, to time.Time, emit connector.RawSink) error {
