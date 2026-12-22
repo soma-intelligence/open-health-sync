@@ -602,9 +602,10 @@ func (b *builder) menstruation() (*model.MapResult, error) {
 }
 
 // categorySample builds one category sample. The sample is hashed on the
-// record id and start, so it is written first-wins: a re-sent record is a
-// no-op, and an edit keeps the stored value until the record is deleted.
-// intervalCategory makes the sample of an interval record Replaceable.
+// record id and start, so a re-sent record is a no-op. By default it is
+// written first-wins: an edit keeps the stored value until the record is
+// deleted. intervalCategory makes the sample Replaceable, so an edit of an
+// interval record replaces the stored figures.
 func (b *builder) categorySample(ct string, value int, label string, start, end time.Time, md map[string]any) model.CategorySample {
 	s := model.CategorySample{
 		UserID:       b.userID,

@@ -226,8 +226,8 @@ These Observations pass the IG's activity measure profile
 (`pa-observation-activity-measure`) in CI (see [Validation](#validation)), but `meta.profile`
 does not claim it: the IG derives from US Core 3.1.1 and requires a US Core Patient (a name and
 a gender), which the [Patient](#patient) does not carry. The moderate and vigorous minutes are
-each provider's own classes (Oura's medium and high activity, Withings' moderate and intense),
-kept apart, not summed.
+each provider's own classes (Oura's medium and high activity, Withings' moderate and intense,
+Health Connect's moderate and vigorous activity intensity), kept apart, not summed.
 
 ### Glucose from a CGM
 

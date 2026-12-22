@@ -120,7 +120,9 @@ fails at processing.
   id and start, not its value, so a re-sent record replaces the stored value, and a record whose
   start moved replaces its older copy. The points of a series (heart rate, cadence, power, speed
   and the points of a skin temperature) are identified by time and value, so a series sent again
-  adds nothing. A `MenstruationPeriod` or `MindfulnessSession` an app extends under the same
+  adds nothing. When a series (heart rate, cadence, power, speed) or a skin temperature record
+  is edited, its old points stay next to the new ones until the record is deleted, while the
+  nightly deviation is replaced. A `MenstruationPeriod` or `MindfulnessSession` an app extends under the same
   record id keeps its latest end: the stored row takes the new end. If its start moves, the older
   copy stays until the record is deleted. The other cycle records (flow, bleeding, sexual
   activity, ovulation test, cervical mucus) are one instant each: the first copy stays.
