@@ -7,6 +7,18 @@ release may change the API, the configuration or the database schema.
 
 ## [Unreleased]
 
+### Added
+
+- Digital twin ([twin.md](docs/twin.md)), off by default (`OHS_TWIN=true`): forecasts of a user's own figures from
+  their own history, each a median with 50% and 90% intervals. `GET /v1/users/{id}/twin/daily` covers today and the
+  next 13 days, `GET /v1/users/{id}/twin/glucose` the two hours after the last CGM reading (with a planned meal, too:
+  `meal_carbs`, `meal_in`), and `GET /v1/users/{id}/twin/accuracy` replays the user's own past to show how right the
+  forecasts would have been. The MCP tools `get_twin_forecast` and `get_twin_accuracy` give the same answers. Two small
+  neural models, trained on open datasets (`ml/twin`), run inside the binary: nothing leaves the server, and nothing is
+  stored. A figure is served only when it passed its gates on people the models never saw; the
+  [report](docs/twin/report.md) lists the failures too. A user with insulin records, or a prescription for insulin,
+  gets no glucose forecast. A wellness feature, not a medical device.
+
 ## [0.4.0] - 2026-12-22
 
 Health data is sealed at rest under keys of each user, and what an earlier version stored is sealed in

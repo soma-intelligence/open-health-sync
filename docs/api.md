@@ -337,6 +337,7 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 | `labs` | `code`, `analyte`, `report`, `start`, `end` | `collected_at` ([lab results](#lab-results)) |
 | `labs/reports/{report_id}` | none | one lab report with its results, not paged |
 | `coverage` | `provider`, `start`, `end` | not paged |
+| `twin/daily`, `twin/glucose`, `twin/accuracy` | `tz`; for glucose `meal_carbs`, `meal_in` | not paged: forecasts of the user's own figures and how right past ones were, when `OHS_TWIN` is on ([twin.md](twin.md)) |
 
 `view` is `merged` (the default) or `all`; see
 [the merged view](#several-sources-of-one-metric-the-merged-view).
