@@ -432,6 +432,12 @@ func TestQuickstartMatchesOpenAPI(t *testing.T) {
 		SELECT tenant_id, id, 'dexcom', 'blood_glucose', 100 + g % 12, 'mg/dL', now() - make_interval(mins => 5 * g), 'contract-cgm-' || g
 		FROM ohs_core.end_users, generate_series(0, 575) AS g WHERE id = $1`, twinUser.ID)
 	require.NoError(t, err)
+	// The hours of those steps, today's included, for the forecast of the day in progress.
+	_, err = pool.Exec(context.Background(), `INSERT INTO ohs_data.quantity_samples
+		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, end_date, content_hash)
+		SELECT tenant_id, id, 'fitbit', 'step_count', 400, 'count', at, at + interval '1 hour', 'contract-hour-' || at
+		FROM ohs_core.end_users, generate_series(current_date - 30, now(), interval '1 hour') AS at WHERE id = $1`, twinUser.ID)
+	require.NoError(t, err)
 	for _, p := range []string{"/daily", "/daily?tz=Asia/Kolkata", "/glucose", "/glucose?meal_carbs=60&meal_in=15", "/glucose?meal_carbs=60&meal_in=120", "/accuracy"} {
 		r := c.json("GET", tw+p, key, "")
 		assert.Equal(t, 200, r.status, "%s: %s", p, r.body)

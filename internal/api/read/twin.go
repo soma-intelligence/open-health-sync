@@ -33,11 +33,13 @@ const (
 )
 
 const (
-	twinDaysBack    = twin.DailyYear
+	twinDaysBack    = twin.DailyYear + 1 // whole days, and today
 	twinStep        = 5 * time.Minute
 	twinGlucoseBack = 14 * twin.GlucoseDay           // steps of glucose read
 	twinGlucoseOld  = twin.GlucoseHorizon * twinStep // past it the whole forecast would be over
 	twinWornHours   = 14                             // hours with a heart rate a day needs for its mean
+	twinAgree       = 0.1                            // how far a day's hours of steps may add up from its total, as a share
+	twinMoving      = 6                              // hours with steps such a day needs: a total written as one record tells no hours
 	twinMealMinutes = twin.GlucoseHorizon * 5
 	twinMeal        = "meal_scenario"
 	twinReplayDays  = 60
@@ -131,22 +133,34 @@ type TwinDailyMetric struct {
 	Metric string `json:"metric"`
 	Unit   string `json:"unit"`
 	// DaysSeen is how many of the last 56 days hold the figure.
-	DaysSeen int       `json:"days_seen"`
-	Days     []TwinDay `json:"days"`
+	DaysSeen int `json:"days_seen"`
+	// SoFar is what today's hours hold already, when the forecast of today reads
+	// them; nil otherwise.
+	SoFar *TwinSoFar `json:"so_far"`
+	// Days begins on the first day not known yet: today, or tomorrow for a
+	// figure of the night that is on record already.
+	Days []TwinDay `json:"days"`
+}
+
+// TwinSoFar is a figure of the day in progress.
+type TwinSoFar struct {
+	Value float64   `json:"value"`
+	AsOf  time.Time `json:"as_of"` // the last record it comes from
 }
 
 // TwinDaily is the daily forecast of a user.
 type TwinDaily struct {
 	Model    string `json:"model"`
 	TimeZone string `json:"tz"`
-	// LastDay is the last day read: yesterday, today being unfinished.
+	// LastDay is the last whole day read: yesterday. Of today the forecast
+	// reads the night that just ended and the hours so far.
 	LastDay string            `json:"last_day"`
 	Metrics []TwinDailyMetric `json:"metrics"`
 	LeftOut []TwinLeftOut     `json:"left_out"`
 }
 
-// TwinDailyForecast forecasts the user's daily figures for today and the 13
-// days after it.
+// TwinDailyForecast forecasts 14 days of the user's daily figures, from the
+// first one not known yet.
 func TwinDailyForecast(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q TwinQuery) (TwinDaily, error) {
 	m, err := twin.Daily()
 	if err != nil {
@@ -155,17 +169,21 @@ func TwinDailyForecast(ctx context.Context, db Querier, tenantID, userID uuid.UU
 	if ctx, err = q.begin(ctx, db, tenantID, userID); err != nil {
 		return TwinDaily{}, err
 	}
-	days, last, err := twinDays(ctx, db, tenantID, userID, q)
+	hours, err := twin.Today()
 	if err != nil {
 		return TwinDaily{}, err
 	}
-	got, err := m.Forecast(days, last.Weekday())
+	frame, err := twinDays(ctx, db, tenantID, userID, q)
 	if err != nil {
 		return TwinDaily{}, err
 	}
-	out := TwinDaily{Model: m.Version(), TimeZone: q.Location.String(), LastDay: last.Format(time.DateOnly),
+	got, err := m.Forecast(frame.days, frame.today.Weekday())
+	if err != nil {
+		return TwinDaily{}, err
+	}
+	out := TwinDaily{Model: m.Version(), TimeZone: q.Location.String(), LastDay: frame.today.AddDate(0, 0, -1).Format(time.DateOnly),
 		Metrics: []TwinDailyMetric{}, LeftOut: []TwinLeftOut{}}
-	for c, metric := range m.Metrics() {
+	for _, metric := range m.Metrics() {
 		if !metric.Served {
 			out.LeftOut = append(out.LeftOut, TwinLeftOut{metric.Name, TwinNotAccurate})
 			continue
@@ -176,9 +194,22 @@ func TwinDailyForecast(ctx context.Context, db Querier, tenantID, userID uuid.UU
 		}
 		f := &got[0]
 		got = got[1:]
-		d := TwinDailyMetric{Metric: f.Metric, Unit: f.Unit, DaysSeen: twin.DaysSeen(days, c), Days: make([]TwinDay, len(f.Ahead))}
+		d := TwinDailyMetric{Metric: f.Metric, Unit: f.Unit, DaysSeen: f.Seen, Days: make([]TwinDay, len(f.Ahead))}
+		if hours.Reads(f.Metric) {
+			so, at, err := frame.soFar(ctx, db, tenantID, userID, q, f.Metric)
+			if err != nil {
+				return TwinDaily{}, err
+			}
+			known, ok, err := hours.Forecast(f, so)
+			if err != nil {
+				return TwinDaily{}, err
+			}
+			if ok {
+				f, d.SoFar = known, &TwinSoFar{round2(so.Value(f.Metric)), at.UTC().Truncate(time.Second)}
+			}
+		}
 		for h := range f.Ahead {
-			d.Days[h] = TwinDay{last.AddDate(0, 0, h+1).Format(time.DateOnly), twinInterval(f, h)}
+			d.Days[h] = TwinDay{frame.today.AddDate(0, 0, f.From+h).Format(time.DateOnly), twinInterval(f, h)}
 		}
 		out.Metrics = append(out.Metrics, d)
 	}
@@ -303,9 +334,9 @@ type TwinAccuracy struct {
 	Glucose []TwinScore `json:"glucose"`
 }
 
-// TwinAccuracyOf makes the forecasts the user would have had on each of the
-// last 60 days, and every two hours of the last 7 days for glucose, from what was
-// recorded before each, and compares them with what came after.
+// TwinAccuracyOf makes the forecasts the user would have had on the morning of
+// each of the last 60 days, and every two hours of the last 7 days for glucose,
+// from what was recorded before each, and compares them with what came after.
 func TwinAccuracyOf(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q TwinQuery) (TwinAccuracy, error) {
 	daily, err := twin.Daily()
 	if err != nil {
@@ -319,11 +350,11 @@ func TwinAccuracyOf(ctx context.Context, db Querier, tenantID, userID uuid.UUID,
 		return TwinAccuracy{}, err
 	}
 	out := TwinAccuracy{Daily: []TwinScore{}, Glucose: []TwinScore{}}
-	days, last, err := twinDays(ctx, db, tenantID, userID, q)
+	frame, err := twinDays(ctx, db, tenantID, userID, q)
 	if err != nil {
 		return TwinAccuracy{}, err
 	}
-	scores, err := daily.Replay(ctx, days, last.Weekday(), twinReplayDays, []int{1, 7, 14})
+	scores, err := daily.Replay(ctx, frame.days, frame.today.Weekday(), twinReplayDays, []int{1, 7, 14})
 	if err != nil {
 		return TwinAccuracy{}, err
 	}
@@ -410,22 +441,124 @@ func longest(all ...twinSeries) twinSeries {
 	return best
 }
 
-// twinDays reads the year of days that ended yesterday, oldest first, and the
-// date of the last one (at midnight UTC).
-func twinDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q TwinQuery) ([]twin.Day, time.Time, error) {
+// twinFrame is a year of days and the one in progress, oldest first.
+type twinFrame struct {
+	days  []twin.Day
+	today time.Time    // the date of the last day, at midnight UTC
+	beats []twin.Hours // the mean heart rate of the hours of the last days
+}
+
+// localDay is the midnight in loc that starts a day of the frame.
+func (f *twinFrame) localDay(i int, loc *time.Location) time.Time {
+	return time.Date(f.today.Year(), f.today.Month(), f.today.Day()+1-twinDaysBack+i, 0, 0, 0, 0, loc)
+}
+
+func noHours() []twin.Hours {
+	out := make([]twin.Hours, twin.TodayBack+1)
+	for i := range out {
+		for h := range out[i] {
+			out[i][h] = math.NaN()
+		}
+	}
+	return out
+}
+
+// soFar reads the hours of today and of the days that say what is usual, for
+// one of the figures twin.TodayModel knows, and when the last of them was recorded.
+func (f *twinFrame) soFar(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q TwinQuery, metric string) (twin.SoFar, time.Time, error) {
+	loc := q.Location
+	today, first := f.localDay(twinDaysBack-1, loc), twinDaysBack-1-twin.TodayBack
+	quantity, c, hours := model.QTHeartRate, twin.HeartRateMean, f.beats
+	if metric == "step_count" {
+		quantity, c, hours = model.QTStepCount, twin.StepCount, noHours()
+		s, err := SampleStats(ctx, db, tenantID, userID, StatsQuery{Type: quantity, Interval: IntervalHour,
+			Start: f.localDay(first, loc), End: f.localDay(twinDaysBack, loc), Location: loc, Policy: q.Policy})
+		if err != nil {
+			return twin.SoFar{}, time.Time{}, err
+		}
+		for i := range s.Buckets {
+			at := s.Buckets[i].Start.In(loc)
+			y, m, d := at.Date()
+			day := twin.TodayBack - int(f.today.Sub(time.Date(y, m, d, 0, 0, 0, 0, time.UTC))/(24*time.Hour))
+			if day < 0 || day > twin.TodayBack {
+				continue
+			}
+			v := &hours[day][at.Hour()]
+			if math.IsNaN(*v) {
+				*v = 0
+			}
+			*v += s.Buckets[i].Sum // an hour comes twice when the clocks go back
+		}
+	}
+	// The last record says how much of the day is known. A heart rate from the
+	// provider of the steps says that they were synced, and that none came after.
+	last := func(quantity string) (at time.Time, provider string, err error) {
+		p, err := Samples(ctx, db, tenantID, userID, Query{Type: quantity, Start: today, End: q.Now.Add(time.Nanosecond), Policy: q.Policy, Order: OrderDesc, Limit: 1})
+		if err != nil || len(p.Records) == 0 {
+			return today, "", err
+		}
+		s := &p.Records[0]
+		if at = s.StartDate; s.EndDate != nil && s.EndDate.After(at) {
+			at = *s.EndDate
+		}
+		if at.After(q.Now) {
+			at = q.Now
+		}
+		return at, s.Provider, nil
+	}
+	at, provider, err := last(quantity)
+	if err != nil {
+		return twin.SoFar{}, time.Time{}, err
+	}
+	if c == twin.StepCount && provider != "" {
+		beat, other, err := last(model.QTHeartRate)
+		if err != nil {
+			return twin.SoFar{}, time.Time{}, err
+		}
+		if other == provider && beat.After(at) {
+			at = beat
+		}
+	}
+	out := twin.SoFar{Day: hours[twin.TodayBack]}
+	if clock := at.In(loc); provider != "" {
+		out.At = float64(clock.Hour()) + float64(clock.Minute())/60
+	}
+	for i := range twin.TodayBack {
+		total, back := f.days[first+i][c], twin.TodayBack-i
+		if math.IsNaN(total) {
+			continue
+		}
+		if c == twin.StepCount {
+			// A device that tells only some of its hours would make the rest of the day look still.
+			sum, moving := 0.0, 0
+			for _, v := range hours[i] {
+				if v > 0 {
+					sum, moving = sum+v, moving+1
+				}
+			}
+			if moving < twinMoving || math.Abs(sum-total) > twinAgree*total {
+				continue
+			}
+		}
+		out.Past = append(out.Past, twin.PastDay{Hours: hours[i], SameWeekday: back%7 == 0})
+	}
+	return out, at, nil
+}
+
+// twinDays reads the year of days before today, and today.
+func twinDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q TwinQuery) (*twinFrame, error) {
 	loc := q.Location
 	now := q.Now.In(loc)
-	last := time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, time.UTC)
-	first := last.AddDate(0, 0, 1-twinDaysBack)
-	// local is the midnight that starts a day of the frame.
-	local := func(i int) time.Time { return time.Date(first.Year(), first.Month(), first.Day()+i, 0, 0, 0, 0, loc) }
+	frame := &twinFrame{today: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), beats: noHours()}
+	first := frame.today.AddDate(0, 0, 1-twinDaysBack)
+	local := func(i int) time.Time { return frame.localDay(i, loc) }
 	index := func(t time.Time) int {
 		y, m, d := t.In(loc).Date()
 		return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Sub(first) / (24 * time.Hour))
 	}
 
 	steps, resting, hrv := newTwinSeries(), newTwinSeries(), newTwinSeries()
-	err := everyPage(Query{Start: first, End: last.AddDate(0, 0, 1), Policy: q.Policy},
+	err := everyPage(Query{Start: first, End: frame.today.AddDate(0, 0, 1), Policy: q.Policy},
 		func(q Query) (Page[DailySummary], error) { return Daily(ctx, db, tenantID, userID, q) },
 		func(d *DailySummary) {
 			day, err := time.Parse(time.DateOnly, d.Date)
@@ -441,7 +574,7 @@ func twinDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Twi
 			hrv.set(i, d.HRVAvgMs)
 		})
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 
 	var nights twinNights
@@ -453,7 +586,7 @@ func twinDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Twi
 			}
 		})
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 
 	stats := func(quantity, interval string, each func(*StatsBucket)) error {
@@ -496,9 +629,12 @@ func twinDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Twi
 				beats[i] = 0
 			}
 			beats[i] += b.Avg
+			if recent := i - (twinDaysBack - 1 - twin.TodayBack); recent >= 0 {
+				frame.beats[recent][b.Start.In(loc).Hour()] = b.Avg
+			}
 		}
 	}); err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	for i, n := range hours {
 		if beats[i] /= float64(n); n < twinWornHours {
@@ -508,38 +644,38 @@ func twinDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Twi
 
 	restingSamples, err := mean(model.QTRestingHeartRate)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	hrvSamples, err := mean(model.QTHRVRMSSD)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	breaths, err := mean(model.QTRespiratoryRate)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	skin, err := mean(model.QTSkinTemperature)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	wrist, err := mean("apple_sleeping_wrist_temperature")
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	active, err := sum(model.QTModerateActivityTime, model.QTVigorousActivityTime)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 	exercise, err := sum("apple_exercise_time")
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, err
 	}
 
 	n := nights.series()
-	days := make([]twin.Day, twinDaysBack)
+	frame.days = make([]twin.Day, twinDaysBack)
 	put := func(c int, s twinSeries) {
-		for i := range days {
-			days[i][c] = s[i]
+		for i := range frame.days {
+			frame.days[i][c] = s[i]
 		}
 	}
 	put(twin.RestingHeartRate, longest(resting, restingSamples, n.resting))
@@ -554,7 +690,7 @@ func twinDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Twi
 	put(twin.SleepMidpoint, n.midpoint)
 	put(twin.StepCount, steps)
 	put(twin.ActiveMinutes, longest(active, exercise).zeroWhere(steps))
-	return days, last, nil
+	return frame, nil
 }
 
 // centred subtracts the mean, which turns a temperature into its deviation.

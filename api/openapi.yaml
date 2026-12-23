@@ -1476,11 +1476,15 @@ paths:
       tags: [read]
       operationId: getTwinDaily
       x-required-scope: "data:read"
-      summary: Forecast of the daily figures for today and the next 13 days
+      summary: Forecast of the daily figures, 14 days from the first one not known yet
       description: |
         What the user's own history says comes next: a median and the intervals that hold the
         value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
-        forecast reads up to a year of days that ended yesterday, in the merged view, and is
+        forecast reads up to a year of days that ended yesterday and the night that just ended, in
+        the merged view. A figure of the night (sleep and its stages) is forecast from tomorrow
+        once last night is on record, and from today until then; a figure of the day (steps, mean
+        heart rate) from today, starting from the hours so far when the user's records tell them
+        (`so_far`). Ask again as the day goes: the forecast of today narrows. It is
         computed for this request: it is never stored, and it is not a sample. `left_out` names
         every other figure and why it has no forecast. An estimate from wellness data, not a
         measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
@@ -1523,7 +1527,9 @@ paths:
 
         With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
         minutes from now: how the glucose of the people in the training data moved after such a
-        meal, not this user's own response. Never a basis for a dose.
+        meal, not this user's own response. Never a basis for a dose. A model that did not pass its
+        gate for it leaves `meal` null and names `meal_scenario` in `left_out`
+        (`not_accurate_enough`); docs/twin.md says which model does.
       security:
         - tenantKey: []
         - userToken: [read]
@@ -1561,8 +1567,8 @@ paths:
       x-required-scope: "data:read"
       summary: How far past forecasts were from what this user's devices recorded
       description: |
-        Makes the forecasts the user would have had on each of the last 60 days, and every two hours
-        of the last 7 days for glucose, each from what was recorded before it, and compares them with
+        Makes the forecasts the user would have had on the morning of each of the last 60 days, and
+        every two hours of the last 7 days for glucose, each from what was recorded before it, and compares them with
         what came after. `last_value_error` is the error of repeating the last known value: a
         forecast is worth showing where `mean_error` is the smaller of the two. Served when
         `OHS_TWIN` is on.
@@ -8456,19 +8462,30 @@ components:
       properties:
         model: { type: string, description: Version of the model. }
         tz: { type: string, description: Time zone of the days. }
-        last_day: { type: string, format: date, description: "The last day read: yesterday in tz." }
+        last_day: { type: string, format: date, description: "The last whole day read: yesterday in tz." }
         metrics:
           type: array
           items:
             type: object
-            required: [metric, unit, days_seen, days]
+            required: [metric, unit, days_seen, so_far, days]
             properties:
-              metric: { type: string, example: resting_heart_rate }
-              unit: { type: string, example: bpm }
+              metric: { type: string, example: sleep_minutes }
+              unit: { type: string, example: min }
               days_seen: { type: integer, description: How many of the last 56 days hold the figure. }
+              so_far:
+                type: [object, "null"]
+                description: |
+                  What today's hours already hold, when the forecast of today reads them; null
+                  otherwise. That needs a record of the hours on at least 5 of the last 28 days.
+                required: [value, as_of]
+                properties:
+                  value: { type: number, description: "The steps so far, or the mean heart rate so far.", example: 5230 }
+                  as_of: { type: string, format: date-time, description: The last record the value comes from. }
               days:
                 type: array
-                description: The 14 days after last_day.
+                description: |
+                  14 days, from the first one not known yet: today, or tomorrow for a figure of
+                  the night that is on record already.
                 items:
                   allOf:
                     - $ref: "#/components/schemas/TwinInterval"
@@ -8501,7 +8518,7 @@ components:
           items: { $ref: "#/components/schemas/TwinStep" }
         meal:
           type: [object, "null"]
-          description: The forecast with the planned meal eaten; null without `meal_carbs`.
+          description: The forecast with the planned meal eaten; null without `meal_carbs`, and when `left_out` names `meal_scenario`.
           required: [at, carbs_g, steps]
           properties:
             at: { type: string, format: date-time }
@@ -8517,7 +8534,7 @@ components:
       properties:
         metric: { type: string }
         unit: { type: string }
-        ahead: { type: string, description: "How far ahead, an ISO 8601 duration.", example: P7D }
+        ahead: { type: string, description: "How far ahead, an ISO 8601 duration: P1D is the first day of a daily forecast.", example: P7D }
         forecasts: { type: integer, description: How many forecasts were compared. }
         mean_error: { type: number, description: Mean absolute error of the median. }
         last_value_error: { type: number, description: Mean absolute error of repeating the last known value. }

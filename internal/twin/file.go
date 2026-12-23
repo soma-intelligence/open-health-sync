@@ -28,6 +28,8 @@ type fileHeader struct {
 	Widening []float64 `json:"widening"`
 	// Meal is what a planned meal does, in the glucose file only.
 	Meal *mealResponse `json:"meal"`
+	// Personal is where a person's own regression starts, in the glucose file only.
+	Personal *personalPrior `json:"personal"`
 	// Metrics says, per target, what the locked test people decided.
 	Metrics []Metric `json:"metrics"`
 	// Constants repeats the window arithmetic of ml/twin; a mismatch with
@@ -54,7 +56,23 @@ type Metric struct {
 	Skill float64 `json:"skill"`
 }
 
+// parseFile reads a file of transformers.
 func parseFile(b []byte) (*fileHeader, []*network, error) {
+	h, tensors, err := parseTensors(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	nets := make([]*network, len(tensors))
+	for i, t := range tensors {
+		if nets[i], err = newNetwork(h.Networks[i].Config, t); err != nil {
+			return nil, nil, err
+		}
+	}
+	return h, nets, nil
+}
+
+// parseTensors reads the header and the tensors of each network, by name.
+func parseTensors(b []byte) (*fileHeader, []map[string][]float64, error) {
 	if len(b) < len(magic)+4 || string(b[:len(magic)]) != magic {
 		return nil, nil, errors.New("twin: not a model file")
 	}
@@ -69,7 +87,7 @@ func parseFile(b []byte) (*fileHeader, []*network, error) {
 		return nil, nil, fmt.Errorf("twin: model header: %w", err)
 	}
 	b = b[size:]
-	nets := make([]*network, 0, len(h.Networks))
+	nets := make([]map[string][]float64, 0, len(h.Networks))
 	for _, nh := range h.Networks {
 		t := map[string][]float64{}
 		for _, info := range nh.Tensors {
@@ -90,11 +108,7 @@ func parseFile(b []byte) (*fileHeader, []*network, error) {
 			b = b[2*n:]
 			t[info.Name] = v
 		}
-		net, err := newNetwork(nh.Config, t)
-		if err != nil {
-			return nil, nil, err
-		}
-		nets = append(nets, net)
+		nets = append(nets, t)
 	}
 	if len(b) != 0 || len(nets) == 0 {
 		return nil, nil, errors.New("twin: model file has the wrong size")
