@@ -14,11 +14,11 @@ import torch
 
 import baselines
 import data
-from channels import CHANNELS, INDEX, NAMES, PLAN, inverse
+from channels import CHANNELS, NAMES, PLAN, inverse
 from model import LEVELS, Twin, level_weights
 from stats import (COVERAGE_ALL, COVERAGE_GROUP, GROUP, HI90, LO90, MID, apply_widening, people_mean, skill_ci, widening)
-from train import FOLDS, batches, fold_of
-from windows import C, FEW, HORIZON, SHAPE, Days, population, to_device
+from train import FOLDS, batches, fold_of, speeds
+from windows import C, FEW, HORIZON, SHAPE, Days, first_day, population, to_device
 
 BUCKETS = [(0, 1), (1, 3), (3, 7), (7, 14)]  # days ahead 1, 2-3, 4-7, 8-14
 GOAL = 0.15
@@ -34,10 +34,11 @@ def network(run, device):
 
 
 @torch.no_grad()
-def predict(nets, pops, days, origins, device, plan=None):
+def predict(nets, pops, days, origins, device, plan=None, evening=False):
     """Mean of the networks' quantiles, in the channel's own space (log, sqrt or
     plain), with the targets, the masks and the days each channel was seen. plan
-    names the channels told in advance."""
+    names the channels told in advance; in the evening, the activity of the first
+    day ahead is known and the night after it is not."""
     q_sum = None
     for net, pop in zip(nets, pops):
         out, ys, ms, ns = [], [], [], []
@@ -45,6 +46,8 @@ def predict(nets, pops, days, origins, device, plan=None):
             given = torch.zeros_like(w.y)
             if plan is not None:
                 given[..., plan] = w.future_seen[..., plan].float()
+            if evening:
+                given = first_day(w) * w.future_seen.float()
             q = net(w, w.y * given, given)
             out.append((q * w.scale[:, None, :, None] + w.loc[:, None, :, None]).cpu())
             ys.append(w.raw.cpu()), ms.append(w.ym.cpu()), ns.append(w.n.cpu())
@@ -112,18 +115,22 @@ def main():
     q, y, m, seen = predict(nets, pops, T, o, device)
     q = apply_widening(q, widths(k, seen))
     told = apply_widening(predict(nets, pops, T, o, device, plan=PLAN)[0], widths(k, seen))
-    pop = to_device(population(dev), device)
-    D = Days(dev, device)
+    evening = apply_widening(predict(nets, pops, T, o, device, evening=True)[0], widths(k, seen))
+    D, pop = Days(dev, device), population(dev)
+    pop = to_device({**pop, "speeds": speeds(D, pop, device)}, device)
     fitted = baselines.fit(batches(D, D.origins(stride=5), pop), device)
     b = np.concatenate([(baselines.quantiles(w, fitted) * w.scale[:, None, :, None, None] + w.loc[:, None, :, None, None]).cpu().numpy()
                         for w in batches(T, o, pop)])
     score, err = native_crps(q, y, m)
     s_told, _ = native_crps(told, y, m)
+    s_evening, e_evening = native_crps(evening, y, m)
+    held = np.where(m, (y >= evening[..., LO90]) & (y <= evening[..., HI90]), np.nan)
     base = [native_crps(b[..., j, :], y, m) for j in range(len(baselines.NAMES))]
     inside = np.where(m, (y >= q[..., LO90]) & (y <= q[..., HI90]), np.nan)
 
     P = lambda v: people_mean(v, o[:, 0], ids)
     pm, pe, pt, pc = P(score), P(err), P(s_told), P(inside)
+    ps, pse, psc = P(s_evening), P(e_evening), P(held)
     pb, pbe = [P(s) for s, _ in base], [P(e) for _, e in base]
     dataset = np.array([test[i]["dataset"] for i in ids])
     naive = [baselines.NAMES.index(n) for n in ("last value", "7 day mean", "same weekday")]
@@ -147,6 +154,8 @@ def main():
                        "groups": {d: [float(np.nanmean(cov[dataset == d])), int(np.isfinite(cov[dataset == d]).sum()),
                                       float(1 - np.nanmean(v(pm)[dataset == d]) / np.nanmean(v(pb[best])[dataset == d]))]
                                   for d in np.unique(dataset) if np.isfinite(cov[dataset == d]).sum() >= 5},
+                       "evening": {"mae": float(np.nanmean(v(pse))), "skill_naive": skill_ci(v(ps), v(pb[best])),
+                                   "coverage90": float(np.nanmean(v(psc)))} if ch.night else None,
                        "skill_told": None if ch.plan else skill_ci(v(pt), v(pm))}
             rows.append(row)
         r = rows[-1]
@@ -155,6 +164,11 @@ def main():
             why.append("does not beat the best simple guess")
         if not COVERAGE_ALL[0] <= r["coverage90"] <= COVERAGE_ALL[1]:
             why.append(f"coverage {r['coverage90']:.3f} outside {COVERAGE_ALL}")
+        # A night that is not on record yet is forecast from the evening before, and served too.
+        if ch.night and r["evening"]["skill_naive"][1] <= 0:
+            why.append("does not beat the best simple guess from the evening before")
+        if ch.night and not COVERAGE_ALL[0] <= r["evening"]["coverage90"] <= COVERAGE_ALL[1]:
+            why.append(f"coverage {r['evening']['coverage90']:.3f} outside {COVERAGE_ALL} from the evening before")
         bad = [d for d, (g, p, _) in r["groups"].items() if p >= GROUP and not COVERAGE_GROUP[0] <= g <= COVERAGE_GROUP[1]]
         if bad:
             why.append("coverage outside the group gate in " + ", ".join(bad))
@@ -170,7 +184,8 @@ def main():
     ci = lambda s: "n/a" if s is None else f"{100*s[0]:+.1f}% [{100*s[1]:+.1f}, {100*s[2]:+.1f}]"
     for r in rows:
         print(f"{r['metric'][:26]:26s} {r['days']:>5s} n={r['people']:3d} MAE {r['mae']:8.2f} (naive {r['naive_mae']:8.2f}) "
-              f"naive {ci(r['skill_naive'])} linear {ci(r['skill_linear'])} cov {r['coverage90']:.3f} told {ci(r['skill_told'])}")
+              f"naive {ci(r['skill_naive'])} linear {ci(r['skill_linear'])} cov {r['coverage90']:.3f} "
+              + (f"evening {ci(r['evening']['skill_naive'])} cov {r['evening']['coverage90']:.3f} " if r["evening"] else "") + f"told {ci(r['skill_told'])}")
     for g, v in gates.items():
         print(g, v)
 

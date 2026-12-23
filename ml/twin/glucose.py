@@ -3,13 +3,15 @@
 
 Six hours of five minute steps in, two hours out. The baseline is a ridge
 regression per step ahead on the recent values, the level, the same time
-yesterday and the grams eaten lately: a strong autoregression, and the
-forecast the network has to beat.
+yesterday, the grams eaten lately and the person's own regression
+(personal.py): a strong autoregression, and the forecast the network has to
+beat.
 """
 
 import numpy as np
 import torch
 
+import personal
 from model import LEVELS, Shape
 
 CHANNELS = ("glucose", "carbs", "protein", "fat")
@@ -19,7 +21,8 @@ C = len(CHANNELS)
 LAGS = (0, 1, 2, 3, 4, 6, 9, 12)  # steps back; the last known value where one is missing
 MEANS = (36, 72)
 MEALS = ((0, 6), (6, 12), (12, 24), (24, 48))  # steps back, from and to
-FEATURES = len(LAGS) + len(MEANS) + len(MEALS) + 3  # and the same time yesterday, on every day before, and now on those
+# And the same time yesterday, on every day before, and now on those; the person's own forecast, and its log error.
+FEATURES = len(LAGS) + len(MEANS) + len(MEALS) + 3 + 2
 DAY = 288
 PRIOR = 144.0  # steps the population's level and spread weigh in the personal ones
 GRAMS = (50.0, 30.0, 20.0)  # one unit of carbs, protein and fat
@@ -55,14 +58,35 @@ def thin(p):
     next is still known every five."""
     x = p["x"][:, : len(CHANNELS)].copy()
     x[np.arange(len(x)) % 3 > 0, 0] = np.nan
-    return {**p, "x": x, "truth": p["x"][:, 0]}
+    return {**p, "x": x, "truth": p["x"][:, 0], "own": p.get("own_thin")}
+
+
+def record(p):
+    """A person's glucose with its short gaps filled, and which steps hold a real reading."""
+    v = p["x"][:, 0].astype(float)
+    return fill(v), np.isfinite(v)
+
+
+def prior(people):
+    """What everybody's own regression starts from; both kinds of sensors teach it."""
+    return personal.learn([record(q) for p in people for q in (p, thin(p))], HORIZON, HISTORY, MIN_SEEN)
+
+
+def own(p, known, now=False):
+    return personal.track(*record(p), known, HORIZON, HISTORY, MIN_SEEN, FILL, now)
+
+
+def acquaint(people, known):
+    """Gives every person their own forecasts, with their sensor and with a slower one."""
+    for p in people:
+        p["own"], p["own_thin"] = own(p, known), own(thin(p), known)
 
 
 class Steps:
     def __init__(self, people, device):
         self.device, self.people = device, people
         L, H = HISTORY, HORIZON
-        xs, ys, slot, begin, now = [], [], [], [], []
+        xs, ys, own, slot, begin, now = [], [], [], [], [], []
         at = 0
         for p in people:
             n = len(p["x"])
@@ -72,6 +96,7 @@ class Steps:
             xs.append(np.concatenate([np.full((L, C), np.nan), v, np.full((H, C), np.nan)]))
             y = p.get("truth", p["x"][:, 0])
             ys.append(np.concatenate([np.full(L, np.nan), y, np.full(H, np.nan)]))
+            own.append(np.concatenate([np.zeros((L, H, 2)), np.nan_to_num(p["own"]), np.zeros((H, H, 2))]).astype(np.float32))
             slot.append((np.arange(-L, n + H) + p["slot"]) % DAY if p["slot"] >= 0 else np.full(L + n + H, DAY))
             begin.append(at + L)
             at += n + L + H
@@ -81,7 +106,7 @@ class Steps:
         y = np.concatenate(ys).astype(np.float32)
         self.y, self.y_seen = torch.tensor(np.nan_to_num(y), device=device), torch.tensor(np.isfinite(y), device=device)
         self.x, self.seen = torch.tensor(np.nan_to_num(x), device=device), torch.tensor(self.seen_np, device=device)
-        self.slot = torch.tensor(np.concatenate(slot), device=device)
+        self.slot, self.own = torch.tensor(np.concatenate(slot), device=device), torch.tensor(np.concatenate(own), device=device)
         v, s = np.nan_to_num(x.astype(np.float64)), self.seen_np.astype(np.float64)
         zero = np.zeros((1, C))
         self.n = np.concatenate([zero, np.cumsum(s, 0)])
@@ -129,21 +154,22 @@ class Steps:
             days += k > 0
         habit = total / (days + HABIT_PRIOR) / scale[:, :1]
         ahead = at[:, HISTORY:]
-        return Window(self.x[at], self.seen[at], self.y[ahead], self.y_seen[ahead], t(loc), t(scale), t(who), self.slot[at] // 12, t(yesterday), t(habit))
+        return Window(self.x[at], self.seen[at], self.y[ahead], self.y_seen[ahead], t(loc), t(scale), t(who), self.slot[at] // 12, t(yesterday), t(habit), self.own[torch.tensor(now, device=self.device)])
 
 
 class Window:
-    def __init__(self, x, m, y, ym, loc, scale, who, clock, yesterday, habit):
+    def __init__(self, x, m, y, ym, loc, scale, who, clock, yesterday, habit, own):
         z = ((x - loc[:, None]) / scale[:, None]).clamp(-CLIP, CLIP) * m
         self.z, self.m = z[:, :HISTORY], m[:, :HISTORY].float()
         self.y, self.ym = ((y - loc[:, :1]) / scale[:, :1])[..., None], ym[..., None]
         self.future_z, self.future_m = z[:, HISTORY:], m[:, HISTORY:].float()
         self.loc, self.scale, self.who, self.clock = loc[:, 0], scale[:, 0], who, clock
-        self.past_days = torch.stack([yesterday, habit[:, 1:], habit[:, :1].expand_as(yesterday)], -1).clamp(-CLIP, CLIP)
-        self.features = features(self.z, self.m, self.past_days)
+        mine = (own[..., 0] - self.loc[:, None]) / self.scale[:, None]
+        self.simple = torch.stack([yesterday, habit[:, 1:], habit[:, :1].expand_as(yesterday), mine, own[..., 1]], -1).clamp(-CLIP, CLIP)
+        self.features = features(self.z, self.m, self.simple)
 
 
-def features(z, m, past_days):
+def features(z, m, simple):
     B, L, _ = z.shape
     g, gm = z[..., 0], m[..., 0]
     step = torch.arange(L, device=z.device, dtype=torch.float32)
@@ -155,7 +181,7 @@ def features(z, m, past_days):
     for a, b in MEALS:
         f.append(z[:, L - b : L - a, 1].sum(1))
     f = torch.stack(f, -1)[:, None].expand(B, HORIZON, -1)
-    return torch.cat([f, past_days], -1)[:, :, None]
+    return torch.cat([f, simple], -1)[:, :, None]
 
 
 NAMES = ["last value", "personal level", "linear"]

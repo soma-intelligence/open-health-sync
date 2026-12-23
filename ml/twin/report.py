@@ -12,6 +12,7 @@ from pathlib import Path
 
 import data
 import glucose_data
+import today
 from stats import COVERAGE_ALL, COVERAGE_GROUP, GROUP
 
 DAILY = [
@@ -49,7 +50,7 @@ def share(v):
 
 
 def groups(g):
-    return ", ".join(f"{NAME[d]} {share(c)} ({n})" for d, (c, n, _) in g.items())
+    return ", ".join(f"{NAME[d]} {share(c)} ({n})" for d, (c, n, _) in g.items()) or "no dataset with so many"
 
 
 def reason(why):
@@ -70,6 +71,8 @@ def daily_part(d):
            "with the 95% interval of a bootstrap over people: against the best simple guess (last value, mean of the last 7 "
            "days or same weekday, whichever is best) and against a linear regression on the same history, which is itself a "
            "good model.", "",
+           "Every forecast is made in the morning. Day 1 is the first day not known then: today for the figures of the day (steps, "
+           "activity, mean heart rate), and tomorrow for those of the night, last night being on record.", "",
            "| Figure | Served | People | Error, 1 day | Simple guess, 1 day | Error, 8 to 14 days | Simple guess | Gain over the simple guess | Gain over the linear model | In the 90% interval |",
            "|---|---|---|---|---|---|---|---|---|---|"]
     for name, g in d["gates"].items():
@@ -91,11 +94,35 @@ def daily_part(d):
     out += ["", "### Interval by group of people", "", "The share of values inside the 90% interval in each dataset with 5 test people or more, 1 to 14 days ahead.", "",
             "| Figure | Share (people) |", "|---|---|"]
     out += [f"| `{x['metric']}` | {groups(x['groups'])} |" for x in d["rows"] if x["days"] == "1-14"]
+    late = [(x, x["evening"]) for x in d["rows"] if x["days"] == "1" and x["evening"]]
+    out += ["", "### A night that is not on record yet", "",
+            "Until last night is synced, the figures of the night are forecast from the evening before, with yesterday's activity known. "
+            "Day 1 is then the night that just ended. The gates ask the same of these forecasts, over 1 to 14 days.", "",
+            "| Figure | Error, 1 day | Gain over the simple guess, 1 day | In the 90% interval |", "|---|---|---|---|"]
+    out += [f"| `{x['metric']}` | {num(e['mae'])} | {pct(e['skill_naive'])} | {share(e['coverage90'])} |" for x, e in late]
     out += ["", "### Telling the model what is planned", "",
             "How much better the forecast of the other figures gets when the steps, sleep and activity of the coming days are "
             "told in advance. This is what goes together in the data, not what a change would cause.", "",
             "| Figure | Gain, 1 to 14 days |", "|---|---|"]
     out += [f"| `{x['metric']}` | {pct(x['skill_told'])} |" for x in d["rows"] if x["days"] == "1-14" and x["skill_told"]]
+    return out
+
+
+def today_part(d):
+    a, b = d["rows"][0]["guesses"]
+    out = ["## The day in progress", "",
+           "Steps and mean heart rate of today, from the hours so far. The forecast of the morning is the daily model's; the other guess "
+           "adds what the person's days usually hold after this hour to what today holds already. Four datasets tell the hours, so few "
+           "people test it, and the gate on the 90% interval is wider: "
+           f"{today.COVERAGE[0]:.0%} to {today.COVERAGE[1]:.0%}. The forecast has to beat both guesses over all hours.", ""]
+    for name, g in d["gates"].items():
+        out.append(f"- `{name}`: " + ("served." if g["served"] else f"**not served** ({reason(g['why'])})."))
+    out += ["", "| Figure | At | People | Error | Error of the morning's forecast | Error of so far, then as usual | Gain over the first | Gain over the second | In the 90% interval |",
+            "|---|---|---|---|---|---|---|---|---|"]
+    for x in d["rows"]:
+        g, h = x["guesses"][a], x["guesses"][b]
+        out.append(f"| `{x['metric']}` | {str(x['hour']) + ':00' if x['hour'] else 'all hours'} | {x['people']} | {num(x['mae'])} | {num(g['mae'])} | "
+                   f"{num(h['mae'])} | {pct(g['skill'])} | {pct(h['skill'])} | {share(x['coverage90'])} |")
     return out
 
 
@@ -135,13 +162,13 @@ def aside(people):
 
 
 def known(people, source):
-    """Locked people who come from a dataset of model 1, where they were development people."""
-    return sum(people["test"][d] for d in source.MODEL_1)
+    """Locked people who come from a dataset of model 2, where they were development people."""
+    return sum(people["test"][d] for d in source.MODEL_2)
 
 
 def main():
     version, results, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-    daily, glucose = (json.loads((results / f"{n}.json").read_text()) for n in ("daily", "glucose"))
+    daily, hours, glucose = (json.loads((results / f"{n}.json").read_text()) for n in ("daily", "today", "glucose"))
     goal = [n for n, g in {**daily["gates"], **glucose["gates"]}.items() if g.get("goal_met")]
     asked = [n for n, g in {**daily["gates"], **glucose["gates"]}.items() if "goal_met" in g]
     page = [f"# Accuracy of the digital twin, model {version}", "",
@@ -149,22 +176,21 @@ def main():
             f"their id were set aside before the work began ({share(aside(daily['people']))} of them for the daily figures, "
             f"{share(aside(glucose['people']))} for glucose), and opened once, after every choice was made. This page is written by "
             "`ml/twin/report.py` from that evaluation, failures included.", "",
-            "The people who tested model 1, which was never released, are in training now: their results were known, so they could not test again. "
-            f"{known(daily['people'], data)} of the {daily['test_people']} locked people of the daily figures and {known(glucose['people'], glucose_data)} "
-            f"of the {glucose['test_people']} of glucose helped to choose the settings of model 1. The networks of this model never trained "
-            "on them.", "",
+            "The people who tested an earlier model are in training now: their results were known, so they could not test again. "
+            f"No dataset was added since model 2: all {known(daily['people'], data)} locked people of the daily figures and all "
+            f"{known(glucose['people'], glucose_data)} of glucose helped to choose the settings of the models before this one. The networks "
+            "of this model never trained on them, and nothing new in it was chosen on them.", "",
             "## Gates", "",
             "A figure is served only when, on the locked people and over the whole horizon:", "",
             "- its forecast beats the best simple guess, with the whole 95% interval above zero, and is better than it in every dataset with "
             f"{GROUP} test people or more;",
             f"- its 90% interval holds {COVERAGE_ALL[0]:.0%} to {COVERAGE_ALL[1]:.0%} of the values, and {COVERAGE_GROUP[0]:.0%} to "
-            f"{COVERAGE_GROUP[1]:.0%} in every dataset with {GROUP} test people or more.", "",
-            "Model 1 asked this of every dataset with 5 people. Before the locked people of this model were opened, a trial on the "
-            "development people showed that a sound forecast then fails by chance in most figures, so the smallest groups are printed "
-            "below and not judged.", "",
+            f"{COVERAGE_GROUP[1]:.0%} in every dataset with {GROUP} test people or more;",
+            "- for a figure of the night, both hold as well when last night is not on record yet.", "",
+            "Groups with fewer people are printed below and not judged: a sound forecast fails there by chance.", "",
             f"The goal set before the work was a gain of 15% over the best simple guess. {len(goal)} of {len(asked)} figures reach it"
             + (": " + ", ".join(f"`{n}`" for n in goal) if goal else "") + ".", "",
-            *daily_part(daily), "", *glucose_part(glucose), "", "## Data", "",
+            *daily_part(daily), "", *today_part(hours), "", *glucose_part(glucose), "", "## Data", "",
             "The people of these open datasets made the models possible. Their data stays out of this repository, and out of the "
             "model files, which hold only weights and population means.", "",
             "| Dataset | For | What | Licence | People to train | People to test |", "|---|---|---|---|---|---|"]
@@ -175,7 +201,7 @@ def main():
     page += ["", "## Limits", "",
              "- Most people here are healthy adults with a Fitbit, many of them students. Another device, age or health condition "
              "can do worse. `GET /v1/users/{id}/twin/accuracy` measures it for one person.",
-             "- Heart rate variability, breathing rate and skin temperature come from few people.",
+             "- Heart rate variability, breathing rate, skin temperature and the hours of a day come from few people.",
              "- The glucose model saw nobody who takes insulin, and few people who logged their food.",
              "- The figures are for wellness. Nothing here was tested for diagnosis or treatment."]
     out.parent.mkdir(parents=True, exist_ok=True)
