@@ -85,7 +85,8 @@ reliability:
 # Upgrade from the last release: builds it from its tag, fills it with the
 # Apple Health fixture, then migrates to this checkout and compares the reads
 # (Postgres in Docker, binaries on the host, port OHS_UPGRADE_PORT, default
-# 18082). OHS_UPGRADE_FROM picks another tag. Needs docker, git with the
+# 18082). OHS_UPGRADE_FROM picks another tag: v0.3.0 is the last release that
+# stored health data in clear, and CI runs both. Needs docker, git with the
 # tags, go, curl, jq. See docs/self-hosting.md#upgrading.
 upgrade-test:
 	test/upgrade/upgrade.sh
