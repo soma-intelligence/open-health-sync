@@ -917,6 +917,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/{id}/twin/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Forecast of the daily figures for today and the next 13 days
+         * @description What the user's own history says comes next: a median and the intervals that hold the
+         *     value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
+         *     forecast reads up to a year of days that ended yesterday, in the merged view, and is
+         *     computed for this request: it is never stored, and it is not a sample. `left_out` names
+         *     every other figure and why it has no forecast. An estimate from wellness data, not a
+         *     measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
+         *     method and docs/twin/report.md for the measured accuracy.
+         *
+         */
+        get: operations["getTwinDaily"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/twin/glucose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Forecast of blood glucose for the next two hours
+         * @description Glucose every five minutes for the two hours after the user's last CGM reading, from up to
+         *     14 days of readings and logged meals. Not for treatment decisions, and not for anyone who
+         *     takes insulin: nobody in the training data does, so a user with insulin records gets no
+         *     forecast (`left_out`, reason `insulin`), and the server cannot know of insulin nobody
+         *     recorded. Computed for this request and never stored. Served when `OHS_TWIN` is on. See
+         *     docs/twin.md.
+         *
+         *     With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
+         *     minutes from now: how the glucose of the people in the training data moved after such a
+         *     meal, not this user's own response. Never a basis for a dose.
+         *
+         */
+        get: operations["getTwinGlucose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/twin/accuracy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * How far past forecasts were from what this user's devices recorded
+         * @description Makes the forecasts the user would have had on each of the last 60 days, and every two hours
+         *     of the last 7 days for glucose, each from what was recorded before it, and compares them with
+         *     what came after. `last_value_error` is the error of repeating the last known value: a
+         *     forecast is worth showing where `mean_error` is the smaller of the two. Served when
+         *     `OHS_TWIN` is on.
+         *
+         */
+        get: operations["getTwinAccuracy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{id}/category-samples": {
         parameters: {
             query?: never;
@@ -6006,6 +6094,104 @@ export interface components {
                 max: number;
             }[];
         };
+        /** @description A forecast value, in the figure's unit. */
+        TwinInterval: {
+            median: number;
+            /** @description The value is between low_50 and high_50 in 50% of cases. */
+            low_50: number;
+            high_50: number;
+            /** @description The value is between low_90 and high_90 in 90% of cases. */
+            low_90: number;
+            high_90: number;
+        };
+        TwinLeftOut: {
+            metric: string;
+            /**
+             * @description `not_enough_data`: fewer than 7 of the last 56 days hold the figure, or too few
+             *     readings in the last six hours. `not_accurate_enough`: the model missed a gate on the
+             *     people it was tested on. `stale`: the last reading is two hours old or more.
+             *     `insulin`: the user has insulin records, or a prescription for insulin. `too_late`: the planned meal (metric
+             *     `meal_scenario`) comes after the end of the forecast.
+             *
+             * @enum {string}
+             */
+            reason: "not_enough_data" | "not_accurate_enough" | "stale" | "insulin" | "too_late";
+        };
+        TwinDaily: {
+            /** @description Version of the model. */
+            model: string;
+            /** @description Time zone of the days. */
+            tz: string;
+            /**
+             * Format: date
+             * @description The last day read: yesterday in tz.
+             */
+            last_day: string;
+            metrics: {
+                /** @example resting_heart_rate */
+                metric: string;
+                /** @example bpm */
+                unit: string;
+                /** @description How many of the last 56 days hold the figure. */
+                days_seen: number;
+                /** @description The 14 days after last_day. */
+                days: (components["schemas"]["TwinInterval"] & {
+                    /** Format: date */
+                    date: string;
+                })[];
+            }[];
+            left_out: components["schemas"]["TwinLeftOut"][];
+        };
+        TwinStep: components["schemas"]["TwinInterval"] & {
+            /** Format: date-time */
+            at: string;
+        };
+        TwinGlucose: {
+            /** @description Version of the model. */
+            model: string;
+            /** @example blood_glucose */
+            metric: string;
+            /** @example mg/dL */
+            unit: string;
+            /**
+             * Format: date-time
+             * @description The reading the forecast starts from.
+             */
+            last_reading: string | null;
+            /** @description The 24 five minute steps after last_reading, or none. */
+            steps: components["schemas"]["TwinStep"][];
+            /** @description The forecast with the planned meal eaten; null without `meal_carbs`. */
+            meal: {
+                /** Format: date-time */
+                at: string;
+                /** @example 60 */
+                carbs_g: number;
+                /** @description The same steps, with the meal. */
+                steps: components["schemas"]["TwinStep"][];
+            } | null;
+            left_out: components["schemas"]["TwinLeftOut"][];
+        };
+        TwinScore: {
+            metric: string;
+            unit: string;
+            /**
+             * @description How far ahead, an ISO 8601 duration.
+             * @example P7D
+             */
+            ahead: string;
+            /** @description How many forecasts were compared. */
+            forecasts: number;
+            /** @description Mean absolute error of the median. */
+            mean_error: number;
+            /** @description Mean absolute error of repeating the last known value. */
+            last_value_error: number;
+            /** @description Share of values inside the 90% interval, 0 to 1. */
+            within_90: number;
+        };
+        TwinAccuracy: {
+            daily: components["schemas"]["TwinScore"][];
+            glucose: components["schemas"]["TwinScore"][];
+        };
         SamplePage: components["schemas"]["PageBase"] & {
             data?: components["schemas"]["Sample"][];
         };
@@ -7189,6 +7375,8 @@ export interface components {
          *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
          *      */
         Order: "asc" | "desc";
+        /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+        TwinTimeZone: string;
         /** @description `merged` (the default): when several sources recorded the same thing (a ring and a
          *     watch the same night, a phone and a watch the same steps, one sample directly and
          *     through an aggregator), only the best ranked source's record is listed, so nothing
@@ -8570,6 +8758,121 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getTwinDaily: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+                tz?: components["parameters"]["TwinTimeZone"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The forecast. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinDaily"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such user, or the digital twin is off on this instance (`OHS_TWIN`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTwinGlucose: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+                tz?: components["parameters"]["TwinTimeZone"];
+                /** @description Grams of carbohydrates of a meal to come. */
+                meal_carbs?: number;
+                /** @description Minutes from now until that meal. Needs `meal_carbs`. */
+                meal_in?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The forecast, with no step when there is none to make. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinGlucose"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such user, or the digital twin is off on this instance (`OHS_TWIN`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTwinAccuracy: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+                tz?: components["parameters"]["TwinTimeZone"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The scores, by figure and distance. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinAccuracy"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such user, or the digital twin is off on this instance (`OHS_TWIN`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listCategorySamples: {

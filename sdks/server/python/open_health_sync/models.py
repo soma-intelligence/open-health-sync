@@ -1509,6 +1509,113 @@ class SampleStatsBucket(TypedDict):
     max: float
 
 
+class TwinInterval(TypedDict):
+    """A forecast value, in the figure's unit."""
+
+    median: float
+    # The value is between low_50 and high_50 in 50% of cases.
+    low_50: float
+    high_50: float
+    # The value is between low_90 and high_90 in 90% of cases.
+    low_90: float
+    high_90: float
+
+
+class TwinLeftOut(TypedDict):
+    metric: str
+    # `not_enough_data`: fewer than 7 of the last 56 days hold the figure, or too few
+    # readings in the last six hours. `not_accurate_enough`: the model missed a gate on the
+    # people it was tested on. `stale`: the last reading is two hours old or more.
+    # `insulin`: the user has insulin records, or a prescription for insulin. `too_late`: the planned meal (metric
+    # `meal_scenario`) comes after the end of the forecast.
+    reason: Literal["not_enough_data", "not_accurate_enough", "stale", "insulin", "too_late"]
+
+
+class TwinDaily(TypedDict):
+    # Version of the model.
+    model: str
+    # Time zone of the days.
+    tz: str
+    # The last day read: yesterday in tz.
+    last_day: str
+    metrics: List[TwinDailyMetric]
+    left_out: List[TwinLeftOut]
+
+
+class TwinDailyMetric(TypedDict):
+    metric: str
+    unit: str
+    # How many of the last 56 days hold the figure.
+    days_seen: int
+    # The 14 days after last_day.
+    days: List[TwinDailyMetricDay]
+
+
+class TwinDailyMetricDay(TypedDict):
+    median: float
+    # The value is between low_50 and high_50 in 50% of cases.
+    low_50: float
+    high_50: float
+    # The value is between low_90 and high_90 in 90% of cases.
+    low_90: float
+    high_90: float
+    date: str
+
+
+class TwinStep(TypedDict):
+    median: float
+    # The value is between low_50 and high_50 in 50% of cases.
+    low_50: float
+    high_50: float
+    # The value is between low_90 and high_90 in 90% of cases.
+    low_90: float
+    high_90: float
+    at: str
+
+
+class TwinGlucose(TypedDict):
+    # Version of the model.
+    model: str
+    metric: str
+    unit: str
+    # The reading the forecast starts from.
+    last_reading: Optional[str]
+    # The 24 five minute steps after last_reading, or none.
+    steps: List[TwinStep]
+    # The forecast with the planned meal eaten; null without `meal_carbs`.
+    meal: Optional[TwinGlucoseMeal]
+    left_out: List[TwinLeftOut]
+
+
+class TwinGlucoseMeal(TypedDict):
+    """The forecast with the planned meal eaten; null without `meal_carbs`."""
+
+    at: str
+    carbs_g: float
+    # The same steps, with the meal.
+    steps: List[TwinStep]
+
+
+class TwinScore(TypedDict):
+    metric: str
+    unit: str
+    # How far ahead, an ISO 8601 duration.
+    ahead: str
+    # How many forecasts were compared.
+    forecasts: int
+    # Mean absolute error of the median.
+    mean_error: float
+    # Mean absolute error of repeating the last known value.
+    last_value_error: float
+    # Share of values inside the 90% interval, 0 to 1.
+    within_90: float
+
+
+class TwinAccuracy(TypedDict):
+    daily: List[TwinScore]
+    glucose: List[TwinScore]
+
+
 class SamplePage(TypedDict):
     data: List[Sample]
     # Null on the last page.
@@ -3045,6 +3152,16 @@ __all__ = [
     "TimeTagKind",
     "TimeTagPage",
     "TimeTagTime",
+    "TwinAccuracy",
+    "TwinDaily",
+    "TwinDailyMetric",
+    "TwinDailyMetricDay",
+    "TwinGlucose",
+    "TwinGlucoseMeal",
+    "TwinInterval",
+    "TwinLeftOut",
+    "TwinScore",
+    "TwinStep",
     "UpdateAdminSettingsResponse",
     "UpdateTimeTagRequest",
     "UpdateUserRequest",

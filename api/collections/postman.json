@@ -1527,6 +1527,123 @@
           }
         },
         {
+          "name": "Forecast of the daily figures for today and the next 13 days",
+          "request": {
+            "method": "GET",
+            "description": "Forecast of the daily figures for today and the next 13 days.\n\n`GET /v1/users/{id}/twin/daily`\n\nWhat the user's own history says comes next: a median and the intervals that hold the\nvalue in 50% and in 90% of cases, for each daily figure the model is good enough at. The\nforecast reads up to a year of days that ended yesterday, in the merged view, and is\ncomputed for this request: it is never stored, and it is not a sample. `left_out` names\nevery other figure and why it has no forecast. An estimate from wellness data, not a\nmeasurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the\nmethod and docs/twin/report.md for the measured accuracy.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/twin/daily",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "twin",
+                "daily"
+              ],
+              "query": [
+                {
+                  "key": "tz",
+                  "value": "Europe/Paris",
+                  "description": "IANA time zone of the days. Default the user's own (`timezone`), else UTC.",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Forecast of blood glucose for the next two hours",
+          "request": {
+            "method": "GET",
+            "description": "Forecast of blood glucose for the next two hours.\n\n`GET /v1/users/{id}/twin/glucose`\n\nGlucose every five minutes for the two hours after the user's last CGM reading, from up to\n14 days of readings and logged meals. Not for treatment decisions, and not for anyone who\ntakes insulin: nobody in the training data does, so a user with insulin records gets no\nforecast (`left_out`, reason `insulin`), and the server cannot know of insulin nobody\nrecorded. Computed for this request and never stored. Served when `OHS_TWIN` is on. See\ndocs/twin.md.\n\nWith `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`\nminutes from now: how the glucose of the people in the training data moved after such a\nmeal, not this user's own response. Never a basis for a dose.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/twin/glucose",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "twin",
+                "glucose"
+              ],
+              "query": [
+                {
+                  "key": "tz",
+                  "value": "Europe/Paris",
+                  "description": "IANA time zone of the days. Default the user's own (`timezone`), else UTC.",
+                  "disabled": true
+                },
+                {
+                  "key": "meal_carbs",
+                  "value": "1",
+                  "description": "Grams of carbohydrates of a meal to come.",
+                  "disabled": true
+                },
+                {
+                  "key": "meal_in",
+                  "value": "0",
+                  "description": "Minutes from now until that meal. Needs `meal_carbs`.",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "How far past forecasts were from what this user's devices recorded",
+          "request": {
+            "method": "GET",
+            "description": "How far past forecasts were from what this user's devices recorded.\n\n`GET /v1/users/{id}/twin/accuracy`\n\nMakes the forecasts the user would have had on each of the last 60 days, and every two hours\nof the last 7 days for glucose, each from what was recorded before it, and compares them with\nwhat came after. `last_value_error` is the error of repeating the last known value: a\nforecast is worth showing where `mean_error` is the smaller of the two. Served when\n`OHS_TWIN` is on.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/twin/accuracy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "twin",
+                "accuracy"
+              ],
+              "query": [
+                {
+                  "key": "tz",
+                  "value": "Europe/Paris",
+                  "description": "IANA time zone of the days. Default the user's own (`timezone`), else UTC.",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
           "name": "Category samples (events)",
           "request": {
             "method": "GET",

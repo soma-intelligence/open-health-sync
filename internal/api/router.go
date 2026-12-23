@@ -182,6 +182,9 @@ type Deps struct {
 	// /v1/users/{id}/events/stream); its Run must be running. Nil leaves
 	// the routes answering 404 (OHS_STREAM_MAX=0).
 	Stream *StreamHub
+	// Twin (OHS_TWIN) serves the digital twin's forecasts and its MCP tools.
+	// False leaves the routes answering 404.
+	Twin bool
 }
 
 type server struct {
@@ -280,6 +283,7 @@ func (s *server) handler() http.Handler {
 	s.mountStream(mux)
 	s.mountDeletion(mux)
 	s.mountReads(mux)
+	s.mountTwin(mux)
 	s.mountTags(mux)
 	s.mountAppRecords(mux)
 	s.mountSelfReports(mux)
@@ -340,7 +344,7 @@ func allowedMethods(mux *http.ServeMux, r *http.Request) []string {
 // route, it asks the key (or the key that minted the token) for its key
 // scope, data:read (routeScopes).
 func (s *server) mountMCP(mux *http.ServeMux) {
-	h := mcp.NewHandler(mcp.Deps{DB: s.d.Pool, Store: s.d.Store, Webhooks: s.d.Webhooks})
+	h := mcp.NewHandler(mcp.Deps{DB: s.d.Pool, Store: s.d.Store, Webhooks: s.d.Webhooks, Twin: s.d.Twin})
 	mux.Handle("/mcp", auth.MiddlewareAny(s.lookup, auth.TenantKey, auth.UserRead)(h))
 }
 
