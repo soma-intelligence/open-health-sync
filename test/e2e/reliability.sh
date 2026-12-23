@@ -14,9 +14,11 @@
 #   3. the server is started again and B's jobs are polled to the end. A job
 #      that was running at the kill is reclaimed after the queue's visibility
 #      timeout (10 minutes), so this step takes that long;
-#   4. B's per-type counts, sums and derived daily step counts equal A's and
-#      the values test/e2e/expect.go computes; no record is duplicated; no
-#      ETL job is left running, pending or parked; no failed record.
+#   4. B's samples (count, sum and a digest of every time and value, per type)
+#      and derived daily step counts, read through the API, equal A's; the
+#      counts and the step sums are the ones test/e2e/expect.go computes; no
+#      record is duplicated; no ETL job is left running, pending or parked; no
+#      failed record.
 #
 # Usage: test/e2e/reliability.sh          (tears the stack down on exit)
 #        KEEP=1 test/e2e/reliability.sh   (leaves it running)
@@ -54,14 +56,18 @@ KEY=$(e2e_tenant_key reliability) || KEY=""
 [ -n "$KEY" ] || die "no API key printed"
 ok "stack up, tenant created"
 
-# counts USER: one line per quantity type with count and sum, then the
+# counts USER: one line per quantity type with count, sum and digest, then the
 # derived daily step counts.
 counts() {
-  psql_q "SELECT quantity_type || ' ' || count(*) || ' ' || round(sum(value)::numeric, 3)
-          FROM ohs_data.quantity_samples WHERE user_id = '$1' GROUP BY quantity_type ORDER BY quantity_type"
-  psql_q "SELECT 'daily ' || summary_date || ' ' || coalesce(step_count, -1)
-          FROM ohs_data.daily_summaries WHERE user_id = '$1' ORDER BY summary_date"
+  local t v
+  for t in heart_rate step_count; do
+    v=$(e2e_series "$KEY" "$1" "$t") || return 1
+    echo "$t $v"
+  done
+  e2e_collect "$KEY" "$1" "/daily?view=all" '"daily \(.date) \(.step_count)"'
 }
+# crash_figure LINE FIELD: one figure of the crash run's counts.
+crash_figure() { awk -v line="$1" -v field="$2" '$1 == line { print $field }' <<<"$CRASH"; }
 # progress USER: "<rows landed> <jobs running> <jobs unfinished> <jobs done>".
 progress() {
   psql_q "SELECT (SELECT count(*) FROM ohs_data.quantity_samples WHERE user_id = '$1')
@@ -79,7 +85,7 @@ e2e_upload_dir "$TA" "$VOLUME" "$DAY" rel || die "upload A"
 e2e_wait_processed "$KEY" "$A" "$TIMEOUT" || die "clean run did not finish"
 CLEAN_S=$(($(date +%s) - t))
 ok "clean run: upload and processing in $CLEAN_S s"
-CLEAN=$(counts "$A")
+CLEAN=$(counts "$A") || die "read user A back"
 printf '%s\n' "$CLEAN" | sed 's/^/    /'
 
 step "2. crash run (user B): kill -9 while processing"
@@ -127,15 +133,16 @@ RECOVER_S=$(($(date +%s) - T_KILL))
 ok "recovered: every job of B finished $RECOVER_S s after the kill"
 
 step "4. compare"
-CRASH=$(counts "$B")
+CRASH=$(counts "$B") || die "read user B back"
 if [ "$CRASH" = "$CLEAN" ]; then
-  ok "crash run equals clean run ($(wc -l <<<"$CLEAN" | tr -d ' ') lines of counts, sums and daily steps)"
+  ok "crash run equals clean run ($(wc -l <<<"$CLEAN" | tr -d ' ') lines of counts, sums, digests and daily steps)"
 else
   fail "crash run differs from clean run"; diff <(echo "$CLEAN") <(echo "$CRASH") | sed 's/^/    /' || true
 fi
-check "heart rate rows (B)" "$(psql_q "SELECT count(*) FROM ohs_data.quantity_samples WHERE user_id = '$B' AND quantity_type = 'heart_rate'")" "$HR_COUNT"
-check "step rows (B)" "$(psql_q "SELECT count(*) FROM ohs_data.quantity_samples WHERE user_id = '$B' AND quantity_type = 'step_count'")" "$STEP_COUNT"
-check "step sum (B)" "$(psql_q "SELECT round(sum(value)::numeric, 3) FROM ohs_data.quantity_samples WHERE user_id = '$B' AND quantity_type = 'step_count'")" "$STEP_SUM"
+check "heart rate samples (B)" "$(crash_figure heart_rate 2)" "$HR_COUNT"
+check "step samples (B)" "$(crash_figure step_count 2)" "$STEP_COUNT"
+check "step sum (B)" "$(crash_figure step_count 3)" "$STEP_SUM"
+check "daily steps added up (B)" "$(crash_figure daily 3 | awk '{ s += $1 } END { printf "%.3f", s }')" "$STEP_SUM"
 check "duplicate content hashes (B)" "$(psql_q "SELECT count(*) - count(DISTINCT content_hash) FROM ohs_data.quantity_samples WHERE user_id = '$B'")" 0
 check "etl jobs running" "$(psql_q "SELECT count(*) FROM ohs_sync.etl_jobs WHERE status = 'running'")" 0
 check "etl jobs pending" "$(psql_q "SELECT count(*) FROM ohs_sync.etl_jobs WHERE status = 'pending'")" 0

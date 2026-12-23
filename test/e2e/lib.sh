@@ -233,6 +233,18 @@ e2e_sum() {
   awk '{s += $1} END {printf "%.3f\n", s}' <<<"$v"
 }
 
+# e2e_series KEY USER TYPE: "<count> <sum> <digest>" of every stored sample of
+# TYPE, as the API gives it back. SQL cannot answer this: the vault seals the
+# values, so their columns are NULL in the database. Fails without a sample and
+# on a sample without a value, so two empty reads never compare as equal.
+e2e_series() {
+  local v
+  v=$(e2e_collect "$1" "$2" "/samples?type=$3&view=all" '"\(.start_date) \(.value)"') || return 1
+  awk '$2 !~ /^-?[0-9]+(\.[0-9]+)?$/ { bad = 1 } END { exit bad }' <<<"$v" ||
+    { echo "$3: no sample, or a sample without a value" >&2; return 1; }
+  echo "$(awk '{ s += $2 } END { printf "%d %.3f", NR, s }' <<<"$v") $(sort <<<"$v" | sha256sum | cut -d' ' -f1)"
+}
+
 # is_number V: an optional minus, digits, optional decimals.
 is_number() { [[ "$1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; }
 

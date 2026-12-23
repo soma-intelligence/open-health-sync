@@ -58,6 +58,20 @@ expect "kill waits when every row landed but jobs remain" pass decides 100 100 1
 expect "api fails when no server answers" fail api GET /healthz none
 expect "e2e_count fails when no server answers" fail e2e_count k u /sleep
 
+# e2e_series against a canned answer of the API (SERIES, one sample a line).
+series() { # WANT [SERIES]: the output, or "fail"
+  local got
+  got=$(
+    e2e_collect() { [ -z "$SERIES" ] || printf '%s\n' "$SERIES"; }
+    e2e_series k u step_count 2>/dev/null | cut -d' ' -f1,2
+  ) || got=fail
+  [ "$got" = "$1" ]
+}
+SERIES=$'2026-02-01T00:00:00Z 3\n2026-02-01T00:00:01Z 4.5' expect "e2e_series counts and sums" pass series "2 7.500"
+SERIES="" expect "e2e_series fails without a sample" pass series fail
+SERIES=$'2026-02-01T00:00:00Z 3\n2026-02-01T00:00:01Z null' expect "e2e_series fails on a sample without a value" pass series fail
+expect "e2e_series fails when no server answers" fail e2e_series k u step_count
+
 expect "build flags of deploy/Dockerfile match the host fallback" pass \
   e2e_build_flags_match "$E2E_ROOT/deploy/Dockerfile"
 sed 's/-trimpath/-trimpath -race/' "$E2E_ROOT/deploy/Dockerfile" >"$E2E_WORK/Dockerfile.drift"
