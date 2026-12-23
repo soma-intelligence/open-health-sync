@@ -7,6 +7,12 @@ release may change the API, the configuration or the database schema.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+A digital twin forecasts a user's own figures from their own history: daily figures for 14 days and glucose for two
+hours, computed on your server by two small neural models. It is off until you set `OHS_TWIN=true`. No migration and no
+change to the existing routes: see the [release notes](docs/release-notes/v0.5.0.md).
+
 ### Added
 
 - Digital twin ([twin.md](docs/twin.md)), off by default (`OHS_TWIN=true`): forecasts of a user's own figures from
@@ -1665,7 +1671,8 @@ First public release, an early preview. See the
   `ghcr.io/soma-intelligence/open-health-sync`, and static binaries for Linux and macOS on
   amd64 and arm64 with SHA-256 checksums.
 
-[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.1.0...v0.2.0

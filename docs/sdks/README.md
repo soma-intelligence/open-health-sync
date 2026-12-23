@@ -20,7 +20,7 @@ says how). Package names and coordinates are set when the first version is publi
 |---|---|---|
 | These four SDKs | 0.1.0 | No: not on Maven Central, Swift Package Index, npm or pub.dev. The Swift package has no version of its own, since Swift packages take theirs from a git tag |
 | [Server SDKs](../server-sdks.md) (TypeScript, Python), generated from the OpenAPI file | 1.0.0 | No: not on npm or PyPI |
-| The server | 0.4.0 | Yes: binaries on the [releases page](https://github.com/soma-intelligence/open-health-sync/releases) and a container image |
+| The server | 0.5.0 | Yes: binaries on the [releases page](https://github.com/soma-intelligence/open-health-sync/releases) and a container image |
 
 **Licence: AGPL-3.0-only**, like the server ([LICENSE](../../LICENSE)).
 
@@ -143,7 +143,7 @@ upload, poll `getCoverage` until `pendingJobs` is 0 to know every part has been 
 
 ## Versioning
 
-The four SDKs are at 0.1.0 and the server at 0.4.0: the numbers are separate and do not follow
+The four SDKs are at 0.1.0 and the server at 0.5.0: the numbers are separate and do not follow
 each other. No SDK release has been tagged or published yet, so the SDK you install is the one in
 the commit you check out; CI runs each SDK's tests and quickstart against a server built from the
 same commit. While the SDKs are 0.x, a minor release may change a signature.

@@ -110,9 +110,9 @@ any more (`warn  settings: stored values no release setting reads any more: OHS_
 ## Images and architectures
 
 Each release publishes `ghcr.io/soma-intelligence/open-health-sync` for `linux/amd64` and
-`linux/arm64`, tagged with the version (`0.4.0`) and `edge` (the newest final release, never a pre-release such as `0.4.0-rc.1`).
+`linux/arm64`, tagged with the version (`0.5.0`) and `edge` (the newest final release, never a pre-release such as `0.5.0-rc.1`).
 There is no `latest` tag while the version is 0.x: pin a version. The compose file
-uses `${OHS_VERSION:-0.4.0}`; set `OHS_VERSION` to move to another release.
+uses `${OHS_VERSION:-0.5.0}`; set `OHS_VERSION` to move to another release.
 Release binaries for Linux and macOS (amd64, arm64) and their `checksums.txt` are
 attached to each [GitHub release](https://github.com/soma-intelligence/open-health-sync/releases).
 Releases after 0.1.0 sign the image digest and `checksums.txt` with Sigstore cosign (keyless);
@@ -236,7 +236,7 @@ and apply when each process next starts. **Bootstrap** settings are only read fr
 | `OHS_CONSOLE` | `false` | `true` serves the [admin console](console.md) on `/console`, where you run the pipeline and turn providers on; `read-only` serves it without any action. It asks for a tenant API key and calls the API with it; off, the route is not mounted (404). The actions and `read-only` are 0.2.0 and later: 0.1.0 serves the read-only console |
 | `OHS_SETUP_TOKEN` | none | 16 characters or more (`openssl rand -hex 32`). Turns on the browser [first-run setup](setup.md): with `OHS_CONSOLE` on, `/console/setup` creates the first tenant and shows its API key once, for whoever types this token, while the instance has no tenant. Unset, `/v1/setup` is not mounted. 0.2.0 and later |
 | `OHS_SETUP_TOKEN_FILE` | none | Path of a file holding the setup token, used instead of `OHS_SETUP_TOKEN` (not both). Created with a random token (64 hex characters, mode 0600) when it does not exist. 0.2.0 and later |
-| `OHS_TWIN` | `false` | `true` serves the [digital twin](twin.md): forecasts of a user's own figures on `/v1/users/{id}/twin` and as MCP tools. Computed on request, never stored; off, the routes answer 404 |
+| `OHS_TWIN` | `false` | `true` serves the [digital twin](twin.md): forecasts of a user's own figures on `/v1/users/{id}/twin` and as MCP tools. Computed on request, never stored; off, the routes answer 404. 0.5.0 and later |
 | `OHS_METRICS` | `true` | Serve Prometheus metrics on `/metrics` (see [Metrics](self-hosting.md#metrics)) |
 | `OHS_METRICS_TOKEN` | none | Bearer token a scrape of `/metrics` presents, 16 characters or more (`openssl rand -hex 32`). Without it the API listener refuses every scrape |
 | `OHS_METRICS_LISTEN` | none | Serve `/metrics` on this address instead of the API listener, for example `127.0.0.1:9464`; the token is then asked for only when set |
@@ -446,7 +446,7 @@ Releases are 0.x: any of them may change the API, the configuration or the schem
 the new version in `.env` and recreate the container:
 
 ```sh
-# .env: OHS_VERSION=0.4.0
+# .env: OHS_VERSION=0.5.0
 docker compose --env-file .env -f deploy/docker-compose.yml pull ohs
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait
 docker compose --env-file .env -f deploy/docker-compose.yml exec ohs /ohs version
