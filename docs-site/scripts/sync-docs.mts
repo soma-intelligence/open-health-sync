@@ -246,6 +246,21 @@ const sources: Record<string, Target[]> = {
       description: "Cycles derived at read time from the recorded menstrual flow, and the rules they follow.",
     },
   ],
+  "docs/twin.md": [
+    {
+      page: "(guides)/guides/twin",
+      title: "Digital twin",
+      description:
+        "Forecasts of a person's own figures from their own history, with intervals and a measured accuracy.",
+    },
+  ],
+  "docs/twin/report.md": [
+    {
+      page: "(guides)/guides/twin-accuracy",
+      title: "Accuracy of the digital twin",
+      description: "How the models did on people they never saw, by figure and distance, failures included.",
+    },
+  ],
   "docs/time-tags.md": [
     {
       page: "(guides)/guides/time-tags",

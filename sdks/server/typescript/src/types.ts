@@ -1512,6 +1512,113 @@ export interface SampleStatsBucket {
   max: number;
 }
 
+/** A forecast value, in the figure's unit. */
+export interface TwinInterval {
+  median: number;
+  /** The value is between low_50 and high_50 in 50% of cases. */
+  low_50: number;
+  high_50: number;
+  /** The value is between low_90 and high_90 in 90% of cases. */
+  low_90: number;
+  high_90: number;
+}
+
+export interface TwinLeftOut {
+  metric: string;
+  /**
+   * `not_enough_data`: fewer than 7 of the last 56 days hold the figure, or too few
+   * readings in the last six hours. `not_accurate_enough`: the model missed a gate on the
+   * people it was tested on. `stale`: the last reading is two hours old or more.
+   * `insulin`: the user has insulin records, or a prescription for insulin. `too_late`: the planned meal (metric
+   * `meal_scenario`) comes after the end of the forecast.
+   */
+  reason: "not_enough_data" | "not_accurate_enough" | "stale" | "insulin" | "too_late";
+}
+
+export interface TwinDaily {
+  /** Version of the model. */
+  model: string;
+  /** Time zone of the days. */
+  tz: string;
+  /** The last day read: yesterday in tz. */
+  last_day: string;
+  metrics: TwinDailyMetric[];
+  left_out: TwinLeftOut[];
+}
+
+export interface TwinDailyMetric {
+  metric: string;
+  unit: string;
+  /** How many of the last 56 days hold the figure. */
+  days_seen: number;
+  /** The 14 days after last_day. */
+  days: TwinDailyMetricDay[];
+}
+
+export interface TwinDailyMetricDay {
+  median: number;
+  /** The value is between low_50 and high_50 in 50% of cases. */
+  low_50: number;
+  high_50: number;
+  /** The value is between low_90 and high_90 in 90% of cases. */
+  low_90: number;
+  high_90: number;
+  date: string;
+}
+
+export interface TwinStep {
+  median: number;
+  /** The value is between low_50 and high_50 in 50% of cases. */
+  low_50: number;
+  high_50: number;
+  /** The value is between low_90 and high_90 in 90% of cases. */
+  low_90: number;
+  high_90: number;
+  at: string;
+}
+
+export interface TwinGlucose {
+  /** Version of the model. */
+  model: string;
+  metric: string;
+  unit: string;
+  /** The reading the forecast starts from. */
+  last_reading: string | null;
+  /** The 24 five minute steps after last_reading, or none. */
+  steps: TwinStep[];
+  /** The forecast with the planned meal eaten; null without `meal_carbs`. */
+  meal: TwinGlucoseMeal | null;
+  left_out: TwinLeftOut[];
+}
+
+/** The forecast with the planned meal eaten; null without `meal_carbs`. */
+export interface TwinGlucoseMeal {
+  at: string;
+  carbs_g: number;
+  /** The same steps, with the meal. */
+  steps: TwinStep[];
+}
+
+export interface TwinScore {
+  metric: string;
+  unit: string;
+  /** How far ahead, an ISO 8601 duration. */
+  ahead: string;
+  /** How many forecasts were compared. */
+  forecasts: number;
+  /** Mean absolute error of the median. */
+  mean_error: number;
+  /** Mean absolute error of repeating the last known value. */
+  last_value_error: number;
+  /** Share of values inside the 90% interval, 0 to 1. */
+  within_90: number;
+}
+
+export interface TwinAccuracy {
+  daily: TwinScore[];
+  glucose: TwinScore[];
+}
+
 export interface SamplePage {
   data: Sample[];
   /** Null on the last page. */

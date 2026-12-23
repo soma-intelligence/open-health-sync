@@ -451,6 +451,7 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			// The one live settings of the process, and the routes that edit them.
 			Settings: live,
 			Metrics:  cfg.Metrics,
+			Twin:     cfg.Twin,
 			Console:  cfg.Console,
 			// read-only hides the console's write actions.
 			ConsoleReadOnly: cfg.ConsoleReadOnly,

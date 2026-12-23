@@ -125,6 +125,9 @@ import type {
   TestWebhookRequest,
   TimeTag,
   TimeTagPage,
+  TwinAccuracy,
+  TwinDaily,
+  TwinGlucose,
   UpdateAdminSettingsResponse,
   UpdateTimeTagRequest,
   UpdateUserRequest,
@@ -370,6 +373,28 @@ export interface SampleStatsParams {
    * every stored record of every source.
    */
   view?: "merged" | "all";
+}
+
+/** Query and header parameters of {@link OpenHealthSync.getTwinDaily}. */
+export interface GetTwinDailyParams {
+  /** IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+  tz?: string;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.getTwinGlucose}. */
+export interface GetTwinGlucoseParams {
+  /** IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+  tz?: string;
+  /** Grams of carbohydrates of a meal to come. */
+  mealCarbs?: number;
+  /** Minutes from now until that meal. Needs `meal_carbs`. */
+  mealIn?: number;
+}
+
+/** Query and header parameters of {@link OpenHealthSync.getTwinAccuracy}. */
+export interface GetTwinAccuracyParams {
+  /** IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+  tz?: string;
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listCategorySamples}. */
@@ -1940,6 +1965,96 @@ export class OpenHealthSync {
         tz: params.tz,
         provider: params.provider,
         view: params.view,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * Forecast of the daily figures for today and the next 13 days.
+   *
+   * `GET /v1/users/{id}/twin/daily`
+   *
+   * What the user's own history says comes next: a median and the intervals that hold the
+   * value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
+   * forecast reads up to a year of days that ended yesterday, in the merged view, and is
+   * computed for this request: it is never stored, and it is not a sample. `left_out` names
+   * every other figure and why it has no forecast. An estimate from wellness data, not a
+   * measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
+   * method and docs/twin/report.md for the measured accuracy.
+   */
+  getTwinDaily(
+    userId: string,
+    params: GetTwinDailyParams = {},
+    options?: RequestOptions,
+  ): Promise<TwinDaily> {
+    return this.#request<TwinDaily>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/twin/daily`,
+      query: {
+        tz: params.tz,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * Forecast of blood glucose for the next two hours.
+   *
+   * `GET /v1/users/{id}/twin/glucose`
+   *
+   * Glucose every five minutes for the two hours after the user's last CGM reading, from up to
+   * 14 days of readings and logged meals. Not for treatment decisions, and not for anyone who
+   * takes insulin: nobody in the training data does, so a user with insulin records gets no
+   * forecast (`left_out`, reason `insulin`), and the server cannot know of insulin nobody
+   * recorded. Computed for this request and never stored. Served when `OHS_TWIN` is on. See
+   * docs/twin.md.
+   *
+   * With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
+   * minutes from now: how the glucose of the people in the training data moved after such a
+   * meal, not this user's own response. Never a basis for a dose.
+   */
+  getTwinGlucose(
+    userId: string,
+    params: GetTwinGlucoseParams = {},
+    options?: RequestOptions,
+  ): Promise<TwinGlucose> {
+    return this.#request<TwinGlucose>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/twin/glucose`,
+      query: {
+        tz: params.tz,
+        meal_carbs: params.mealCarbs,
+        meal_in: params.mealIn,
+      },
+      expect: "json",
+      options,
+    });
+  }
+
+  /**
+   * How far past forecasts were from what this user's devices recorded.
+   *
+   * `GET /v1/users/{id}/twin/accuracy`
+   *
+   * Makes the forecasts the user would have had on each of the last 60 days, and every two hours
+   * of the last 7 days for glucose, each from what was recorded before it, and compares them with
+   * what came after. `last_value_error` is the error of repeating the last known value: a
+   * forecast is worth showing where `mean_error` is the smaller of the two. Served when
+   * `OHS_TWIN` is on.
+   */
+  getTwinAccuracy(
+    userId: string,
+    params: GetTwinAccuracyParams = {},
+    options?: RequestOptions,
+  ): Promise<TwinAccuracy> {
+    return this.#request<TwinAccuracy>({
+      method: "GET",
+      path: `/v1/users/${encode(userId)}/twin/accuracy`,
+      query: {
+        tz: params.tz,
       },
       expect: "json",
       options,

@@ -34,6 +34,8 @@ type Deps struct {
 	Store *tenant.Store
 	// Webhooks serves list_webhooks; nil leaves the tool out.
 	Webhooks *webhook.Store
+	// Twin adds the digital twin's tools (OHS_TWIN).
+	Twin bool
 }
 
 // NewHandler returns the Streamable HTTP MCP handler. Mount it behind

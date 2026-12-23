@@ -141,6 +141,8 @@ gives it back in one clean format, through one API.
 - A read-only [MCP server](docs/mcp.md) over stdio (`ohs mcp`) or Streamable HTTP (`/mcp`), with
   tools such as `get_daily`, `get_sleep` and `get_samples`.
 - [Share links](docs/share-links.md) a person can send to their clinician.
+- A [digital twin](docs/twin.md) that forecasts a person's own figures with honest intervals, from neural
+  networks that run on your server, with its [measured accuracy](docs/twin/report.md).
 
 **Operate**
 

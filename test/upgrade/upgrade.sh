@@ -15,13 +15,19 @@
 #      new binary wrote anything: the old binary serves the same reads again,
 #      then up again with the new binary
 #   6. `ohs up`: /readyz, the same API key and upload token, the same reads
-#      return the same data (the rows are still stored clear), the endpoints
-#      added since answer, a new user's upload is processed
+#      return the same data, the endpoints added since answer, a new user's
+#      upload is processed
 #   7. `ohs vault seal`, with the server running: `ohs vault status` goes from
 #      "still stored clear" to nothing, the reads return the same data, and
-#      neither the database nor the raw store holds a clear health value
-#   8. a down migration below the vault schema is now refused (it would drop
-#      the sealed values); the schema is put back and the server serves again
+#      neither the database nor the raw store holds a clear health value. From
+#      a release that already seals (0.4.0 on), nothing is clear to begin with
+#      and the seal finds nothing to do
+#   8. from a release without the vault: a down migration below its schema is
+#      now refused (it would drop the sealed values); the schema is put back
+#      and the server serves again
+#
+# CI runs it from the last release and from v0.3.0, the last one that stored
+# health data in clear.
 #
 # The binaries run on the host (no image build); only Postgres runs in Docker.
 #
@@ -225,6 +231,10 @@ ok "built in $(($(date +%s) - t)) s: $(ohs "$OLD_BIN" version) -> $(ohs "$NEW_BI
 OLD_MIGRATION=$(find "$OLD_DIR/internal/db/migrations" -name '*.up.sql' -exec basename {} \; | sort | tail -n 1 | sed 's/_.*//; s/^0*//')
 NEW_MIGRATION=$(find internal/db/migrations -name '*.up.sql' -exec basename {} \; | sort | tail -n 1 | sed 's/_.*//; s/^0*//')
 say "schema versions: $FROM $OLD_MIGRATION, this checkout $NEW_MIGRATION"
+VAULT_MIGRATION=$(find internal/db/migrations -name '*_vault.up.sql' -exec basename {} \; | sed 's/_.*//; s/^0*//')
+# From 0.4.0 a release has the vault: what it wrote is sealed already.
+OLD_SEALS=0
+[ "$OLD_MIGRATION" -lt "$VAULT_MIGRATION" ] || OLD_SEALS=1
 FIXTURE="$OLD_DIR/connectors/applehealth/testdata/e2e"
 [ -d "$FIXTURE" ] || die "$FROM has no Apple Health fixture at connectors/applehealth/testdata/e2e"
 EXPECT=$(cd "$OLD_DIR" && go run ./test/e2e/expect.go "$FIXTURE") || die "expect.go of $FROM"
@@ -272,7 +282,11 @@ ok "$FROM stopped; $(wc -l <"$E2E_WORK/tables-before.txt" | tr -d ' ') tables re
 step "4. this checkout: migrate up on $FROM's data"
 t=$(date +%s)
 ohs "$NEW_BIN" migrate up >/dev/null || die "migrate up from $FROM failed: $(schema_version "$NEW_BIN" || true)"
-ok "migrations $((OLD_MIGRATION + 1))..$NEW_MIGRATION applied in $(($(date +%s) - t)) s"
+if [ "$OLD_MIGRATION" = "$NEW_MIGRATION" ]; then
+  ok "no migration since $FROM"
+else
+  ok "migrations $((OLD_MIGRATION + 1))..$NEW_MIGRATION applied in $(($(date +%s) - t)) s"
+fi
 check "schema version" "$(schema_version "$NEW_BIN")" "$NEW_MIGRATION"
 table_counts >"$E2E_WORK/tables-after.txt" || die "table counts"
 # Every table the old release had keeps its row count. Code catalogs
@@ -371,18 +385,25 @@ raw_clear() {
 }
 
 step "7. ohs vault seal on $FROM's data, with the server running"
-if out=$(ohs "$NEW_BIN" vault status --check 2>&1); then
-  fail "vault status --check passes before the seal: $out"
+if [ "$OLD_SEALS" = 1 ]; then
+  if out=$(ohs "$NEW_BIN" vault status --check 2>&1); then ok "vault status before the seal: $out"; else fail "$FROM left clear values: $out"; fi
+  check "health values $FROM left clear in the database" "$(stored_clear)" 0
+  check "raw objects $FROM left unsealed in the store" "$(raw_clear)" 0
 else
-  grep -q 'still stored clear' <<<"$out" && ok "vault status: $(head -n 1 <<<"$out")" || fail "vault status: $out"
+  if out=$(ohs "$NEW_BIN" vault status --check 2>&1); then
+    fail "vault status --check passes before the seal: $out"
+  else
+    grep -q 'still stored clear' <<<"$out" && ok "vault status: $(head -n 1 <<<"$out")" || fail "vault status: $out"
+  fi
+  [ "$(raw_clear)" -gt 0 ] && ok "$(raw_clear) raw objects of $FROM are plain gzip" || fail "no plain raw object before the seal"
 fi
-[ "$(raw_clear)" -gt 0 ] && ok "$(raw_clear) raw objects of $FROM are plain gzip" || fail "no plain raw object before the seal"
 ohs "$NEW_BIN" doctor >"$E2E_WORK/doctor.txt" 2>&1 || true
 grep -q '^ok    vault key provider (local)' "$E2E_WORK/doctor.txt" && ok "doctor: the key provider opens the tenant keys" ||
   fail "doctor: $(grep -i vault "$E2E_WORK/doctor.txt" || true)"
 grep -q 'vault root key is derived from OHS_ENCRYPTION_KEY' "$E2E_WORK/doctor.txt" && ok "doctor warns that the root key is derived" ||
   fail "doctor does not warn about the derived root key"
-grep -q 'are still stored clear: run `ohs vault seal`' "$E2E_WORK/doctor.txt" && ok "doctor names what is left to seal" ||
+if [ "$OLD_SEALS" = 1 ]; then doctor_vault='^ok    vault (nothing is stored clear)'; else doctor_vault='are still stored clear: run `ohs vault seal`'; fi
+grep -q "$doctor_vault" "$E2E_WORK/doctor.txt" && ok "doctor says what is left to seal" ||
   fail "doctor: $(grep -i vault "$E2E_WORK/doctor.txt" || true)"
 t=$(date +%s)
 if out=$(ohs "$NEW_BIN" vault seal --batch 100 2>&1); then
@@ -412,8 +433,14 @@ snapshot "$E2E_WORK/restarted" "$KEY" "$USER_ID" || die "snapshot after the rest
 compare_reads "$E2E_WORK/before" "$E2E_WORK/restarted" "after seal and restart"
 stop || fail "the new server did not stop cleanly"
 
+# The down migrations to a release with the vault never pass below it.
+if [ "$OLD_SEALS" = 1 ]; then
+  say "step 8 left out: $FROM has the vault schema"
+  e2e_summary
+  exit
+fi
+
 step "8. the vault schema cannot be reverted once rows are sealed"
-VAULT_MIGRATION=$(find internal/db/migrations -name '*_vault.up.sql' -exec basename {} \; | sed 's/_.*//; s/^0*//')
 if go run ./test/upgrade/migrateto internal/db/migrations "${DB_URL%%&pool_max_conns=*}" "$OLD_MIGRATION" >"$E2E_WORK/down.txt" 2>&1; then
   fail "the down migrations passed over sealed rows: their values are gone"
 else

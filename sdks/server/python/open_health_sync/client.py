@@ -136,6 +136,9 @@ from .models import (
     TestWebhookRequest,
     TimeTag,
     TimeTagPage,
+    TwinAccuracy,
+    TwinDaily,
+    TwinGlucose,
     UpdateAdminSettingsResponse,
     UpdateTimeTagRequest,
     UpdateUserRequest,
@@ -1252,6 +1255,90 @@ class OpenHealthSync:
                 "tz": tz,
                 "provider": provider,
                 "view": view,
+            },
+        )
+
+    def get_twin_daily(self, user_id: str, *, tz: Optional[str] = None) -> TwinDaily:
+        """Forecast of the daily figures for today and the next 13 days.
+
+        ``GET /v1/users/{id}/twin/daily``
+
+        What the user's own history says comes next: a median and the intervals that hold the
+        value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
+        forecast reads up to a year of days that ended yesterday, in the merged view, and is
+        computed for this request: it is never stored, and it is not a sample. `left_out` names
+        every other figure and why it has no forecast. An estimate from wellness data, not a
+        measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
+        method and docs/twin/report.md for the measured accuracy.
+
+        Args:
+            tz: IANA time zone of the days. Default the user's own (`timezone`), else UTC.
+        """
+        return self._request(
+            "GET",
+            f"/v1/users/{_path(user_id)}/twin/daily",
+            query={
+                "tz": tz,
+            },
+        )
+
+    def get_twin_glucose(
+        self,
+        user_id: str,
+        *,
+        tz: Optional[str] = None,
+        meal_carbs: Optional[float] = None,
+        meal_in: Optional[int] = None,
+    ) -> TwinGlucose:
+        """Forecast of blood glucose for the next two hours.
+
+        ``GET /v1/users/{id}/twin/glucose``
+
+        Glucose every five minutes for the two hours after the user's last CGM reading, from up to
+        14 days of readings and logged meals. Not for treatment decisions, and not for anyone who
+        takes insulin: nobody in the training data does, so a user with insulin records gets no
+        forecast (`left_out`, reason `insulin`), and the server cannot know of insulin nobody
+        recorded. Computed for this request and never stored. Served when `OHS_TWIN` is on. See
+        docs/twin.md.
+
+        With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
+        minutes from now: how the glucose of the people in the training data moved after such a
+        meal, not this user's own response. Never a basis for a dose.
+
+        Args:
+            tz: IANA time zone of the days. Default the user's own (`timezone`), else UTC.
+            meal_carbs: Grams of carbohydrates of a meal to come.
+            meal_in: Minutes from now until that meal. Needs `meal_carbs`.
+        """
+        return self._request(
+            "GET",
+            f"/v1/users/{_path(user_id)}/twin/glucose",
+            query={
+                "tz": tz,
+                "meal_carbs": meal_carbs,
+                "meal_in": meal_in,
+            },
+        )
+
+    def get_twin_accuracy(self, user_id: str, *, tz: Optional[str] = None) -> TwinAccuracy:
+        """How far past forecasts were from what this user's devices recorded.
+
+        ``GET /v1/users/{id}/twin/accuracy``
+
+        Makes the forecasts the user would have had on each of the last 60 days, and every two hours
+        of the last 7 days for glucose, each from what was recorded before it, and compares them with
+        what came after. `last_value_error` is the error of repeating the last known value: a
+        forecast is worth showing where `mean_error` is the smaller of the two. Served when
+        `OHS_TWIN` is on.
+
+        Args:
+            tz: IANA time zone of the days. Default the user's own (`timezone`), else UTC.
+        """
+        return self._request(
+            "GET",
+            f"/v1/users/{_path(user_id)}/twin/accuracy",
+            query={
+                "tz": tz,
             },
         )
 

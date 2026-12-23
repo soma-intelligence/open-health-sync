@@ -33,6 +33,11 @@ type fakeAuth struct {
 
 func newFake(t *testing.T) *fakeAuth {
 	t.Helper()
+	return newFakeWith(t, mcp.Deps{})
+}
+
+func newFakeWith(t *testing.T, d mcp.Deps) *fakeAuth {
+	t.Helper()
 	tenantID, user := uuid.New(), uuid.New()
 	key, _, _ := auth.NewSecret(auth.PrefixSecretKey)
 	rd, _, _ := auth.NewSecret(auth.PrefixUserToken)
@@ -48,7 +53,7 @@ func newFake(t *testing.T) *fakeAuth {
 		}
 		return auth.Principal{}, auth.ErrUnauthenticated
 	}
-	h := auth.MiddlewareAny(lookup, auth.TenantKey, auth.UserRead)(mcp.NewHandler(mcp.Deps{}))
+	h := auth.MiddlewareAny(lookup, auth.TenantKey, auth.UserRead)(mcp.NewHandler(d))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return &fakeAuth{srv: srv, key: key, read: rd, upload: up, user: user}
@@ -110,6 +115,29 @@ func TestToolsList(t *testing.T) {
 		assert.Equal(t, []string{"get_category_samples", "get_coverage", "get_daily", "get_ecg_recordings", "get_hrv", "get_lab_results", "get_menstrual_cycles",
 			"get_nutrition", "get_rr_intervals", "get_sample_stats", "get_samples", "get_sleep", "get_tags", "get_workout_route", "get_workouts", "list_connections",
 			"list_quantity_types", "list_users"}, names)
+	}
+}
+
+// The twin's tools exist only where the twin is on (TestToolsList), and check
+// their arguments before any query.
+func TestTwinTools(t *testing.T) {
+	f := newFakeWith(t, mcp.Deps{Twin: true})
+	key := Connect(t, f.srv.URL, f.key)
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"get_twin_forecast", map[string]any{}, "user_id is required"},
+		{"get_twin_accuracy", map[string]any{}, "user_id is required"},
+		{"get_twin_forecast", map[string]any{"user_id": uuid.NewString(), "model": "labs"}, "model is daily or glucose"},
+		{"get_twin_forecast", map[string]any{"user_id": uuid.NewString(), "tz": "Mars"}, "IANA time zone"},
+		{"get_twin_forecast", map[string]any{"user_id": uuid.NewString(), "model": "glucose", "meal_carbs": 900}, "meal_carbs: 1 to 150"},
+		{"get_twin_forecast", map[string]any{"user_id": uuid.NewString(), "model": "glucose", "meal_carbs": 60, "meal_in": 500}, "meal_in: 0 to 120"},
+	} {
+		msg, isErr := call(t, key, c.tool, c.args)
+		assert.True(t, isErr)
+		assert.Contains(t, msg, c.want)
 	}
 }
 

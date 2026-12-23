@@ -31,6 +31,8 @@ type Config struct {
 	PreviousEncryptionKeys [][]byte
 	Roles                  map[string]bool // "api", "collect", "etl"
 	Metrics                bool
+	// Twin serves the digital twin's forecasts (OHS_TWIN, default false).
+	Twin bool
 	// Console serves the admin console at /console (OHS_CONSOLE true or
 	// read-only, default false). ConsoleReadOnly (read-only) hides its write
 	// actions.
@@ -556,6 +558,13 @@ func Load(env func(string) (string, bool), environ []string) (Config, error) {
 			return Config{}, err
 		}
 		c.Metrics = b
+	}
+	if v := get("OHS_TWIN", ""); v != "" {
+		b, err := boolValue("OHS_TWIN")(v)
+		if err != nil {
+			return Config{}, err
+		}
+		c.Twin = b
 	}
 	if c.MetricsToken = get("OHS_METRICS_TOKEN", ""); c.MetricsToken != "" {
 		if err := metricsToken(c.MetricsToken); err != nil {
