@@ -608,7 +608,11 @@ export. Then it migrates that database to the new code and checks that:
 - endpoints added since that release (freshness, webhooks, FHIR, Open mHealth, exports) answer
   for the old user, and a new upload is processed;
 - the down migrations bring the schema back to the old release's version, the old release serves
-  the same data again, and the new code migrates up once more.
+  the same data again, and the new code migrates up once more;
+- nothing the old release stored is left in clear after `ohs vault seal`, and the reads still
+  return the same data.
+
+It runs a second time from 0.3.0, the last release that stored health data in clear.
 
 It covers one data source (Apple Health uploads) and the bundled database, not your provider
 connections or a database tuned differently, so the backup above is still the safety net.

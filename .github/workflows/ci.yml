@@ -175,6 +175,9 @@ jobs:
           go-version: "1.26"
       - name: Upgrade from the last release with data in it
         run: make upgrade-test
+      # The last release that stored health data in clear: its rows are sealed by the upgrade.
+      - name: Upgrade from v0.3.0 with data in it
+        run: OHS_UPGRADE_FROM=v0.3.0 make upgrade-test
 
   backup:
     runs-on: ubuntu-latest
