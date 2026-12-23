@@ -293,7 +293,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		write(File("personal_info.json"))
 	case "daily_activity", "sleep", "daily_readiness", "daily_spo2", "workout", "heartrate",
-		"daily_sleep", "daily_stress", "session", "vO2_max":
+		"daily_sleep", "daily_stress", "session", "vO2_max", "daily_cardiovascular_age":
 		b, err := s.list(fixtureName(dataType), r.URL.Query())
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -360,7 +360,7 @@ func (s *Server) grant(form url.Values) (int, []byte) {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"token_type": "bearer", "access_token": at, "refresh_token": rt, "expires_in": exp,
-		"scope": "personal daily heartrate workout session spo2Daily",
+		"scope": "personal daily heartrate workout session spo2 heart_health",
 	})
 	return http.StatusOK, b
 }

@@ -61,14 +61,24 @@ The consent page asks for:
 | `heartrate` | the heart rate time series |
 | `workout` | workouts |
 | `session` | meditation, breathing and other guided sessions |
-| `spo2Daily` | daily SpO2 averages |
+| `spo2` | daily SpO2 averages |
+| `heart_health` | daily cardiovascular age |
 
 Oura lets the user untick scopes at consent. A data type whose scope was refused answers 403; it
 is skipped for that user with a warning in the log, and the other types are still pulled. A user
-who connected before the `session` or `spo2Daily` scope was requested gets no sessions or SpO2
-until they connect again (earlier versions asked for `spo2`, which is not an Oura scope). Oura's
-OpenAPI document does not say which scope daily stress and VO2 max need; `daily` is assumed. If
-your users get 403 on them, check the scopes your application may request.
+who connected before a scope was requested gets nothing of the data it opens until they connect
+again. That holds for `session` and for `heart_health` (the cardiovascular age). It may hold for
+SpO2 too: nobody has checked whether Oura still honours an old `spo2Daily` grant for it.
+
+Oura's OpenAPI document does not say which scope daily stress and VO2 max need; `daily` is
+assumed. If your users get 403 on them, check the scopes your application may request.
+
+Oura's document does not say which scope the cardiovascular age needs either; `heart_health` is
+assumed. The SpO2 scope has changed name: Oura's document 1.37 lists `spo2Daily`, and its
+document 1.44 lists `spo2` and `heart_health` and no longer lists `spo2Daily`. This connector asks
+for the names of document 1.44. Nobody has checked yet with a real Oura account which names the
+consent page takes. If the consent page refuses the request (an `invalid_scope` error), please
+report it.
 
 ## 4. Connect a user
 
@@ -109,7 +119,7 @@ application. Nothing is subscribed when a user connects.
    `{"challenge": "..."}` when the token matches:
 
    ```sh
-   for dt in sleep daily_sleep daily_activity daily_readiness daily_spo2 daily_stress workout session vo2_max; do
+   for dt in sleep daily_sleep daily_activity daily_readiness daily_spo2 daily_stress daily_cardiovascular_age workout session vo2_max; do
      for ev in create update delete; do
        curl -s -X POST https://api.ouraring.com/v2/webhook/subscription \
          -H "x-client-id: $OHS_OURA_CLIENT_ID" -H "x-client-secret: $OHS_OURA_CLIENT_SECRET" \
@@ -173,6 +183,7 @@ secret, please report it.
 | Sleep | a sleep session per sleep period (nights, naps, rest), with its stages from the 5 minute hypnogram (`deep`, `light`, `rem`, `awake`), average HRV, lowest heart rate (as resting heart rate) and average breathing rate. The main sleep of a day also gives `resting_heart_rate` and `respiratory_rate` samples |
 | Daily readiness | `readiness_score` (0 to 100), `readiness_hrv_balance` (the HRV balance contributor, an index, not milliseconds), `body_temperature_deviation` (degrees Celsius); the other contributors in metadata |
 | Daily SpO2 | `oxygen_saturation`, the night's average in percent, and `breathing_disturbance_index` (unit `count/h`), Oura's breathing disturbance index, stored in events per hour. Each is stored when the day has it, and an index of 0 is stored. The index also stays in the metadata of the SpO2 sample. The index is Oura's own figure: it is not the same measure as another vendor's breathing figure, and the two must not be compared. It is filed under the `respiratory` consent category. It is a reading for your own trends, not a medical measurement. Days stored before this release are filled in by the re-process recipe in [self-hosting.md](../self-hosting.md#operating-notes). |
+| Daily cardiovascular age | `vascular_age`, Oura's estimate of the age of your blood vessels, in whole years, per day. The pulse wave velocity (`pulse_wave_velocity_m_s`, in m/s) and the algorithm version (`algorithm_version`, `v1` or `v2`) are in metadata. A day Oura could not estimate stores nothing. A UTC day, as the document has no time. It is a reading for your own trends, not a medical measurement. A new connection pulls the last 90 days of it, like the other types. |
 | Heart rate | `heart_rate` samples, with what the ring was doing (`awake`, `rest`, `sleep`, `workout`...) in metadata. Oura sends readings in UTC, so they carry no time zone and are filed under their UTC day |
 | Workouts | workouts, with the activity in the canonical vocabulary (`other` when there is no match; Oura's own name in metadata) |
 | Daily sleep | `sleep_score` (Oura's 0 to 100 daily sleep score) per local day; the contributors in metadata. It is a daily figure, not written into a sleep session |
@@ -200,7 +211,7 @@ Notes:
 
 ## Updates and deletes
 
-- **Daily documents** (activity, sleep score, readiness, SpO2, stress, VO2 max) change while the
+- **Daily documents** (activity, sleep score, readiness, SpO2, stress, VO2 max, cardiovascular age) change while the
   day is open and after a late ring sync. Their samples are replaceable: the newest value replaces the stored one.
 - **Sleep periods and workouts** are identified by their Oura id and start, and are
   replaceable. A re-sent copy is not stored twice: a corrected copy replaces the stored figures

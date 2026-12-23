@@ -29,12 +29,12 @@ import (
 // testdata/responses.schema.json holds the structure (types, required
 // fields, enums, nullability) of the responses this connector reads, the
 // OAuth scopes and the webhook data types, derived from Oura's OpenAPI
-// document (openapi-1.37). Oura publishes that document without a licence, so
+// document (openapi-1.44). Oura publishes that document without a licence, so
 // only this derived structure is kept here. To check against a newer one,
-// download it (https://api.ouraring.com/v2/static/json/openapi-<version>.json)
+// download it (https://cloud.ouraring.com/v2/static/json/openapi-<version>.json)
 // and run
 //
-//	go test ./connectors/oura/ -run TestContract -oura-openapi=/path/to/openapi.json -oura-openapi-version=openapi-1.38
+//	go test ./connectors/oura/ -run TestContract -oura-openapi=/path/to/openapi.json -oura-openapi-version=openapi-1.45
 //
 // which rewrites the derived file before the checks run; review its diff.
 

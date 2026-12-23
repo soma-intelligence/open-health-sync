@@ -69,6 +69,11 @@ are stored and served, large reads and imports are many times faster, and the co
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
+- Oura: the daily cardiovascular age (`vascular_age`, in years) is pulled, with the pulse wave velocity
+  (`pulse_wave_velocity_m_s`) and the algorithm version in metadata ([oura.md](docs/connectors/oura.md)). The consent now asks for the scopes `spo2`
+  and `heart_health` instead of `spo2Daily`, the names of Oura's OpenAPI document 1.44. People connected before
+  must connect again to give the cardiovascular age scope, and nothing changes for that figure until they do. They
+  may need to connect again for SpO2 too: nobody has checked whether Oura still honours an old `spo2Daily` grant.
 - Lab results know 90 analytes ([labs.md](docs/labs.md#unit-normalization)): a catalog of keys, display names,
   LOINC codes and canonical units. Each lab result gains `analyte` and `analyte_name` (null for a code outside the
   catalog and for a source's own code), also in the `labs` CSV and Parquet exports and in the SDKs. Results stored

@@ -105,7 +105,7 @@ type renderer struct {
 // Lines renders tl as the documents the connector stores, one per line.
 func Lines(tl *synth.Timeline) []synth.Line {
 	g := &renderer{tl: tl, e: synth.NewEmitter(tl, Slug), r: synth.NewRand(tl.Opt.Seed, "oura")}
-	g.e.UnknownType = "daily_cardiovascular_age"
+	g.e.UnknownType = "daily_resilience"
 	for _, d := range tl.Days {
 		if d.Missing {
 			continue

@@ -471,6 +471,35 @@ func TestWorkoutActivity(t *testing.T) {
 	}
 }
 
+// --- daily_cardiovascular_age ---
+
+func TestMapDailyCardiovascularAge(t *testing.T) {
+	line := edit(t, fixture(t, DataTypeDailyCardiovascularAge, 0), map[string]any{"day": "2026-03-08", "vascular_age": 34})
+	res := mustMap(t, DataTypeDailyCardiovascularAge, line)
+	require.Len(t, res.QuantitySamples, 1)
+	assertCanonical(t, res.QuantitySamples)
+	s := res.QuantitySamples[0]
+	assert.Equal(t, "vascular_age", s.QuantityType)
+	assert.InDelta(t, 34.0, s.Value, 1e-9)
+	assert.Equal(t, "years", s.Unit)
+	assert.True(t, time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC).Equal(s.StartDate), "no timestamp: a UTC day")
+	assert.True(t, time.Date(2026, 3, 8, 23, 59, 59, 0, time.UTC).Equal(s.EndDate))
+	assert.True(t, s.Replaceable)
+	assert.Equal(t, "cva-0001", s.Metadata["oura_id"])
+	assert.InDelta(t, 7.2, s.Metadata["pulse_wave_velocity_m_s"], 1e-9, "stays in metadata, not a sample")
+	assert.Equal(t, "v2", s.Metadata["algorithm_version"])
+
+	// Without a velocity or a version, neither key is written.
+	bare := mustMap(t, DataTypeDailyCardiovascularAge, edit(t, line, map[string]any{"pulse_wave_velocity": nil, "version": nil}))
+	require.Len(t, bare.QuantitySamples, 1)
+	assert.NotContains(t, bare.QuantitySamples[0].Metadata, "pulse_wave_velocity_m_s")
+	assert.NotContains(t, bare.QuantitySamples[0].Metadata, "algorithm_version")
+
+	// Oura could not estimate the age: nothing is stored, even with a velocity.
+	assert.True(t, isEmpty(mustMap(t, DataTypeDailyCardiovascularAge, fixture(t, DataTypeDailyCardiovascularAge, 1))))
+	assert.True(t, isEmpty(mustMap(t, DataTypeDailyCardiovascularAge, edit(t, line, map[string]any{"vascular_age": nil}))))
+}
+
 // --- contract cases ---
 
 func TestMap_UnknownTypeIsEmpty(t *testing.T) {
