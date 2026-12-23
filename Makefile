@@ -29,7 +29,7 @@ test-race:
 # Rewrites internal/db/released_migrations.txt from the migrations on disk,
 # keeping its comment header. The release pull request runs it with the tag
 # to come, so the next cycle cannot add a migration below this release's:
-#   make released-migrations RELEASE_TAG=v0.4.0
+#   make released-migrations RELEASE_TAG=v0.5.0
 released-migrations:
 	@test -n "$(RELEASE_TAG)" || { echo "released-migrations: set RELEASE_TAG=vX.Y.Z" >&2; exit 2; }
 	@f=internal/db/released_migrations.txt; \
@@ -120,7 +120,7 @@ fhir-validate:
 	scripts/fhir-validate.sh
 
 # Checks to run before tagging a release, with the tag to come:
-#   make release-check RELEASE_TAG=v0.4.0
+#   make release-check RELEASE_TAG=v0.5.0
 # The tag's release notes, the compose default version and the list of
 # released migrations (make released-migrations), build, vet, unit
 # tests, the forbidden-terms guard (set OHS_TERMS_FILE or
