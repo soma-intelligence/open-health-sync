@@ -24,7 +24,7 @@ Then edit `.env`:
 OHS_PUBLIC_URL=https://health.example.org
 OHS_TRUSTED_PROXIES=172.16.0.0/12
 POSTGRES_PASSWORD=<a strong password>
-OHS_VERSION=0.5.0
+OHS_VERSION=0.6.0
 ```
 
 | Variable | Why |
