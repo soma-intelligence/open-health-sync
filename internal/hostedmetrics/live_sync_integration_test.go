@@ -24,6 +24,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/connectors/sandbox"
 	"github.com/soma-intelligence/open-health-sync/internal/audit"
 	"github.com/soma-intelligence/open-health-sync/internal/collect"
+	"github.com/soma-intelligence/open-health-sync/internal/config"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/crypto"
 	"github.com/soma-intelligence/open-health-sync/internal/db"
@@ -33,11 +34,13 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 	"github.com/soma-intelligence/open-health-sync/internal/webhook"
 )
 
 // source is a provider that both answers pulls and takes uploads. A line is a
-// record ({"n": 1}), a deletion ({"gone": "1"}) or something it cannot map.
+// record ({"n": 1}), a resource of a chart ({"chart": "1"}), a deletion
+// ({"gone": "1"}) or something it cannot map.
 type source struct {
 	slug string
 	// A pull gets lines, then during runs, then the pull ends with err.
@@ -78,6 +81,12 @@ func (s *source) ParseUpload(_ connector.UploadMeta, body io.Reader, _ connector
 func (s *source) Map(r connector.RawRecord) (model.MapResult, error) {
 	if id, ok := r.Fields["gone"].(string); ok {
 		return model.MapResult{Deletions: []model.Deletion{{ExternalID: id}}}, nil
+	}
+	if id, ok := r.Fields["chart"].(string); ok {
+		return model.MapResult{ClinicalRecords: []model.ClinicalRecord{{
+			TenantID: r.TenantID, UserID: r.UserID, Provider: r.Provider, ResourceType: "Condition", ExternalID: "Condition/" + id,
+			Category: model.CategoryClinical, Resource: []byte(`{"resourceType": "Condition"}`),
+		}}}, nil
 	}
 	n, ok := r.Fields["n"].(float64)
 	if !ok {
@@ -348,6 +357,7 @@ func TestLiveSync(t *testing.T) {
 	}{
 		{"a pull", testPull},
 		{"a push", testPush},
+		{"a pull of a chart", testChart},
 		{"what is no live sync", testNoLiveSync},
 		{"once for a project", testOnce},
 		{"two at the same time", testConcurrentSyncs},
@@ -368,6 +378,7 @@ func TestLiveSync(t *testing.T) {
 		{"a pause of every process", testLiveSyncPause},
 		{"the search is bounded and done once", testLiveSyncSearch},
 		{"history that is pruned", testPrunedHistory},
+		{"objects that are sealed later", testSealedObjects},
 		{"a tenant deletion that is given up", testGivenUpDeletion},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -413,6 +424,21 @@ func testPush(p *pipeline) {
 	require.Len(p, p.forwarded(), 2)
 	require.Equal(p, 1, p.acknowledge(got[0].ID))
 	require.Len(p, p.forwarded(), 1)
+}
+
+// A health system may return a chart and no measurement.
+func testChart(p *pipeline) {
+	id := p.tenant()
+	r := p.open(p.pool)
+	p.worker()
+	p.step(time.Minute)
+	p.pulled.lines = []string{`{"chart": "1"}`}
+	p.pull(id, p.user(id, ""), p.pulled)
+	at := p.now()
+	require.Zero(p, p.process())
+	got := p.published(r)
+	require.Len(p, got, 1)
+	require.Equal(p, eventRow{ID: got[0].ID, Tenant: id, Name: "first_live_sync", At: at}, got[0])
 }
 
 // None of these is a live sync, and each project still has its first one when
@@ -1069,6 +1095,46 @@ func testPrunedHistory(p *pipeline) {
 	require.ElementsMatch(p, []uuid.UUID{gaveUp, nothing}, []uuid.UUID{got[0].Tenant, got[1].Tenant})
 	require.Equal(p, []time.Time{at, at}, []time.Time{got[0].At, got[1].At})
 	require.Empty(p, p.lost())
+}
+
+// Sealing what an earlier version stored gives each object another key. The
+// project still has earlier data, or its event, and never a second one.
+func testSealedObjects(p *pipeline) {
+	provider, err := vault.OpenProvider(p.Context(), config.Vault{Provider: "local", RootKey: make([]byte, 32)})
+	require.NoError(p, err)
+	keys := vault.New(p.pool, provider, vault.Options{CanOpen: true})
+	seal := func(users ...uuid.UUID) {
+		report, err := vault.Seal(p.Context(), keys, p.pool, p.raw, vault.SealOptions{Rows: etl.Sealer{}, Users: users})
+		require.NoError(p, err)
+		require.EqualValues(p, len(users), report.RawObjects)
+	}
+	prior, pruned, synced := p.tenant(), p.tenant(), p.tenant()
+	priorUser, prunedUser, syncedUser := p.user(prior, ""), p.user(pruned, ""), p.user(synced, "")
+	p.push(prior, priorUser, p.pushed, "", `{"n": 1}`)
+	p.push(pruned, prunedUser, p.pushed, "", `{"n": 1}`)
+	require.Zero(p, p.process())
+	p.prune(pruned)
+	p.step(time.Second)
+	r := p.open(p.pool)
+	p.worker()
+	seal(priorUser, prunedUser)
+	at := p.now()
+	p.push(synced, syncedUser, p.pushed, "", `{"n": 1}`)
+	require.Zero(p, p.process())
+	seal(syncedUser)
+
+	want := func() {
+		got := p.published(r)
+		require.Len(p, got, 1)
+		require.Equal(p, []any{synced, at}, []any{got[0].Tenant, got[0].At})
+		require.Equal(p, []uuid.UUID{prior, pruned, synced}, p.known(prior, pruned, synced))
+	}
+	want()
+	for _, u := range [][2]uuid.UUID{{prior, priorUser}, {pruned, prunedUser}, {synced, syncedUser}} {
+		p.push(u[0], u[1], p.pushed, "", `{"unknown": true}`)
+	}
+	require.Zero(p, p.process())
+	want()
 }
 
 // A tenant that is locked when its earlier data is looked for, and free again
