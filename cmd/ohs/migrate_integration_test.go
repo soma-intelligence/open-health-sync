@@ -37,6 +37,21 @@ func TestMigrateCLIDownAll(t *testing.T) {
 	if !strings.Contains(buf.String(), "schema version 0") {
 		t.Fatalf("after down --all: %q", buf.String())
 	}
+
+	// Each migration is named when it starts and when it is done: a long one
+	// must not look like a hang.
+	buf.Reset()
+	if err := run([]string{"migrate", "up"}, &buf); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	for _, want := range []string{"migrate: applying 1/u ", "migrate: done 1/u ", "migrate up: ok\n"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("migrate up does not print %q", want)
+		}
+	}
+	if strings.Contains(buf.String(), "Start buffering") {
+		t.Errorf("migrate up prints golang-migrate's internal messages")
+	}
 }
 
 // A migration killed half way leaves the schema dirty: serve and migrate up

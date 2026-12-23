@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -11,7 +12,7 @@ import {
   applyGradleProperties,
   applyInfoPlist,
 } from "../plugin/config.js";
-import { supportedTypes } from "../src/health/types.ts";
+import { HEALTH_DATA_TYPES, supportedTypes } from "../src/health/types.ts";
 
 const P = "android.permission.health.";
 
@@ -36,8 +37,40 @@ function manifest() {
 describe("Expo config plugin", () => {
   it("knows the read permission of every type Android has, and of no other", () => {
     assert.deepEqual(Object.keys(ANDROID_READ_PERMISSIONS).sort(), supportedTypes("android").sort());
-    const permissions = Object.values(ANDROID_READ_PERMISSIONS);
-    assert.equal(new Set(permissions).size, permissions.length);
+  });
+
+  it("gives each type the permission the Kotlin SDK table gives its record type", () => {
+    // This file runs from dist-test/test, four levels under the repository root.
+    const table = readFileSync(new URL("../../../../docs/sdks/kotlin.md", import.meta.url), "utf8");
+    // | `STEPS` | `StepsRecord` | `READ_STEPS` | ...
+    const rows = [...table.matchAll(/^\| `[A-Z0-9_]+` \| `(\w+)Record` \| `(READ_\w+)` \|/gm)];
+    const kotlin = new Map(rows.map((m) => [m[1], m[2]]));
+    assert.equal(kotlin.size, 40);
+    for (const type of supportedTypes("android")) {
+      const record = HEALTH_DATA_TYPES[type].android as string;
+      assert.equal(ANDROID_READ_PERMISSIONS[type as keyof typeof ANDROID_READ_PERMISSIONS], kotlin.get(record), `${type} (${record})`);
+    }
+  });
+
+  it("lets types share a permission and declares each permission once", () => {
+    assert.equal(ANDROID_READ_PERMISSIONS.stepsCadence, ANDROID_READ_PERMISSIONS.steps);
+    assert.equal(ANDROID_READ_PERMISSIONS.cyclingCadence, ANDROID_READ_PERMISSIONS.workouts);
+    assert.equal(ANDROID_READ_PERMISSIONS.menstruationPeriod, ANDROID_READ_PERMISSIONS.menstrualFlow);
+    // 40 types, 37 permissions, and the background read.
+    assert.equal(androidPermissions().length, 38);
+    assert.equal(new Set(androidPermissions()).size, 38);
+
+    const m = manifest();
+    applyAndroidManifest(m, { types: ["steps", "stepsCadence", "workouts", "cyclingCadence", "menstrualFlow", "menstruationPeriod"] });
+    const names: string[] = m.manifest["uses-permission"].map((p: any) => p.$["android:name"]);
+    assert.equal(new Set(names).size, names.length);
+    assert.deepEqual(names, [
+      "android.permission.INTERNET",
+      `${P}READ_STEPS`,
+      `${P}READ_EXERCISE`,
+      `${P}READ_MENSTRUATION`,
+      `${P}READ_HEALTH_DATA_IN_BACKGROUND`,
+    ]);
   });
 
   it("lists the permissions of the chosen types", () => {
@@ -49,7 +82,7 @@ describe("Expo config plugin", () => {
     ]);
     assert.deepEqual(androidPermissions({ types: ["weight"], backgroundRead: false }), [`${P}READ_WEIGHT`]);
     // Every type, and background reads, by default.
-    assert.equal(androidPermissions().length, 23);
+    assert.equal(androidPermissions().length, 38);
   });
 
   it("sets the HealthKit usage sentence and keeps one already there", () => {

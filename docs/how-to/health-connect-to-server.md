@@ -64,8 +64,10 @@ Each line is one Health Connect record as JSON, with field names from the androi
 
 Steps, heart rate, resting heart rate, HRV, SpO2, respiratory rate, body temperature, blood
 pressure, blood glucose, weight, height, body fat, energy, distance, sleep sessions with stages,
-exercise sessions, menstruation, nutrition and hydration are mapped. Other record types are
-stored and skipped. The full field table is in the
+exercise sessions, menstruation, nutrition and hydration are mapped, and so are 19 more types:
+body composition, VO2 max, cadence, power and speed, skin temperature, mindfulness sessions and
+the cycle records (see [the connector guide](../connectors/health-connect.md#line-format)). Other
+record types, such as a planned exercise session, are stored and skipped. The full field table is in the
 [Health Connect connector guide](../connectors/health-connect.md#line-format).
 
 ## 5. Upload the parts

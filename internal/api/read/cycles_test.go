@@ -141,6 +141,18 @@ func TestCyclesIntermenstrualBleeding(t *testing.T) {
 	assert.Equal(t, intp(28), s.out[0].CycleLengthDays)
 }
 
+// A Health Connect menstrual_period has no flow per day: it starts no cycle
+// and changes none of the cycles the flow gives.
+func TestCyclesMenstrualPeriod(t *testing.T) {
+	flows := flowDays("2026-01-01", "2026-01-02", "2026-01-29")
+	period := flow("2026-01-15", "", "health_connect")
+	period.Type = "menstrual_period"
+	before := derive(flows, cycleWindow{limit: 10})
+	after := derive(append(flows, period), cycleWindow{limit: 10})
+	assert.Equal(t, before.out, after.out)
+	assert.Equal(t, []string{"2026-01-01", "2026-01-29"}, starts(after.out))
+}
+
 func TestCyclesSeveralProviders(t *testing.T) {
 	rows := []flowRow{
 		flow("2026-01-01", "light", "oura"),

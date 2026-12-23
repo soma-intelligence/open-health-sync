@@ -917,6 +917,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/{id}/twin/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Forecast of the daily figures for today and the next 13 days
+         * @description What the user's own history says comes next: a median and the intervals that hold the
+         *     value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
+         *     forecast reads up to a year of days that ended yesterday, in the merged view, and is
+         *     computed for this request: it is never stored, and it is not a sample. `left_out` names
+         *     every other figure and why it has no forecast. An estimate from wellness data, not a
+         *     measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
+         *     method and docs/twin/report.md for the measured accuracy.
+         *
+         */
+        get: operations["getTwinDaily"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/twin/glucose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Forecast of blood glucose for the next two hours
+         * @description Glucose every five minutes for the two hours after the user's last CGM reading, from up to
+         *     14 days of readings and logged meals. Not for treatment decisions, and not for anyone who
+         *     takes insulin: nobody in the training data does, so a user with insulin records gets no
+         *     forecast (`left_out`, reason `insulin`), and the server cannot know of insulin nobody
+         *     recorded. Computed for this request and never stored. Served when `OHS_TWIN` is on. See
+         *     docs/twin.md.
+         *
+         *     With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
+         *     minutes from now: how the glucose of the people in the training data moved after such a
+         *     meal, not this user's own response. Never a basis for a dose.
+         *
+         */
+        get: operations["getTwinGlucose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/twin/accuracy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * How far past forecasts were from what this user's devices recorded
+         * @description Makes the forecasts the user would have had on each of the last 60 days, and every two hours
+         *     of the last 7 days for glucose, each from what was recorded before it, and compares them with
+         *     what came after. `last_value_error` is the error of repeating the last known value: a
+         *     forecast is worth showing where `mean_error` is the smaller of the two. Served when
+         *     `OHS_TWIN` is on.
+         *
+         */
+        get: operations["getTwinAccuracy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/{id}/category-samples": {
         parameters: {
             query?: never;
@@ -1508,7 +1596,8 @@ export interface paths {
          *     `Content-Type: application/fhir+json`: quantity samples (`qs-` ids), blood pressure
          *     panels pairing a systolic and a diastolic sample (`bp-`), sleep sessions (`sleep-`),
          *     workouts (`workout-`), daily summaries (`daily-`), ECG recordings with their
-         *     voltage samples (`ecg-`), nutrition logs (`nutrition-`) and lab results (`lab-`),
+         *     voltage samples (`ecg-`), nutrition logs (`nutrition-`), lab results (`lab-`) and the
+         *     other observations of a health record, such as a smoking status (`ehrobs-`),
          *     merged in time order (a sample's start, a bedtime, a workout's start, a day at
          *     midnight UTC, a recording's or a meal's start, a specimen's collection), then by kind
          *     and id.
@@ -1540,8 +1629,8 @@ export interface paths {
             path: {
                 id: components["parameters"]["UserID"];
                 /** @description The Observation id, as the Bundle gives it: `qs-`, `bp-` (the systolic sample's
-                 *     id), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-` or `lab-`, then the stored
-                 *     row id.
+                 *     id), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-`, `lab-` or `ehrobs-`, then
+                 *     the stored row id.
                  *      */
                 observation_id: string;
             };
@@ -1574,11 +1663,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The user's lab reports as FHIR R4 DiagnosticReports
-         * @description One `searchset` Bundle of DiagnosticReports, one per lab report, each referencing the
-         *     Observations (`lab-` ids) of its results, by the report's earliest collection time
-         *     then id. Results sent without a report have no DiagnosticReport. Paged like the
-         *     Observation search. See docs/labs.md.
+         * The user's reports as FHIR R4 DiagnosticReports
+         * @description One `searchset` Bundle of DiagnosticReports. First the lab reports your app uploaded
+         *     (`labreport-` ids), by the report's earliest collection time then id: each references
+         *     the Observations (`lab-` ids) of its results, and results sent without a report have no
+         *     DiagnosticReport (docs/labs.md). Then the reports of the user's health records
+         *     (`ehr-` ids), laboratory, imaging and any other, as the health system wrote them, in
+         *     the order they were first stored (docs/fhir.md). Paged like the Observation search.
          *
          */
         get: operations["searchFHIRDiagnosticReports"];
@@ -1597,7 +1688,8 @@ export interface paths {
             path: {
                 id: components["parameters"]["UserID"];
                 /** @description The DiagnosticReport id, as the Bundle gives it: `labreport-` then the first 40 hex
-                 *     digits of the SHA-256 of the source's report id.
+                 *     digits of the SHA-256 of the source's report id, or `ehr-` then the stored row id for
+                 *     a report of a health record.
                  *      */
                 report_id: string;
             };
@@ -1605,6 +1697,243 @@ export interface paths {
         };
         /** One FHIR R4 DiagnosticReport */
         get: operations["readFHIRDiagnosticReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/Condition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The conditions, problems and diagnoses of the user's health records
+         * @description One `searchset` Bundle of the FHIR R4 Condition resources pulled from the user's EHR
+         *     (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+         *     were first stored. Paged like the Observation search.
+         *     It records a state, not an event: the search takes no `start` or `end`.
+         *
+         */
+        get: operations["searchFHIRConditions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/Condition/{resource_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        /** One FHIR R4 Condition of the user's health records */
+        get: operations["readFHIRCondition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/AllergyIntolerance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The allergies and intolerances of the user's health records
+         * @description One `searchset` Bundle of the FHIR R4 AllergyIntolerance resources pulled from the user's EHR
+         *     (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+         *     were first stored. Paged like the Observation search.
+         *     It records a state, not an event: the search takes no `start` or `end`.
+         *
+         */
+        get: operations["searchFHIRAllergyIntolerances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/AllergyIntolerance/{resource_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        /** One FHIR R4 AllergyIntolerance of the user's health records */
+        get: operations["readFHIRAllergyIntolerance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/MedicationRequest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The prescribed medications of the user's health records
+         * @description One `searchset` Bundle of the FHIR R4 MedicationRequest resources pulled from the user's EHR
+         *     (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+         *     were first stored. Paged like the Observation search.
+         *     It records a state, not an event: the search takes no `start` or `end`.
+         *
+         */
+        get: operations["searchFHIRMedicationRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/MedicationRequest/{resource_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        /** One FHIR R4 MedicationRequest of the user's health records */
+        get: operations["readFHIRMedicationRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/Immunization": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The immunizations of the user's health records
+         * @description One `searchset` Bundle of the FHIR R4 Immunization resources pulled from the user's EHR
+         *     (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+         *     were first stored. Paged like the Observation search.
+         *     `start` and `end` compare the time the event took place, a partial date being its first
+         *     instant in UTC; one without a time is listed only without them.
+         *
+         */
+        get: operations["searchFHIRImmunizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/Immunization/{resource_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        /** One FHIR R4 Immunization of the user's health records */
+        get: operations["readFHIRImmunization"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/Procedure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The procedures of the user's health records
+         * @description One `searchset` Bundle of the FHIR R4 Procedure resources pulled from the user's EHR
+         *     (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+         *     were first stored. Paged like the Observation search.
+         *     `start` and `end` compare the time the event took place, a partial date being its first
+         *     instant in UTC; one without a time is listed only without them.
+         *
+         */
+        get: operations["searchFHIRProcedures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/{id}/fhir/Procedure/{resource_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        /** One FHIR R4 Procedure of the user's health records */
+        get: operations["readFHIRProcedure"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1655,10 +1984,14 @@ export interface paths {
          * The Patient and all their records, as FHIR R4 resources
          * @description One page of a `searchset` Bundle: on the first page the Patient, then the page's
          *     Observations (`search.mode` `match`, the list and the cursor of the Observation
-         *     search), the DiagnosticReports of the page's lab results (`match`), then the Devices
-         *     they reference (each once per page) and the Provenance of each Observation
-         *     (`include`). Follow the `next` link until there is none: no
-         *     Observation is skipped or repeated. `limit` counts the Observations. See docs/fhir.md.
+         *     search), the DiagnosticReports of the page's uploaded lab results (`match`), then the
+         *     Devices they reference (each once per page) and the Provenance of each Observation
+         *     (`include`). After the last Observation come the resources of the user's health records
+         *     (`match`, `ehr-` ids), in the order they were first stored; `start` and `end` select
+         *     among them the reports, immunizations and procedures by their own time, and the
+         *     conditions, allergies and medications are always there. Follow the `next` link until
+         *     there is none: no Observation or health record resource is skipped or repeated. `limit`
+         *     counts both. See docs/fhir.md.
          *
          */
         get: operations["everythingFHIRPatient"];
@@ -1872,9 +2205,11 @@ export interface paths {
          *     `user.json` (the user and its provider connections, never a token),
          *     `canonical/<list>.ndjson` (every record of samples, category-samples, sleep,
          *     sleep-phases, workouts, workout-routes, nutrition and daily, the same JSON as the list
-         *     items, one per line, and ecg, each ECG recording with its voltage samples as
-         *     `GET /v1/users/{id}/ecg/{ecg_id}` returns it), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every
-         *     Observation), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`
+         *     items, one per line, labs, app-records, ecg, each ECG recording with its voltage samples
+         *     as `GET /v1/users/{id}/ecg/{ecg_id}` returns it, and the two lists of a health record:
+         *     clinical-records, its FHIR resources as the health system returned them, and
+         *     ehr-observations), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every
+         *     Observation, lab report and health record resource), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`
          *     (every raw payload of the user, byte for byte, under its path below the user). A
          *     tenant key reads any user of the tenant; a user token with scope `read` reads only its
          *     own user, and another user is a 404. A failure once the file has started cuts the
@@ -4235,7 +4570,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        ConsentCategoryName: "activity" | "location" | "heart" | "ecg" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "nutrition" | "reproductive" | "mental" | "labs" | "other";
+        ConsentCategoryName: "activity" | "location" | "heart" | "ecg" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "nutrition" | "reproductive" | "mental" | "labs" | "clinical" | "other";
         ConsentCategory: {
             category: components["schemas"]["ConsentCategoryName"];
             granted: boolean;
@@ -5759,6 +6094,104 @@ export interface components {
                 max: number;
             }[];
         };
+        /** @description A forecast value, in the figure's unit. */
+        TwinInterval: {
+            median: number;
+            /** @description The value is between low_50 and high_50 in 50% of cases. */
+            low_50: number;
+            high_50: number;
+            /** @description The value is between low_90 and high_90 in 90% of cases. */
+            low_90: number;
+            high_90: number;
+        };
+        TwinLeftOut: {
+            metric: string;
+            /**
+             * @description `not_enough_data`: fewer than 7 of the last 56 days hold the figure, or too few
+             *     readings in the last six hours. `not_accurate_enough`: the model missed a gate on the
+             *     people it was tested on. `stale`: the last reading is two hours old or more.
+             *     `insulin`: the user has insulin records, or a prescription for insulin. `too_late`: the planned meal (metric
+             *     `meal_scenario`) comes after the end of the forecast.
+             *
+             * @enum {string}
+             */
+            reason: "not_enough_data" | "not_accurate_enough" | "stale" | "insulin" | "too_late";
+        };
+        TwinDaily: {
+            /** @description Version of the model. */
+            model: string;
+            /** @description Time zone of the days. */
+            tz: string;
+            /**
+             * Format: date
+             * @description The last day read: yesterday in tz.
+             */
+            last_day: string;
+            metrics: {
+                /** @example resting_heart_rate */
+                metric: string;
+                /** @example bpm */
+                unit: string;
+                /** @description How many of the last 56 days hold the figure. */
+                days_seen: number;
+                /** @description The 14 days after last_day. */
+                days: (components["schemas"]["TwinInterval"] & {
+                    /** Format: date */
+                    date: string;
+                })[];
+            }[];
+            left_out: components["schemas"]["TwinLeftOut"][];
+        };
+        TwinStep: components["schemas"]["TwinInterval"] & {
+            /** Format: date-time */
+            at: string;
+        };
+        TwinGlucose: {
+            /** @description Version of the model. */
+            model: string;
+            /** @example blood_glucose */
+            metric: string;
+            /** @example mg/dL */
+            unit: string;
+            /**
+             * Format: date-time
+             * @description The reading the forecast starts from.
+             */
+            last_reading: string | null;
+            /** @description The 24 five minute steps after last_reading, or none. */
+            steps: components["schemas"]["TwinStep"][];
+            /** @description The forecast with the planned meal eaten; null without `meal_carbs`. */
+            meal: {
+                /** Format: date-time */
+                at: string;
+                /** @example 60 */
+                carbs_g: number;
+                /** @description The same steps, with the meal. */
+                steps: components["schemas"]["TwinStep"][];
+            } | null;
+            left_out: components["schemas"]["TwinLeftOut"][];
+        };
+        TwinScore: {
+            metric: string;
+            unit: string;
+            /**
+             * @description How far ahead, an ISO 8601 duration.
+             * @example P7D
+             */
+            ahead: string;
+            /** @description How many forecasts were compared. */
+            forecasts: number;
+            /** @description Mean absolute error of the median. */
+            mean_error: number;
+            /** @description Mean absolute error of repeating the last known value. */
+            last_value_error: number;
+            /** @description Share of values inside the 90% interval, 0 to 1. */
+            within_90: number;
+        };
+        TwinAccuracy: {
+            daily: components["schemas"]["TwinScore"][];
+            glucose: components["schemas"]["TwinScore"][];
+        };
         SamplePage: components["schemas"]["PageBase"] & {
             data?: components["schemas"]["Sample"][];
         };
@@ -6058,13 +6491,23 @@ export interface components {
             source_code: string | null;
             source_system: string | null;
             display: string | null;
+            /**
+             * @description The key of the catalog analyte of the LOINC code (`cholesterol_total`); null for a code outside the catalog and for a source's own code (docs/labs.md).
+             * @example cholesterol_total
+             */
+            analyte: string | null;
+            /**
+             * @description The display name of that analyte.
+             * @example Total cholesterol
+             */
+            analyte_name: string | null;
             value: number | null;
             unit: string | null;
             comparator: string | null;
             value_string: string | null;
             value_code: string | null;
             value_system: string | null;
-            /** @description The value in `normalized_unit`, only for the analytes and units of the normalization table (docs/labs.md). */
+            /** @description The value in `normalized_unit`, only for the analytes and units of the catalog (docs/labs.md). A result stored before the catalog grew has it computed on read. */
             normalized_value: number | null;
             normalized_unit: string | null;
             reference_low: number | null;
@@ -6137,7 +6580,7 @@ export interface components {
         };
         /**
          * @description The consent categories a share link can hold: those with records in the FHIR view.
-         *     location, ecg, nutrition, reproductive, mental and labs are refused (400).
+         *     location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
          *
          * @enum {string}
          */
@@ -6440,7 +6883,8 @@ export interface components {
             }[];
         };
         /** @description One page of a Patient's $everything: a FHIR R4 searchset Bundle of the Patient (first
-         *     page), Observations, Devices and Provenance.
+         *     page), Observations, Devices, Provenance, lab reports and the resources of the user's
+         *     health records.
          *      */
         FHIREverythingBundle: {
             /** @constant */
@@ -6452,7 +6896,7 @@ export interface components {
             entry?: {
                 /** Format: uri */
                 fullUrl: string;
-                resource: components["schemas"]["FHIRPatient"] | components["schemas"]["FHIRObservation"] | components["schemas"]["FHIRDiagnosticReport"] | components["schemas"]["FHIRDevice"] | components["schemas"]["FHIRProvenance"];
+                resource: components["schemas"]["FHIRPatient"] | components["schemas"]["FHIRObservation"] | components["schemas"]["FHIRDiagnosticReport"] | components["schemas"]["FHIRClinicalResource"] | components["schemas"]["FHIRDevice"] | components["schemas"]["FHIRProvenance"];
                 search?: {
                     /** @enum {string} */
                     mode?: "match" | "include";
@@ -6534,7 +6978,53 @@ export interface components {
             entry?: {
                 /** Format: uri */
                 fullUrl: string;
-                resource: components["schemas"]["FHIRDiagnosticReport"];
+                resource: components["schemas"]["FHIRDiagnosticReport"] | components["schemas"]["FHIRClinicalResource"];
+                search?: {
+                    /** @constant */
+                    mode?: "match";
+                };
+            }[];
+        };
+        /** @description A FHIR R4 resource of the user's health records as the health system wrote it, under
+         *     this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+         *     the elements of its type in the FHIR specification; only those below are listed here.
+         *      */
+        FHIRClinicalResource: {
+            /** @enum {string} */
+            resourceType: "Condition" | "AllergyIntolerance" | "MedicationRequest" | "Immunization" | "Procedure" | "DiagnosticReport";
+            id: string;
+            meta: {
+                /** Format: uri */
+                source: string;
+                /**
+                 * Format: date-time
+                 * @description When the resource last changed here.
+                 */
+                lastUpdated: string;
+                /** @description The profiles the health system claims. */
+                profile?: string[];
+            } & {
+                [key: string]: unknown;
+            };
+            /** @description The health system's own identifiers, then its resource id. */
+            identifier: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A FHIR R4 searchset Bundle of resources of one type of the user's health records. */
+        FHIRClinicalBundle: {
+            /** @constant */
+            resourceType: "Bundle";
+            /** @constant */
+            type: "searchset";
+            link: components["schemas"]["FHIRBundleLink"][];
+            /** @description Absent on an empty page. */
+            entry?: {
+                /** Format: uri */
+                fullUrl: string;
+                resource: components["schemas"]["FHIRClinicalResource"];
                 search?: {
                     /** @constant */
                     mode?: "match";
@@ -6542,8 +7032,8 @@ export interface components {
             }[];
         };
         /** @description A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
-         *     session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
-         *     docs/labs.md).
+         *     session, a workout, a daily summary, an ECG recording, a lab result or another
+         *     observation of a health record (docs/fhir.md, docs/labs.md).
          *      */
         FHIRObservation: {
             /** @constant */
@@ -6863,6 +7353,8 @@ export interface components {
         /** @description The same as the `Last-Event-ID` header, for a client that cannot set headers; the header wins. */
         StreamLastEventIDQuery: string;
         UserID: string;
+        /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+        FHIRClinicalID: string;
         /** @description The Patient id, which is the user id; any other value is a 404. */
         FHIRPatientID: string;
         WebhookID: string;
@@ -6888,6 +7380,8 @@ export interface components {
          *     id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
          *      */
         Order: "asc" | "desc";
+        /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+        TwinTimeZone: string;
         /** @description `merged` (the default): when several sources recorded the same thing (a ring and a
          *     watch the same night, a phone and a watch the same steps, one sample directly and
          *     through an aggregator), only the best ranked source's record is listed, so nothing
@@ -8069,6 +8563,10 @@ export interface operations {
             query?: {
                 /** @description A LOINC code (2093-3), or the source's own code for a result without one. */
                 code?: string;
+                /** @description The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the
+                 *     results of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.
+                 *      */
+                analyte?: string;
                 /** @description The source's report id. */
                 report?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
@@ -8265,6 +8763,121 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getTwinDaily: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+                tz?: components["parameters"]["TwinTimeZone"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The forecast. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinDaily"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such user, or the digital twin is off on this instance (`OHS_TWIN`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTwinGlucose: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+                tz?: components["parameters"]["TwinTimeZone"];
+                /** @description Grams of carbohydrates of a meal to come. */
+                meal_carbs?: number;
+                /** @description Minutes from now until that meal. Needs `meal_carbs`. */
+                meal_in?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The forecast, with no step when there is none to make. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinGlucose"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such user, or the digital twin is off on this instance (`OHS_TWIN`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTwinAccuracy: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the days. Default the user's own (`timezone`), else UTC. */
+                tz?: components["parameters"]["TwinTimeZone"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The scores, by figure and distance. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinAccuracy"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description No such user, or the digital twin is off on this instance (`OHS_TWIN`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listCategorySamples: {
@@ -9253,7 +9866,8 @@ export interface operations {
                 /** @description A FHIR token `system|code` matched against `Observation.code`: a LOINC code
                  *     (`http://loinc.org|8867-4`; 85354-9, 8480-6 and 8462-4 find the blood pressure
                  *     panels, 93832-4 the sleep sessions, 55411-3 the workouts, 11524-6 the ECG
-                 *     recordings; any LOINC code also finds the lab results of that test), a quantity type
+                 *     recordings; any LOINC code also finds the lab results and the health record
+                 *     observations of that code), a quantity type
                  *     (`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/quantity-type|heart_rate`,
                  *     like `type`), or a record type
                  *     (`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/record-type|`
@@ -9264,9 +9878,10 @@ export interface operations {
                 /** @description An HL7 observation category code, bare or as
                  *     `http://terminology.hl7.org/CodeSystem/observation-category|code`: `vital-signs`,
                  *     `laboratory` (lab results, and the samples of laboratory types), `activity`
-                 *     (activity samples, workouts and daily summaries) or `survey` (self reports). One
-                 *     value. Another code of that system is an empty Bundle; anything
-                 *     else is a 400.
+                 *     (activity samples, workouts and daily summaries) or `survey` (self reports). Any
+                 *     other code of that system finds the health record observations their source filed
+                 *     under it (`social-history`, `exam`), and those come with the codes above too. One
+                 *     value; anything else is a 400.
                  *      */
                 category?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
@@ -9322,8 +9937,8 @@ export interface operations {
             path: {
                 id: components["parameters"]["UserID"];
                 /** @description The Observation id, as the Bundle gives it: `qs-`, `bp-` (the systolic sample's
-                 *     id), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-` or `lab-`, then the stored
-                 *     row id.
+                 *     id), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-`, `lab-` or `ehrobs-`, then
+                 *     the stored row id.
                  *      */
                 observation_id: string;
             };
@@ -9349,8 +9964,9 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description `LAB` (bare or with the system `http://terminology.hl7.org/CodeSystem/v2-0074`) or
-                 *     `laboratory` (bare or with the observation category system). Another code of
-                 *     those systems is an empty Bundle; another system is a 400. One value.
+                 *     `laboratory` (bare or with the observation category system) finds the laboratory
+                 *     reports. Any other token, `code` or `system|code`, finds the health record reports
+                 *     that carry it (`RAD` for radiology). One value.
                  *      */
                 category?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
@@ -9391,7 +10007,8 @@ export interface operations {
             path: {
                 id: components["parameters"]["UserID"];
                 /** @description The DiagnosticReport id, as the Bundle gives it: `labreport-` then the first 40 hex
-                 *     digits of the SHA-256 of the source's report id.
+                 *     digits of the SHA-256 of the source's report id, or `ehr-` then the stored row id for
+                 *     a report of a health record.
                  *      */
                 report_id: string;
             };
@@ -9405,7 +10022,300 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/fhir+json": components["schemas"]["FHIRDiagnosticReport"];
+                    "application/fhir+json": components["schemas"]["FHIRDiagnosticReport"] | components["schemas"]["FHIRClinicalResource"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    searchFHIRConditions: {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalBundle"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    readFHIRCondition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Condition. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalResource"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    searchFHIRAllergyIntolerances: {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalBundle"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    readFHIRAllergyIntolerance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The AllergyIntolerance. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalResource"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    searchFHIRMedicationRequests: {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalBundle"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    readFHIRMedicationRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The MedicationRequest. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalResource"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    searchFHIRImmunizations: {
+        parameters: {
+            query?: {
+                /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
+                start?: components["parameters"]["Start"];
+                /** @description Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start. */
+                end?: components["parameters"]["End"];
+                /** @description The next_cursor of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalBundle"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    readFHIRImmunization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Immunization. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalResource"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    searchFHIRProcedures: {
+        parameters: {
+            query?: {
+                /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
+                start?: components["parameters"]["Start"];
+                /** @description Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start. */
+                end?: components["parameters"]["End"];
+                /** @description The next_cursor of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalBundle"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    readFHIRProcedure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["UserID"];
+                /** @description The resource id, as the Bundle gives it: `ehr-` then the stored row id. */
+                resource_id: components["parameters"]["FHIRClinicalID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Procedure. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/fhir+json": components["schemas"]["FHIRClinicalResource"];
                 };
             };
             401: components["responses"]["Unauthorized"];

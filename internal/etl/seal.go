@@ -26,8 +26,9 @@ type Sealer struct{}
 
 var _ vault.RowSealer = Sealer{}
 
-// The tables without a write shape of their own: a failed record, a time tag
-// and an app record are sealed under their id, and a track summary is derived
+// The tables whose clear rows are not converted by their content hash: a
+// failed record, a time tag, an app record and a clinical record are sealed
+// under their id, and a track summary is derived
 // from the route of its workout, so a clear one is dropped and built again on
 // demand.
 const (
@@ -48,7 +49,7 @@ var sealOrder = []string{
 	tQuantity, tCategory, tHeartbeat, tNutrition, tObservation, tDaily,
 	tSleep, tWorkouts, tECG,
 	tPhases, tRoutes, tECGSamples,
-	tFailed, tTimeTags, tAppRecords, tTracks, tSeries,
+	tFailed, tTimeTags, tAppRecords, tClinical, tTracks, tSeries,
 }
 
 // sealParent names, for a child table, its parent and the column that links
@@ -67,7 +68,7 @@ var sealTime = map[string]string{
 	tQuantity: "start_date", tCategory: "start_date", tHeartbeat: "timestamp", tNutrition: "start_date",
 	tObservation: "ts", tDaily: "summary_date", tSleep: "bedtime_start", tWorkouts: "start_date", tECG: "start_date",
 	tPhases: "start_date", tRoutes: "timestamp", tECGSamples: "ts",
-	tFailed: "created_at", tTimeTags: "created_at", tAppRecords: "updated_at", tTracks: "started_at", tSeries: "start_at",
+	tFailed: "created_at", tTimeTags: "created_at", tAppRecords: "updated_at", tClinical: "ingested_at", tTracks: "started_at", tSeries: "start_at",
 	vault.HourlyTable: "bucket",
 }
 
@@ -151,6 +152,16 @@ func (q *queuedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Ro
 	return q.Tx.QueryRow(ctx, sql, args...)
 }
 
+// liftDecompressionCap lets the transaction update rows of compressed chunks
+// past timescaledb.max_tuples_decompressed_per_dml_transaction, as the
+// deletions do: a row is updated in place, which decompresses the batch of up
+// to 1,000 rows it is in. Limit bounds the rows of a transaction, not the
+// batches they are spread over.
+func liftDecompressionCap(ctx context.Context, tx TxLike) error {
+	_, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`)
+	return err
+}
+
 // SealClear implements vault.RowSealer.
 func (Sealer) SealClear(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, tenant, user uuid.UUID, table string, from vault.Cursor, limit int) (vault.SealCount, error) {
 	sc := scope{tenant: tenant, user: user, uv: uv}
@@ -159,6 +170,9 @@ func (Sealer) SealClear(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, ten
 		c   vault.SealCount
 		err error
 	)
+	if err := liftDecompressionCap(ctx, q); err != nil {
+		return c, fmt.Errorf("seal %s rows: %w", table, err)
+	}
 	switch {
 	case perPointParents[table].sql != "":
 		c, err = convertPerPoint(ctx, q, sc, table, limit)
@@ -166,7 +180,7 @@ func (Sealer) SealClear(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, ten
 		c, err = sealClearSeries(ctx, q, sc, limit)
 	case table == tTracks:
 		c, err = dropClearTracks(ctx, tx, sc, limit)
-	case table == tFailed || table == tTimeTags || table == tAppRecords:
+	case table == tFailed || table == tTimeTags || table == tAppRecords || table == tClinical:
 		c, err = sealByID(ctx, q, sc, table, from, limit)
 	case sealParent[table].table != "":
 		c, err = sealChildren(ctx, q, sc, table, limit)
@@ -225,6 +239,13 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 		return c, nil
 	}
 	c.Next = nextCursor(table, rows, from)
+	// The hours of the samples get their buckets in this transaction, so a
+	// run stopped anywhere leaves no sealed sample without them, and an hour
+	// that counted a duplicate is counted again without it.
+	var hours hourSet
+	if table == tQuantity {
+		hours = hourSet{}
+	}
 
 	// The sealed rows that already carry the keyed hash of one of these: the
 	// same record stored twice. A table with a dedup unique would refuse the
@@ -313,6 +334,8 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 		return at.Compare(bt)
 	})
 	for _, r := range rows {
+		at, _ := r[timeCol].(time.Time)
+		hours.add(r.text("quantity_type"), at)
 		old := r.text("content_hash")
 		hash := sc.hash(old)
 		k := keyOf(hash, r)
@@ -326,7 +349,6 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 					return c, err
 				}
 				if aliased(table) {
-					at, _ := r["start_date"].(time.Time)
 					if err := rekeyAliases(ctx, tx, sc, table, old, hash, at); err != nil {
 						return c, err
 					}
@@ -347,7 +369,8 @@ func sealHashed(ctx context.Context, tx *queuedTx, sc scope, table string, from 
 		}
 		c.Rows++
 	}
-	return c, nil
+	c.Hours = hours.len()
+	return c, recomputeHourSet(ctx, tx, sc, hours)
 }
 
 // deleteStored deletes one row of table, clear or sealed as said, and the
@@ -470,10 +493,14 @@ func sealByID(ctx context.Context, tx *queuedTx, sc scope, table string, from va
 	for _, col := range t.Sealed {
 		set = append(set, col.Name+" = NULL")
 	}
-	// The identity is the id, and the collection of an app record with it.
+	// The identity is the id (with the collection of an app record), or the
+	// provider and source id of a clinical record.
 	var locate []string
 	for i, col := range t.Identity {
 		locate = append(locate, fmt.Sprintf("%s = $%d", quoteCols([]string{col}), i+4))
+	}
+	if t.MAC {
+		set = append(set, fmt.Sprintf("content_mac = $%d", len(t.Identity)+4))
 	}
 	update := `UPDATE ` + qualified(table) + ` SET ` + strings.Join(set, ", ") + `
 		WHERE tenant_id = $1 AND user_id = $2 AND ` + strings.Join(locate, " AND ") + ` AND sealed IS NULL`
@@ -493,6 +520,9 @@ func sealByID(ctx context.Context, tx *queuedTx, sc scope, table string, from va
 		args := []any{sc.tenant, sc.user, sealed}
 		for _, col := range t.Identity {
 			args = append(args, r[col])
+		}
+		if t.MAC {
+			args = append(args, sc.uv.ContentMAC(t, vals))
 		}
 		if _, err := tx.Exec(ctx, update, args...); err != nil {
 			return c, fmt.Errorf("seal %s row: %w", table, err)
@@ -525,6 +555,9 @@ func (Sealer) Reseal(ctx context.Context, tx pgx.Tx, uv *vault.UserVault, tenant
 		return c, fmt.Errorf("etl: reseal: %s is not a sealed table", table)
 	}
 	q := &queuedTx{Tx: tx, batch: &pgx.Batch{}}
+	if err := liftDecompressionCap(ctx, q); err != nil {
+		return c, fmt.Errorf("reseal %s rows: %w", table, err)
+	}
 	// A sealed row is format (1) || key version (4, big endian) || ...
 	newest := binary.BigEndian.AppendUint32(nil, uv.Version())
 	args := []any{tenant, user, newest}

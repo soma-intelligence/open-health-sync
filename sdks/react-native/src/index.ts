@@ -16,7 +16,7 @@ export {
   type FhirObservationQuery,
   type CreateUserOptions,
 } from "./client.ts";
-export { OhsApiError } from "./errors.ts";
+export { OhsApiError, OhsTimeoutError } from "./errors.ts";
 export {
   OhsDecodeError,
   cursorFromUrl,

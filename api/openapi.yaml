@@ -35,7 +35,9 @@ info:
     **FHIR.** `GET /v1/users/{id}/fhir/Observation` serves the same quantity samples, blood
     pressure readings, sleep sessions, workouts, daily summaries, ECG recordings and nutrition logs as FHIR R4 Observations
     (`application/fhir+json`), the user as a Patient, the devices the records came from as
-    Devices, who produced each Observation as its Provenance, and all of them in one paged
+    Devices, who produced each Observation as its Provenance, the resources of a health record
+    pulled from an EHR (conditions, allergies, medications, immunizations, procedures and
+    reports), and all of them in one paged
     Bundle with `GET /v1/users/{id}/fhir/Patient/{id}/$everything`; see docs/fhir.md.
     `GET /v1/users/{id}/omh/data-points` serves
     them as Open mHealth data points; see docs/open-mhealth.md.
@@ -1311,6 +1313,12 @@ paths:
           in: query
           description: A LOINC code (2093-3), or the source's own code for a result without one.
           schema: { type: string, examples: ["2093-3"] }
+        - name: analyte
+          in: query
+          description: |
+            The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the
+            results of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.
+          schema: { type: string, examples: ["apob"] }
         - name: report
           in: query
           description: The source's report id.
@@ -1460,6 +1468,123 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/twin/daily:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [read]
+      operationId: getTwinDaily
+      x-required-scope: "data:read"
+      summary: Forecast of the daily figures for today and the next 13 days
+      description: |
+        What the user's own history says comes next: a median and the intervals that hold the
+        value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
+        forecast reads up to a year of days that ended yesterday, in the merged view, and is
+        computed for this request: it is never stored, and it is not a sample. `left_out` names
+        every other figure and why it has no forecast. An estimate from wellness data, not a
+        measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
+        method and docs/twin/report.md for the measured accuracy.
+      security:
+        - tenantKey: []
+        - userToken: [read]
+      parameters:
+        - $ref: "#/components/parameters/TwinTimeZone"
+      responses:
+        "200":
+          description: The forecast.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwinDaily" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such user, or the digital twin is off on this instance (`OHS_TWIN`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/users/{id}/twin/glucose:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [read]
+      operationId: getTwinGlucose
+      x-required-scope: "data:read"
+      summary: Forecast of blood glucose for the next two hours
+      description: |
+        Glucose every five minutes for the two hours after the user's last CGM reading, from up to
+        14 days of readings and logged meals. Not for treatment decisions, and not for anyone who
+        takes insulin: nobody in the training data does, so a user with insulin records gets no
+        forecast (`left_out`, reason `insulin`), and the server cannot know of insulin nobody
+        recorded. Computed for this request and never stored. Served when `OHS_TWIN` is on. See
+        docs/twin.md.
+
+        With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
+        minutes from now: how the glucose of the people in the training data moved after such a
+        meal, not this user's own response. Never a basis for a dose.
+      security:
+        - tenantKey: []
+        - userToken: [read]
+      parameters:
+        - $ref: "#/components/parameters/TwinTimeZone"
+        - name: meal_carbs
+          in: query
+          description: Grams of carbohydrates of a meal to come.
+          schema: { type: number, minimum: 1, maximum: 150 }
+        - name: meal_in
+          in: query
+          description: Minutes from now until that meal. Needs `meal_carbs`.
+          schema: { type: integer, minimum: 0, maximum: 120, default: 0 }
+      responses:
+        "200":
+          description: The forecast, with no step when there is none to make.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwinGlucose" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such user, or the digital twin is off on this instance (`OHS_TWIN`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /v1/users/{id}/twin/accuracy:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [read]
+      operationId: getTwinAccuracy
+      x-required-scope: "data:read"
+      summary: How far past forecasts were from what this user's devices recorded
+      description: |
+        Makes the forecasts the user would have had on each of the last 60 days, and every two hours
+        of the last 7 days for glucose, each from what was recorded before it, and compares them with
+        what came after. `last_value_error` is the error of repeating the last known value: a
+        forecast is worth showing where `mean_error` is the smaller of the two. Served when
+        `OHS_TWIN` is on.
+      security:
+        - tenantKey: []
+        - userToken: [read]
+      parameters:
+        - $ref: "#/components/parameters/TwinTimeZone"
+      responses:
+        "200":
+          description: The scores, by figure and distance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwinAccuracy" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No such user, or the digital twin is off on this instance (`OHS_TWIN`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 
   /v1/users/{id}/category-samples:
     parameters:
@@ -2357,7 +2482,8 @@ paths:
         `Content-Type: application/fhir+json`: quantity samples (`qs-` ids), blood pressure
         panels pairing a systolic and a diastolic sample (`bp-`), sleep sessions (`sleep-`),
         workouts (`workout-`), daily summaries (`daily-`), ECG recordings with their
-        voltage samples (`ecg-`), nutrition logs (`nutrition-`) and lab results (`lab-`),
+        voltage samples (`ecg-`), nutrition logs (`nutrition-`), lab results (`lab-`) and the
+        other observations of a health record, such as a smoking status (`ehrobs-`),
         merged in time order (a sample's start, a bedtime, a workout's start, a day at
         midnight UTC, a recording's or a meal's start, a specimen's collection), then by kind
         and id.
@@ -2385,7 +2511,8 @@ paths:
             A FHIR token `system|code` matched against `Observation.code`: a LOINC code
             (`http://loinc.org|8867-4`; 85354-9, 8480-6 and 8462-4 find the blood pressure
             panels, 93832-4 the sleep sessions, 55411-3 the workouts, 11524-6 the ECG
-            recordings; any LOINC code also finds the lab results of that test), a quantity type
+            recordings; any LOINC code also finds the lab results and the health record
+            observations of that code), a quantity type
             (`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/quantity-type|heart_rate`,
             like `type`), or a record type
             (`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/record-type|`
@@ -2398,9 +2525,10 @@ paths:
             An HL7 observation category code, bare or as
             `http://terminology.hl7.org/CodeSystem/observation-category|code`: `vital-signs`,
             `laboratory` (lab results, and the samples of laboratory types), `activity`
-            (activity samples, workouts and daily summaries) or `survey` (self reports). One
-            value. Another code of that system is an empty Bundle; anything
-            else is a 400.
+            (activity samples, workouts and daily summaries) or `survey` (self reports). Any
+            other code of that system finds the health record observations their source filed
+            under it (`social-history`, `exam`), and those come with the codes above too. One
+            value; anything else is a 400.
           schema: { type: string, examples: [vital-signs] }
         - $ref: "#/components/parameters/Start"
         - $ref: "#/components/parameters/End"
@@ -2426,8 +2554,8 @@ paths:
         required: true
         description: |
           The Observation id, as the Bundle gives it: `qs-`, `bp-` (the systolic sample's
-          id), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-` or `lab-`, then the stored
-          row id.
+          id), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-`, `lab-` or `ehrobs-`, then
+          the stored row id.
         schema: { type: string, examples: [qs-1234, bp-1235, sleep-77, ecg-12] }
     get:
       tags: [fhir]
@@ -2458,20 +2586,23 @@ paths:
       tags: [fhir]
       operationId: searchFHIRDiagnosticReports
       x-required-scope: "data:read"
-      summary: The user's lab reports as FHIR R4 DiagnosticReports
+      summary: The user's reports as FHIR R4 DiagnosticReports
       description: |
-        One `searchset` Bundle of DiagnosticReports, one per lab report, each referencing the
-        Observations (`lab-` ids) of its results, by the report's earliest collection time
-        then id. Results sent without a report have no DiagnosticReport. Paged like the
-        Observation search. See docs/labs.md.
+        One `searchset` Bundle of DiagnosticReports. First the lab reports your app uploaded
+        (`labreport-` ids), by the report's earliest collection time then id: each references
+        the Observations (`lab-` ids) of its results, and results sent without a report have no
+        DiagnosticReport (docs/labs.md). Then the reports of the user's health records
+        (`ehr-` ids), laboratory, imaging and any other, as the health system wrote them, in
+        the order they were first stored (docs/fhir.md). Paged like the Observation search.
       parameters:
         - name: category
           in: query
           description: |
             `LAB` (bare or with the system `http://terminology.hl7.org/CodeSystem/v2-0074`) or
-            `laboratory` (bare or with the observation category system). Another code of
-            those systems is an empty Bundle; another system is a 400. One value.
-          schema: { type: string, examples: [LAB] }
+            `laboratory` (bare or with the observation category system) finds the laboratory
+            reports. Any other token, `code` or `system|code`, finds the health record reports
+            that carry it (`RAD` for radiology). One value.
+          schema: { type: string, examples: [LAB, "http://terminology.hl7.org/CodeSystem/v2-0074|RAD"] }
         - $ref: "#/components/parameters/Start"
         - $ref: "#/components/parameters/End"
         - $ref: "#/components/parameters/Cursor"
@@ -2495,8 +2626,9 @@ paths:
         required: true
         description: |
           The DiagnosticReport id, as the Bundle gives it: `labreport-` then the first 40 hex
-          digits of the SHA-256 of the source's report id.
-        schema: { type: string, pattern: "^labreport-[0-9a-f]{40}$" }
+          digits of the SHA-256 of the source's report id, or `ehr-` then the stored row id for
+          a report of a health record.
+        schema: { type: string, pattern: "^(labreport-[0-9a-f]{40}|ehr-[0-9]+)$" }
     get:
       tags: [fhir]
       operationId: readFHIRDiagnosticReport
@@ -2507,7 +2639,246 @@ paths:
           description: The DiagnosticReport.
           content:
             application/fhir+json:
-              schema: { $ref: "#/components/schemas/FHIRDiagnosticReport" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/FHIRDiagnosticReport"
+                  - $ref: "#/components/schemas/FHIRClinicalResource"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/Condition:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [fhir]
+      operationId: searchFHIRConditions
+      x-required-scope: "data:read"
+      summary: The conditions, problems and diagnoses of the user's health records
+      description: |
+        One `searchset` Bundle of the FHIR R4 Condition resources pulled from the user's EHR
+        (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+        were first stored. Paged like the Observation search.
+        It records a state, not an event: the search takes no `start` or `end`.
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/Condition/{resource_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+      - $ref: "#/components/parameters/FHIRClinicalID"
+    get:
+      tags: [fhir]
+      operationId: readFHIRCondition
+      x-required-scope: "data:read"
+      summary: One FHIR R4 Condition of the user's health records
+      responses:
+        "200":
+          description: The Condition.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalResource" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/AllergyIntolerance:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [fhir]
+      operationId: searchFHIRAllergyIntolerances
+      x-required-scope: "data:read"
+      summary: The allergies and intolerances of the user's health records
+      description: |
+        One `searchset` Bundle of the FHIR R4 AllergyIntolerance resources pulled from the user's EHR
+        (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+        were first stored. Paged like the Observation search.
+        It records a state, not an event: the search takes no `start` or `end`.
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/AllergyIntolerance/{resource_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+      - $ref: "#/components/parameters/FHIRClinicalID"
+    get:
+      tags: [fhir]
+      operationId: readFHIRAllergyIntolerance
+      x-required-scope: "data:read"
+      summary: One FHIR R4 AllergyIntolerance of the user's health records
+      responses:
+        "200":
+          description: The AllergyIntolerance.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalResource" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/MedicationRequest:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [fhir]
+      operationId: searchFHIRMedicationRequests
+      x-required-scope: "data:read"
+      summary: The prescribed medications of the user's health records
+      description: |
+        One `searchset` Bundle of the FHIR R4 MedicationRequest resources pulled from the user's EHR
+        (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+        were first stored. Paged like the Observation search.
+        It records a state, not an event: the search takes no `start` or `end`.
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/MedicationRequest/{resource_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+      - $ref: "#/components/parameters/FHIRClinicalID"
+    get:
+      tags: [fhir]
+      operationId: readFHIRMedicationRequest
+      x-required-scope: "data:read"
+      summary: One FHIR R4 MedicationRequest of the user's health records
+      responses:
+        "200":
+          description: The MedicationRequest.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalResource" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/Immunization:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [fhir]
+      operationId: searchFHIRImmunizations
+      x-required-scope: "data:read"
+      summary: The immunizations of the user's health records
+      description: |
+        One `searchset` Bundle of the FHIR R4 Immunization resources pulled from the user's EHR
+        (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+        were first stored. Paged like the Observation search.
+        `start` and `end` compare the time the event took place, a partial date being its first
+        instant in UTC; one without a time is listed only without them.
+      parameters:
+        - $ref: "#/components/parameters/Start"
+        - $ref: "#/components/parameters/End"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/Immunization/{resource_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+      - $ref: "#/components/parameters/FHIRClinicalID"
+    get:
+      tags: [fhir]
+      operationId: readFHIRImmunization
+      x-required-scope: "data:read"
+      summary: One FHIR R4 Immunization of the user's health records
+      responses:
+        "200":
+          description: The Immunization.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalResource" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/Procedure:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [fhir]
+      operationId: searchFHIRProcedures
+      x-required-scope: "data:read"
+      summary: The procedures of the user's health records
+      description: |
+        One `searchset` Bundle of the FHIR R4 Procedure resources pulled from the user's EHR
+        (docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they
+        were first stored. Paged like the Observation search.
+        `start` and `end` compare the time the event took place, a partial date being its first
+        instant in UTC; one without a time is listed only without them.
+      parameters:
+        - $ref: "#/components/parameters/Start"
+        - $ref: "#/components/parameters/End"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalBundle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/{id}/fhir/Procedure/{resource_id}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+      - $ref: "#/components/parameters/FHIRClinicalID"
+    get:
+      tags: [fhir]
+      operationId: readFHIRProcedure
+      x-required-scope: "data:read"
+      summary: One FHIR R4 Procedure of the user's health records
+      responses:
+        "200":
+          description: The Procedure.
+          content:
+            application/fhir+json:
+              schema: { $ref: "#/components/schemas/FHIRClinicalResource" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2547,10 +2918,14 @@ paths:
       description: |
         One page of a `searchset` Bundle: on the first page the Patient, then the page's
         Observations (`search.mode` `match`, the list and the cursor of the Observation
-        search), the DiagnosticReports of the page's lab results (`match`), then the Devices
-        they reference (each once per page) and the Provenance of each Observation
-        (`include`). Follow the `next` link until there is none: no
-        Observation is skipped or repeated. `limit` counts the Observations. See docs/fhir.md.
+        search), the DiagnosticReports of the page's uploaded lab results (`match`), then the
+        Devices they reference (each once per page) and the Provenance of each Observation
+        (`include`). After the last Observation come the resources of the user's health records
+        (`match`, `ehr-` ids), in the order they were first stored; `start` and `end` select
+        among them the reports, immunizations and procedures by their own time, and the
+        conditions, allergies and medications are always there. Follow the `next` link until
+        there is none: no Observation or health record resource is skipped or repeated. `limit`
+        counts both. See docs/fhir.md.
       parameters:
         - $ref: "#/components/parameters/Start"
         - $ref: "#/components/parameters/End"
@@ -2801,9 +3176,11 @@ paths:
         `user.json` (the user and its provider connections, never a token),
         `canonical/<list>.ndjson` (every record of samples, category-samples, sleep,
         sleep-phases, workouts, workout-routes, nutrition and daily, the same JSON as the list
-        items, one per line, and ecg, each ECG recording with its voltage samples as
-        `GET /v1/users/{id}/ecg/{ecg_id}` returns it), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every
-        Observation), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`
+        items, one per line, labs, app-records, ecg, each ECG recording with its voltage samples
+        as `GET /v1/users/{id}/ecg/{ecg_id}` returns it, and the two lists of a health record:
+        clinical-records, its FHIR resources as the health system returned them, and
+        ehr-observations), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every
+        Observation, lab report and health record resource), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`
         (every raw payload of the user, byte for byte, under its path below the user). A
         tenant key reads any user of the tenant; a user token with scope `read` reads only its
         own user, and another user is a 404. A failure once the file has started cuts the
@@ -6195,6 +6572,12 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    FHIRClinicalID:
+      name: resource_id
+      in: path
+      required: true
+      description: "The resource id, as the Bundle gives it: `ehr-` then the stored row id."
+      schema: { type: string, pattern: "^ehr-[0-9]+$" }
     FHIRPatientID:
       name: patient_id
       in: path
@@ -6265,6 +6648,11 @@ components:
         `asc` (the default): oldest first. `desc`: newest first, records that share a time by
         id descending. The cursor follows the order: pass the same `order` with `next_cursor`.
       schema: { type: string, enum: [asc, desc], default: asc }
+    TwinTimeZone:
+      name: tz
+      in: query
+      description: IANA time zone of the days. Default the user's own (`timezone`), else UTC.
+      schema: { type: string, example: Europe/Paris }
     View:
       name: view
       in: query
@@ -6485,7 +6873,7 @@ components:
 
     ConsentCategoryName:
       type: string
-      enum: [activity, location, heart, ecg, blood_pressure, glucose, respiratory, body, sleep, nutrition, reproductive, mental, labs, other]
+      enum: [activity, location, heart, ecg, blood_pressure, glucose, respiratory, body, sleep, nutrition, reproductive, mental, labs, clinical, other]
     ConsentCategory:
       type: object
       required: [category, granted, granted_at, revoked_at]
@@ -8051,6 +8439,109 @@ components:
               min: { type: number }
               max: { type: number }
 
+    TwinInterval:
+      type: object
+      description: A forecast value, in the figure's unit.
+      required: [median, low_50, high_50, low_90, high_90]
+      properties:
+        median: { type: number }
+        low_50: { type: number, description: "The value is between low_50 and high_50 in 50% of cases." }
+        high_50: { type: number }
+        low_90: { type: number, description: "The value is between low_90 and high_90 in 90% of cases." }
+        high_90: { type: number }
+    TwinLeftOut:
+      type: object
+      required: [metric, reason]
+      properties:
+        metric: { type: string }
+        reason:
+          type: string
+          enum: [not_enough_data, not_accurate_enough, stale, insulin, too_late]
+          description: |
+            `not_enough_data`: fewer than 7 of the last 56 days hold the figure, or too few
+            readings in the last six hours. `not_accurate_enough`: the model missed a gate on the
+            people it was tested on. `stale`: the last reading is two hours old or more.
+            `insulin`: the user has insulin records, or a prescription for insulin. `too_late`: the planned meal (metric
+            `meal_scenario`) comes after the end of the forecast.
+    TwinDaily:
+      type: object
+      required: [model, tz, last_day, metrics, left_out]
+      properties:
+        model: { type: string, description: Version of the model. }
+        tz: { type: string, description: Time zone of the days. }
+        last_day: { type: string, format: date, description: "The last day read: yesterday in tz." }
+        metrics:
+          type: array
+          items:
+            type: object
+            required: [metric, unit, days_seen, days]
+            properties:
+              metric: { type: string, example: resting_heart_rate }
+              unit: { type: string, example: bpm }
+              days_seen: { type: integer, description: How many of the last 56 days hold the figure. }
+              days:
+                type: array
+                description: The 14 days after last_day.
+                items:
+                  allOf:
+                    - $ref: "#/components/schemas/TwinInterval"
+                    - type: object
+                      required: [date]
+                      properties:
+                        date: { type: string, format: date }
+        left_out: { type: array, items: { $ref: "#/components/schemas/TwinLeftOut" } }
+    TwinStep:
+      allOf:
+        - $ref: "#/components/schemas/TwinInterval"
+        - type: object
+          required: [at]
+          properties:
+            at: { type: string, format: date-time }
+    TwinGlucose:
+      type: object
+      required: [model, metric, unit, last_reading, steps, meal, left_out]
+      properties:
+        model: { type: string, description: Version of the model. }
+        metric: { type: string, example: blood_glucose }
+        unit: { type: string, example: mg/dL }
+        last_reading:
+          type: [string, "null"]
+          format: date-time
+          description: The reading the forecast starts from.
+        steps:
+          type: array
+          description: The 24 five minute steps after last_reading, or none.
+          items: { $ref: "#/components/schemas/TwinStep" }
+        meal:
+          type: [object, "null"]
+          description: The forecast with the planned meal eaten; null without `meal_carbs`.
+          required: [at, carbs_g, steps]
+          properties:
+            at: { type: string, format: date-time }
+            carbs_g: { type: number, example: 60 }
+            steps:
+              type: array
+              description: The same steps, with the meal.
+              items: { $ref: "#/components/schemas/TwinStep" }
+        left_out: { type: array, items: { $ref: "#/components/schemas/TwinLeftOut" } }
+    TwinScore:
+      type: object
+      required: [metric, unit, ahead, forecasts, mean_error, last_value_error, within_90]
+      properties:
+        metric: { type: string }
+        unit: { type: string }
+        ahead: { type: string, description: "How far ahead, an ISO 8601 duration.", example: P7D }
+        forecasts: { type: integer, description: How many forecasts were compared. }
+        mean_error: { type: number, description: Mean absolute error of the median. }
+        last_value_error: { type: number, description: Mean absolute error of repeating the last known value. }
+        within_90: { type: number, description: "Share of values inside the 90% interval, 0 to 1." }
+    TwinAccuracy:
+      type: object
+      required: [daily, glucose]
+      properties:
+        daily: { type: array, items: { $ref: "#/components/schemas/TwinScore" } }
+        glucose: { type: array, items: { $ref: "#/components/schemas/TwinScore" } }
+
     SamplePage:
       allOf:
         - $ref: "#/components/schemas/PageBase"
@@ -8408,7 +8899,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Provenance"
         - type: object
-          required: [id, report_id, code, loinc, source_code, source_system, display, value, unit,
+          required: [id, report_id, code, loinc, source_code, source_system, display, analyte, analyte_name, value, unit,
             comparator, value_string, value_code, value_system, normalized_value, normalized_unit,
             reference_low, reference_high, reference_text, interpretation, interpretation_text,
             critical, status, specimen, collected_at, collected_end, issued_at, issued_as_collected,
@@ -8421,6 +8912,14 @@ components:
             source_code: { type: [string, "null"] }
             source_system: { type: [string, "null"] }
             display: { type: [string, "null"] }
+            analyte:
+              type: [string, "null"]
+              description: The key of the catalog analyte of the LOINC code (`cholesterol_total`); null for a code outside the catalog and for a source's own code (docs/labs.md).
+              examples: ["cholesterol_total"]
+            analyte_name:
+              type: [string, "null"]
+              description: The display name of that analyte.
+              examples: ["Total cholesterol"]
             value: { type: [number, "null"] }
             unit: { type: [string, "null"] }
             comparator: { type: [string, "null"] }
@@ -8429,7 +8928,7 @@ components:
             value_system: { type: [string, "null"] }
             normalized_value:
               type: [number, "null"]
-              description: The value in `normalized_unit`, only for the analytes and units of the normalization table (docs/labs.md).
+              description: The value in `normalized_unit`, only for the analytes and units of the catalog (docs/labs.md). A result stored before the catalog grew has it computed on read.
             normalized_unit: { type: [string, "null"] }
             reference_low: { type: [number, "null"] }
             reference_high: { type: [number, "null"] }
@@ -8534,7 +9033,7 @@ components:
       enum: [activity, heart, blood_pressure, glucose, respiratory, body, sleep, other]
       description: |
         The consent categories a share link can hold: those with records in the FHIR view.
-        location, ecg, nutrition, reproductive, mental and labs are refused (400).
+        location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
 
     Share:
       type: object
@@ -8907,7 +9406,8 @@ components:
       type: object
       description: |
         One page of a Patient's $everything: a FHIR R4 searchset Bundle of the Patient (first
-        page), Observations, Devices and Provenance.
+        page), Observations, Devices, Provenance, lab reports and the resources of the user's
+        health records.
       required: [resourceType, type, link]
       properties:
         resourceType: { type: string, const: Bundle }
@@ -8926,6 +9426,7 @@ components:
                   - $ref: "#/components/schemas/FHIRPatient"
                   - $ref: "#/components/schemas/FHIRObservation"
                   - $ref: "#/components/schemas/FHIRDiagnosticReport"
+                  - $ref: "#/components/schemas/FHIRClinicalResource"
                   - $ref: "#/components/schemas/FHIRDevice"
                   - $ref: "#/components/schemas/FHIRProvenance"
               search:
@@ -9017,7 +9518,57 @@ components:
             required: [fullUrl, resource]
             properties:
               fullUrl: { type: string, format: uri }
-              resource: { $ref: "#/components/schemas/FHIRDiagnosticReport" }
+              resource:
+                oneOf:
+                  - $ref: "#/components/schemas/FHIRDiagnosticReport"
+                  - $ref: "#/components/schemas/FHIRClinicalResource"
+              search:
+                type: object
+                properties:
+                  mode: { type: string, const: match }
+    FHIRClinicalResource:
+      type: object
+      description: |
+        A FHIR R4 resource of the user's health records as the health system wrote it, under
+        this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+        the elements of its type in the FHIR specification; only those below are listed here.
+      required: [resourceType, id, meta, identifier]
+      properties:
+        resourceType: { type: string, enum: [Condition, AllergyIntolerance, MedicationRequest, Immunization, Procedure, DiagnosticReport] }
+        id: { type: string, pattern: "^ehr-[0-9]+$" }
+        meta:
+          type: object
+          required: [source, lastUpdated]
+          properties:
+            source: { type: string, format: uri }
+            lastUpdated: { type: string, format: date-time, description: When the resource last changed here. }
+            profile:
+              type: array
+              description: The profiles the health system claims.
+              items: { type: string }
+          additionalProperties: true
+        identifier:
+          type: array
+          description: The health system's own identifiers, then its resource id.
+          items: { type: object, additionalProperties: true }
+      additionalProperties: true
+    FHIRClinicalBundle:
+      type: object
+      description: A FHIR R4 searchset Bundle of resources of one type of the user's health records.
+      required: [resourceType, type, link]
+      properties:
+        resourceType: { type: string, const: Bundle }
+        type: { type: string, const: searchset }
+        link: { type: array, items: { $ref: "#/components/schemas/FHIRBundleLink" } }
+        entry:
+          type: array
+          description: Absent on an empty page.
+          items:
+            type: object
+            required: [fullUrl, resource]
+            properties:
+              fullUrl: { type: string, format: uri }
+              resource: { $ref: "#/components/schemas/FHIRClinicalResource" }
               search:
                 type: object
                 properties:
@@ -9026,8 +9577,8 @@ components:
       type: object
       description: |
         A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
-        session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
-        docs/labs.md).
+        session, a workout, a daily summary, an ECG recording, a lab result or another
+        observation of a health record (docs/fhir.md, docs/labs.md).
       required: [resourceType, id, status, code, subject]
       properties:
         resourceType: { type: string, const: Observation }

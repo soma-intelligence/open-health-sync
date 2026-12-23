@@ -128,6 +128,52 @@ var storageUnits = map[string]string{
 	"number_of_times_fallen":           "count",
 	"uv_exposure":                      "index",
 
+	// Apple Health biomarkers. Cadence is its own storage unit: count/min is an alias of
+	// bpm, so the mapper's rename to bpm is converted back by a per-type row below.
+	"atrial_fibrillation_burden":            "percent",
+	"heart_rate_recovery_one_minute":        "bpm",
+	"peripheral_perfusion_index":            "percent",
+	"apple_sleeping_breathing_disturbances": "count",
+	"apple_walking_steadiness":              "percent",
+	"walking_asymmetry_percentage":          "percent",
+	"walking_double_support_percentage":     "percent",
+	"walking_step_length":                   "m",
+	"six_minute_walk_test_distance":         "m",
+	"stair_ascent_speed":                    "m/s",
+	"stair_descent_speed":                   "m/s",
+	"time_in_daylight":                      "min",
+	"cycling_cadence":                       "count/min",
+	"cycling_speed":                         "m/s",
+	"cycling_functional_threshold_power":    "W",
+	"cross_country_skiing_speed":            "m/s",
+	"paddle_sports_speed":                   "m/s",
+	"rowing_speed":                          "m/s",
+	"distance_cross_country_skiing":         "m",
+	"distance_paddle_sports":                "m",
+	"distance_rowing":                       "m",
+	"distance_skating_sports":               "m",
+	"swimming_stroke_count":                 "count",
+	"workout_effort_score":                  "score",
+	"estimated_workout_effort_score":        "score",
+
+	// Health Connect names for records that do not name a sport. count/min is the
+	// declared spelling, as for cycling_cadence.
+	"step_cadence":   "count/min",
+	"exercise_power": "W",
+	"exercise_speed": "m/s",
+	"elevation_gain": "m",
+
+	// Device scores: each is the vendor's own figure, named after it, and none is
+	// comparable with another vendor's. The breathing index is Oura's events per hour
+	// of sleep.
+	"garmin_stress_level":         "score",
+	"garmin_body_battery":         "score",
+	"xiaomi_stress_level":         "score",
+	"ultrahuman_recovery_index":   "score",
+	"ultrahuman_movement_index":   "score",
+	"ultrahuman_metabolic_score":  "score",
+	"breathing_disturbance_index": "count/h",
+
 	// Dimensionless provider indices. Declared so a provider cannot start
 	// shipping them with a unit that implies a physical quantity.
 	QTReadinessHRVBalance: "index",
@@ -330,6 +376,24 @@ var metricUnitConversions = map[string]conversion{
 	// strain value was a unit error, and a unit error parks the whole record.
 	"strain|score":         {Factor: 1, To: "index"},
 	"workout_strain|score": {Factor: 1, To: "index"},
+	// Apple Health biomarkers. HealthKit spells a 0..1 fraction "%", which the
+	// apple_health mapper hands over as "fraction".
+	"atrial_fibrillation_burden|fraction":        {Factor: 100, To: "percent"},
+	"peripheral_perfusion_index|fraction":        {Factor: 100, To: "percent"},
+	"apple_walking_steadiness|fraction":          {Factor: 100, To: "percent"},
+	"walking_asymmetry_percentage|fraction":      {Factor: 100, To: "percent"},
+	"walking_double_support_percentage|fraction": {Factor: 100, To: "percent"},
+	// Step length is a body dimension in cm or in; a global cm rule would break height.
+	"walking_step_length|cm": {Factor: 0.01, To: "m"},
+	// Daylight, as for the Apple ring times.
+	"time_in_daylight|ms": {Factor: 1.0 / 60000, To: "min"},
+	"time_in_daylight|s":  {Factor: 1.0 / 60, To: "min"},
+	// Apple's effort score is a 0..10 rating under its own unit name.
+	"workout_effort_score|appleeffortscore":           {Factor: 1, To: "score"},
+	"estimated_workout_effort_score|appleeffortscore": {Factor: 1, To: "score"},
+	// The apple_health mapper renames count/min to bpm (the alias above) before this
+	// point; cadence is stored as count/min, so bpm converts back, one for one.
+	"cycling_cadence|bpm": {Factor: 1, To: "count/min"},
 }
 
 // StorageUnit returns the declared storage unit for a canonical quantity type.

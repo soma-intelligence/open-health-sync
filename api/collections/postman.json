@@ -68,7 +68,7 @@
     {
       "key": "observationId",
       "value": "qs-1234",
-      "description": "The Observation id, as the Bundle gives it: `qs-`, `bp-` (the systolic sample's\nid), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-` or `lab-`, then the stored\nrow id."
+      "description": "The Observation id, as the Bundle gives it: `qs-`, `bp-` (the systolic sample's\nid), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-`, `lab-` or `ehrobs-`, then\nthe stored row id."
     },
     {
       "key": "patientId",
@@ -89,6 +89,11 @@
       "key": "reportId",
       "value": "",
       "description": "The source's report id."
+    },
+    {
+      "key": "resourceId",
+      "value": "",
+      "description": "The resource id, as the Bundle gives it: `ehr-` then the stored row id."
     },
     {
       "key": "runId",
@@ -1522,6 +1527,123 @@
           }
         },
         {
+          "name": "Forecast of the daily figures for today and the next 13 days",
+          "request": {
+            "method": "GET",
+            "description": "Forecast of the daily figures for today and the next 13 days.\n\n`GET /v1/users/{id}/twin/daily`\n\nWhat the user's own history says comes next: a median and the intervals that hold the\nvalue in 50% and in 90% of cases, for each daily figure the model is good enough at. The\nforecast reads up to a year of days that ended yesterday, in the merged view, and is\ncomputed for this request: it is never stored, and it is not a sample. `left_out` names\nevery other figure and why it has no forecast. An estimate from wellness data, not a\nmeasurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the\nmethod and docs/twin/report.md for the measured accuracy.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/twin/daily",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "twin",
+                "daily"
+              ],
+              "query": [
+                {
+                  "key": "tz",
+                  "value": "Europe/Paris",
+                  "description": "IANA time zone of the days. Default the user's own (`timezone`), else UTC.",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Forecast of blood glucose for the next two hours",
+          "request": {
+            "method": "GET",
+            "description": "Forecast of blood glucose for the next two hours.\n\n`GET /v1/users/{id}/twin/glucose`\n\nGlucose every five minutes for the two hours after the user's last CGM reading, from up to\n14 days of readings and logged meals. Not for treatment decisions, and not for anyone who\ntakes insulin: nobody in the training data does, so a user with insulin records gets no\nforecast (`left_out`, reason `insulin`), and the server cannot know of insulin nobody\nrecorded. Computed for this request and never stored. Served when `OHS_TWIN` is on. See\ndocs/twin.md.\n\nWith `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`\nminutes from now: how the glucose of the people in the training data moved after such a\nmeal, not this user's own response. Never a basis for a dose.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/twin/glucose",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "twin",
+                "glucose"
+              ],
+              "query": [
+                {
+                  "key": "tz",
+                  "value": "Europe/Paris",
+                  "description": "IANA time zone of the days. Default the user's own (`timezone`), else UTC.",
+                  "disabled": true
+                },
+                {
+                  "key": "meal_carbs",
+                  "value": "1",
+                  "description": "Grams of carbohydrates of a meal to come.",
+                  "disabled": true
+                },
+                {
+                  "key": "meal_in",
+                  "value": "0",
+                  "description": "Minutes from now until that meal. Needs `meal_carbs`.",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "How far past forecasts were from what this user's devices recorded",
+          "request": {
+            "method": "GET",
+            "description": "How far past forecasts were from what this user's devices recorded.\n\n`GET /v1/users/{id}/twin/accuracy`\n\nMakes the forecasts the user would have had on each of the last 60 days, and every two hours\nof the last 7 days for glucose, each from what was recorded before it, and compares them with\nwhat came after. `last_value_error` is the error of repeating the last known value: a\nforecast is worth showing where `mean_error` is the smaller of the two. Served when\n`OHS_TWIN` is on.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/twin/accuracy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "twin",
+                "accuracy"
+              ],
+              "query": [
+                {
+                  "key": "tz",
+                  "value": "Europe/Paris",
+                  "description": "IANA time zone of the days. Default the user's own (`timezone`), else UTC.",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
           "name": "Category samples (events)",
           "request": {
             "method": "GET",
@@ -2785,6 +2907,12 @@
                   "disabled": true
                 },
                 {
+                  "key": "analyte",
+                  "value": "apob",
+                  "description": "The key of a catalog analyte (`apob`, `hba1c`; the list is in docs/labs.md): the\nresults of any of its LOINC codes. An unknown key is a 400. With `code`, both apply.",
+                  "disabled": true
+                },
+                {
                   "key": "report",
                   "value": "",
                   "description": "The source's report id.",
@@ -3013,7 +3141,7 @@
           "name": "The user's records as FHIR R4 Observations",
           "request": {
             "method": "GET",
-            "description": "The user's records as FHIR R4 Observations.\n\n`GET /v1/users/{id}/fhir/Observation`\n\nThe user's records as one FHIR R4 (4.0.1) `searchset` Bundle of Observations,\n`Content-Type: application/fhir+json`: quantity samples (`qs-` ids), blood pressure\npanels pairing a systolic and a diastolic sample (`bp-`), sleep sessions (`sleep-`),\nworkouts (`workout-`), daily summaries (`daily-`), ECG recordings with their\nvoltage samples (`ecg-`), nutrition logs (`nutrition-`) and lab results (`lab-`),\nmerged in time order (a sample's start, a bedtime, a workout's start, a day at\nmidnight UTC, a recording's or a meal's start, a specimen's collection), then by kind\nand id.\nPaged like every list: the Bundle's `next` link carries the cursor, and there is no\n`next` link on the last page; `total` is left out. A blood pressure pair is never\nsplit across pages, and its two samples are not listed on their own. A page holds at\nmost 100 ECG recordings: one that reaches them ends there, with a `next` link.\nVital signs meet the R4 vital signs profiles they claim in `meta.profile`. The\nmapping (codes, units, categories, provenance and limits) is in docs/fhir.md. In the\nmerged view (the default) a record another source covers better is left out, and a\ndaily summary keeps only the figures it owns (see `view`). The\nfilters below combine: a record is listed when it matches all of them. Errors are\n`application/problem+json` like the rest of the API.",
+            "description": "The user's records as FHIR R4 Observations.\n\n`GET /v1/users/{id}/fhir/Observation`\n\nThe user's records as one FHIR R4 (4.0.1) `searchset` Bundle of Observations,\n`Content-Type: application/fhir+json`: quantity samples (`qs-` ids), blood pressure\npanels pairing a systolic and a diastolic sample (`bp-`), sleep sessions (`sleep-`),\nworkouts (`workout-`), daily summaries (`daily-`), ECG recordings with their\nvoltage samples (`ecg-`), nutrition logs (`nutrition-`), lab results (`lab-`) and the\nother observations of a health record, such as a smoking status (`ehrobs-`),\nmerged in time order (a sample's start, a bedtime, a workout's start, a day at\nmidnight UTC, a recording's or a meal's start, a specimen's collection), then by kind\nand id.\nPaged like every list: the Bundle's `next` link carries the cursor, and there is no\n`next` link on the last page; `total` is left out. A blood pressure pair is never\nsplit across pages, and its two samples are not listed on their own. A page holds at\nmost 100 ECG recordings: one that reaches them ends there, with a `next` link.\nVital signs meet the R4 vital signs profiles they claim in `meta.profile`. The\nmapping (codes, units, categories, provenance and limits) is in docs/fhir.md. In the\nmerged view (the default) a record another source covers better is left out, and a\ndaily summary keeps only the figures it owns (see `view`). The\nfilters below combine: a record is listed when it matches all of them. Errors are\n`application/problem+json` like the rest of the API.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/fhir/Observation",
@@ -3037,13 +3165,13 @@
                 {
                   "key": "code",
                   "value": "http://loinc.org|8867-4",
-                  "description": "A FHIR token `system|code` matched against `Observation.code`: a LOINC code\n(`http://loinc.org|8867-4`; 85354-9, 8480-6 and 8462-4 find the blood pressure\npanels, 93832-4 the sleep sessions, 55411-3 the workouts, 11524-6 the ECG\nrecordings; any LOINC code also finds the lab results of that test), a quantity type\n(`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/quantity-type|heart_rate`,\nlike `type`), or a record type\n(`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/record-type|`\n`blood_pressure`, `sleep_session`, `workout`, `daily_summary`, `ecg_recording` or `nutrition_log`). One value; other\nsystems are a 400. A code no Observation carries is an empty Bundle.",
+                  "description": "A FHIR token `system|code` matched against `Observation.code`: a LOINC code\n(`http://loinc.org|8867-4`; 85354-9, 8480-6 and 8462-4 find the blood pressure\npanels, 93832-4 the sleep sessions, 55411-3 the workouts, 11524-6 the ECG\nrecordings; any LOINC code also finds the lab results and the health record\nobservations of that code), a quantity type\n(`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/quantity-type|heart_rate`,\nlike `type`), or a record type\n(`https://github.com/soma-intelligence/open-health-sync/fhir/CodeSystem/record-type|`\n`blood_pressure`, `sleep_session`, `workout`, `daily_summary`, `ecg_recording` or `nutrition_log`). One value; other\nsystems are a 400. A code no Observation carries is an empty Bundle.",
                   "disabled": true
                 },
                 {
                   "key": "category",
                   "value": "vital-signs",
-                  "description": "An HL7 observation category code, bare or as\n`http://terminology.hl7.org/CodeSystem/observation-category|code`: `vital-signs`,\n`laboratory` (lab results, and the samples of laboratory types), `activity`\n(activity samples, workouts and daily summaries) or `survey` (self reports). One\nvalue. Another code of that system is an empty Bundle; anything\nelse is a 400.",
+                  "description": "An HL7 observation category code, bare or as\n`http://terminology.hl7.org/CodeSystem/observation-category|code`: `vital-signs`,\n`laboratory` (lab results, and the samples of laboratory types), `activity`\n(activity samples, workouts and daily summaries) or `survey` (self reports). Any\nother code of that system finds the health record observations their source filed\nunder it (`social-history`, `exam`), and those come with the codes above too. One\nvalue; anything else is a 400.",
                   "disabled": true
                 },
                 {
@@ -3120,17 +3248,17 @@
                 {
                   "key": "observation_id",
                   "value": "{{observationId}}",
-                  "description": "The Observation id, as the Bundle gives it: `qs-`, `bp-` (the systolic sample's\nid), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-` or `lab-`, then the stored\nrow id."
+                  "description": "The Observation id, as the Bundle gives it: `qs-`, `bp-` (the systolic sample's\nid), `sleep-`, `workout-`, `daily-`, `ecg-`, `nutrition-`, `lab-` or `ehrobs-`, then\nthe stored row id."
                 }
               ]
             }
           }
         },
         {
-          "name": "The user's lab reports as FHIR R4 DiagnosticReports",
+          "name": "The user's reports as FHIR R4 DiagnosticReports",
           "request": {
             "method": "GET",
-            "description": "The user's lab reports as FHIR R4 DiagnosticReports.\n\n`GET /v1/users/{id}/fhir/DiagnosticReport`\n\nOne `searchset` Bundle of DiagnosticReports, one per lab report, each referencing the\nObservations (`lab-` ids) of its results, by the report's earliest collection time\nthen id. Results sent without a report have no DiagnosticReport. Paged like the\nObservation search. See docs/labs.md.",
+            "description": "The user's reports as FHIR R4 DiagnosticReports.\n\n`GET /v1/users/{id}/fhir/DiagnosticReport`\n\nOne `searchset` Bundle of DiagnosticReports. First the lab reports your app uploaded\n(`labreport-` ids), by the report's earliest collection time then id: each references\nthe Observations (`lab-` ids) of its results, and results sent without a report have no\nDiagnosticReport (docs/labs.md). Then the reports of the user's health records\n(`ehr-` ids), laboratory, imaging and any other, as the health system wrote them, in\nthe order they were first stored (docs/fhir.md). Paged like the Observation search.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/fhir/DiagnosticReport",
@@ -3148,7 +3276,7 @@
                 {
                   "key": "category",
                   "value": "LAB",
-                  "description": "`LAB` (bare or with the system `http://terminology.hl7.org/CodeSystem/v2-0074`) or\n`laboratory` (bare or with the observation category system). Another code of\nthose systems is an empty Bundle; another system is a 400. One value.",
+                  "description": "`LAB` (bare or with the system `http://terminology.hl7.org/CodeSystem/v2-0074`) or\n`laboratory` (bare or with the observation category system) finds the laboratory\nreports. Any other token, `code` or `system|code`, finds the health record reports\nthat carry it (`RAD` for radiology). One value.",
                   "disabled": true
                 },
                 {
@@ -3211,7 +3339,396 @@
                 {
                   "key": "report_id",
                   "value": "{{reportId}}",
-                  "description": "The DiagnosticReport id, as the Bundle gives it: `labreport-` then the first 40 hex\ndigits of the SHA-256 of the source's report id."
+                  "description": "The DiagnosticReport id, as the Bundle gives it: `labreport-` then the first 40 hex\ndigits of the SHA-256 of the source's report id, or `ehr-` then the stored row id for\na report of a health record."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "The conditions, problems and diagnoses of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "The conditions, problems and diagnoses of the user's health records.\n\n`GET /v1/users/{id}/fhir/Condition`\n\nOne `searchset` Bundle of the FHIR R4 Condition resources pulled from the user's EHR\n(docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they\nwere first stored. Paged like the Observation search.\nIt records a state, not an event: the search takes no `start` or `end`.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/Condition",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "Condition"
+              ],
+              "query": [
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "The next_cursor of the previous page.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "100",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "One FHIR R4 Condition of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "One FHIR R4 Condition of the user's health records.\n\n`GET /v1/users/{id}/fhir/Condition/{resource_id}`",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/Condition/:resource_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "Condition",
+                ":resource_id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                },
+                {
+                  "key": "resource_id",
+                  "value": "{{resourceId}}",
+                  "description": "The resource id, as the Bundle gives it: `ehr-` then the stored row id."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "The allergies and intolerances of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "The allergies and intolerances of the user's health records.\n\n`GET /v1/users/{id}/fhir/AllergyIntolerance`\n\nOne `searchset` Bundle of the FHIR R4 AllergyIntolerance resources pulled from the user's EHR\n(docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they\nwere first stored. Paged like the Observation search.\nIt records a state, not an event: the search takes no `start` or `end`.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/AllergyIntolerance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "AllergyIntolerance"
+              ],
+              "query": [
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "The next_cursor of the previous page.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "100",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "One FHIR R4 AllergyIntolerance of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "One FHIR R4 AllergyIntolerance of the user's health records.\n\n`GET /v1/users/{id}/fhir/AllergyIntolerance/{resource_id}`",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/AllergyIntolerance/:resource_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "AllergyIntolerance",
+                ":resource_id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                },
+                {
+                  "key": "resource_id",
+                  "value": "{{resourceId}}",
+                  "description": "The resource id, as the Bundle gives it: `ehr-` then the stored row id."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "The prescribed medications of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "The prescribed medications of the user's health records.\n\n`GET /v1/users/{id}/fhir/MedicationRequest`\n\nOne `searchset` Bundle of the FHIR R4 MedicationRequest resources pulled from the user's EHR\n(docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they\nwere first stored. Paged like the Observation search.\nIt records a state, not an event: the search takes no `start` or `end`.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/MedicationRequest",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "MedicationRequest"
+              ],
+              "query": [
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "The next_cursor of the previous page.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "100",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "One FHIR R4 MedicationRequest of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "One FHIR R4 MedicationRequest of the user's health records.\n\n`GET /v1/users/{id}/fhir/MedicationRequest/{resource_id}`",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/MedicationRequest/:resource_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "MedicationRequest",
+                ":resource_id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                },
+                {
+                  "key": "resource_id",
+                  "value": "{{resourceId}}",
+                  "description": "The resource id, as the Bundle gives it: `ehr-` then the stored row id."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "The immunizations of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "The immunizations of the user's health records.\n\n`GET /v1/users/{id}/fhir/Immunization`\n\nOne `searchset` Bundle of the FHIR R4 Immunization resources pulled from the user's EHR\n(docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they\nwere first stored. Paged like the Observation search.\n`start` and `end` compare the time the event took place, a partial date being its first\ninstant in UTC; one without a time is listed only without them.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/Immunization",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "Immunization"
+              ],
+              "query": [
+                {
+                  "key": "start",
+                  "value": "2026-01-01T00:00:00Z",
+                  "description": "Inclusive lower bound, RFC 3339 or YYYY-MM-DD.",
+                  "disabled": true
+                },
+                {
+                  "key": "end",
+                  "value": "2026-01-01T00:00:00Z",
+                  "description": "Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.",
+                  "disabled": true
+                },
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "The next_cursor of the previous page.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "100",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "One FHIR R4 Immunization of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "One FHIR R4 Immunization of the user's health records.\n\n`GET /v1/users/{id}/fhir/Immunization/{resource_id}`",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/Immunization/:resource_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "Immunization",
+                ":resource_id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                },
+                {
+                  "key": "resource_id",
+                  "value": "{{resourceId}}",
+                  "description": "The resource id, as the Bundle gives it: `ehr-` then the stored row id."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "The procedures of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "The procedures of the user's health records.\n\n`GET /v1/users/{id}/fhir/Procedure`\n\nOne `searchset` Bundle of the FHIR R4 Procedure resources pulled from the user's EHR\n(docs/connectors/smart-fhir.md), each as the health system wrote it, in the order they\nwere first stored. Paged like the Observation search.\n`start` and `end` compare the time the event took place, a partial date being its first\ninstant in UTC; one without a time is listed only without them.",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/Procedure",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "Procedure"
+              ],
+              "query": [
+                {
+                  "key": "start",
+                  "value": "2026-01-01T00:00:00Z",
+                  "description": "Inclusive lower bound, RFC 3339 or YYYY-MM-DD.",
+                  "disabled": true
+                },
+                {
+                  "key": "end",
+                  "value": "2026-01-01T00:00:00Z",
+                  "description": "Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.",
+                  "disabled": true
+                },
+                {
+                  "key": "cursor",
+                  "value": "",
+                  "description": "The next_cursor of the previous page.",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "100",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "One FHIR R4 Procedure of the user's health records",
+          "request": {
+            "method": "GET",
+            "description": "One FHIR R4 Procedure of the user's health records.\n\n`GET /v1/users/{id}/fhir/Procedure/{resource_id}`",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/users/:id/fhir/Procedure/:resource_id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "users",
+                ":id",
+                "fhir",
+                "Procedure",
+                ":resource_id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{userId}}"
+                },
+                {
+                  "key": "resource_id",
+                  "value": "{{resourceId}}",
+                  "description": "The resource id, as the Bundle gives it: `ehr-` then the stored row id."
                 }
               ]
             }
@@ -3254,7 +3771,7 @@
           "name": "The Patient and all their records, as FHIR R4 resources",
           "request": {
             "method": "GET",
-            "description": "The Patient and all their records, as FHIR R4 resources.\n\n`GET /v1/users/{id}/fhir/Patient/{patient_id}/$everything`\n\nOne page of a `searchset` Bundle: on the first page the Patient, then the page's\nObservations (`search.mode` `match`, the list and the cursor of the Observation\nsearch), the DiagnosticReports of the page's lab results (`match`), then the Devices\nthey reference (each once per page) and the Provenance of each Observation\n(`include`). Follow the `next` link until there is none: no\nObservation is skipped or repeated. `limit` counts the Observations. See docs/fhir.md.",
+            "description": "The Patient and all their records, as FHIR R4 resources.\n\n`GET /v1/users/{id}/fhir/Patient/{patient_id}/$everything`\n\nOne page of a `searchset` Bundle: on the first page the Patient, then the page's\nObservations (`search.mode` `match`, the list and the cursor of the Observation\nsearch), the DiagnosticReports of the page's uploaded lab results (`match`), then the\nDevices they reference (each once per page) and the Provenance of each Observation\n(`include`). After the last Observation come the resources of the user's health records\n(`match`, `ehr-` ids), in the order they were first stored; `start` and `end` select\namong them the reports, immunizations and procedures by their own time, and the\nconditions, allergies and medications are always there. Follow the `next` link until\nthere is none: no Observation or health record resource is skipped or repeated. `limit`\ncounts both. See docs/fhir.md.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/fhir/Patient/:patient_id/$everything",
@@ -3619,7 +4136,7 @@
           "name": "Everything held about one user, as one zip file",
           "request": {
             "method": "GET",
-            "description": "Everything held about one user, as one zip file.\n\n`GET /v1/users/{id}/archive`\n\nThe answer to a data portability request: one zip file streamed in a single response\n(`Content-Disposition: attachment`) holding `manifest.json` (user, generation time,\ninstance version, record count of each file, a description of each folder),\n`user.json` (the user and its provider connections, never a token),\n`canonical/<list>.ndjson` (every record of samples, category-samples, sleep,\nsleep-phases, workouts, workout-routes, nutrition and daily, the same JSON as the list\nitems, one per line, and ecg, each ECG recording with its voltage samples as\n`GET /v1/users/{id}/ecg/{ecg_id}` returns it), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every\nObservation), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`\n(every raw payload of the user, byte for byte, under its path below the user). A\ntenant key reads any user of the tenant; a user token with scope `read` reads only its\nown user, and another user is a 404. A failure once the file has started cuts the\nconnection, so a truncated archive never looks complete. See docs/exports.md.",
+            "description": "Everything held about one user, as one zip file.\n\n`GET /v1/users/{id}/archive`\n\nThe answer to a data portability request: one zip file streamed in a single response\n(`Content-Disposition: attachment`) holding `manifest.json` (user, generation time,\ninstance version, record count of each file, a description of each folder),\n`user.json` (the user and its provider connections, never a token),\n`canonical/<list>.ndjson` (every record of samples, category-samples, sleep,\nsleep-phases, workouts, workout-routes, nutrition and daily, the same JSON as the list\nitems, one per line, labs, app-records, ecg, each ECG recording with its voltage samples\nas `GET /v1/users/{id}/ecg/{ecg_id}` returns it, and the two lists of a health record:\nclinical-records, its FHIR resources as the health system returned them, and\nehr-observations), `fhir/bundle.json` (a FHIR R4 `collection` Bundle of every\nObservation, lab report and health record resource), `omh/data-points.ndjson` (the Open mHealth data points) and `raw/...`\n(every raw payload of the user, byte for byte, under its path below the user). A\ntenant key reads any user of the tenant; a user token with scope `read` reads only its\nown user, and another user is a 404. A failure once the file has started cuts the\nconnection, so a truncated archive never looks complete. See docs/exports.md.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/archive",

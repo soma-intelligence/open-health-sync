@@ -14,19 +14,20 @@ chose. Open Health Sync does not show consent screens itself.
 
 | Category | What it covers |
 |---|---|
-| `activity` | Steps, distances, energy, floors, workouts, daily summaries, speed and power, reported exertion and muscle soreness |
+| `activity` | Steps, distances, energy, floors, workouts, daily summaries, speed, power and cadence, walking steadiness and gait, reported exertion and muscle soreness |
 | `location` | Workout GPS routes |
 | `heart` | Heart rate, resting and walking heart rate, HRV, RR intervals, rhythm events |
 | `ecg` | Electrocardiograms and their voltage samples |
-| `blood_pressure` | Systolic and diastolic pressure |
+| `blood_pressure` | Systolic and diastolic pressure, hypertension events |
 | `glucose` | Blood glucose (CGM included), insulin delivery |
-| `respiratory` | Respiratory rate, SpO2, VO2 max, lung function, inhaler use |
+| `respiratory` | Respiratory rate, SpO2, perfusion index, breathing disturbances, VO2 max, lung function, inhaler use |
 | `body` | Weight, height, body composition, body and skin temperature |
-| `sleep` | Sleep sessions, phases and scores, reported sleep quality |
+| `sleep` | Sleep sessions, phases and scores, sleep apnea events, reported sleep quality |
 | `nutrition` | Food, drinks, water, caffeine |
-| `reproductive` | Menstrual cycle, ovulation, basal body temperature, sexual activity, pregnancy |
-| `mental` | Mindfulness, state of mind, mood, stress, reported feeling, mood, stress and energy |
-| `labs` | Lab results uploaded to `POST /v1/users/{id}/labs` ([labs.md](labs.md)) |
+| `reproductive` | Menstrual cycle and menstruation periods, ovulation, basal body temperature, sexual activity, contraception, pregnancy, lactation, bleeding, menopause |
+| `mental` | Mindfulness and mindfulness sessions, state of mind, mood, stress, reported feeling, mood, stress and energy |
+| `labs` | Lab results and their reports, uploaded to `POST /v1/users/{id}/labs` or pulled from an EHR ([labs.md](labs.md)) |
+| `clinical` | The rest of a health record pulled from an EHR: conditions, allergies, medications, immunizations, procedures, imaging and other reports, smoking status and questionnaires ([smart-fhir.md](connectors/smart-fhir.md)) |
 | `other` | Anything no category above describes, reported pain included |
 
 A record goes with its parent: route points are `location` but also go when `activity` is not
@@ -35,6 +36,9 @@ workout or a daily summary that stays loses the figures it carries of a refused 
 heart rate and HRV (`heart`), respiratory rate, SpO2 and VO2 max (`respiratory`), a day's sleep
 score (`sleep`), as [share links](share-links.md) file them. `GET /v1/users/{id}/consents`
 returns the list of categories, so your consent screen can follow it.
+
+The vital signs of a health record keep their own category: a blood pressure measured at the clinic
+is `blood_pressure`.
 
 ## How it is enforced
 

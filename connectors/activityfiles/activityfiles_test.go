@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
+	"github.com/soma-intelligence/open-health-sync/internal/etl"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -502,4 +505,195 @@ func TestXMLLatin1(t *testing.T) {
 	in, err := Inspect("gpx", gpx)
 	require.NoError(t, err)
 	require.Equal(t, fixtureStart, in.Start, "a time without an offset is UTC")
+}
+
+// mapBytes maps a file built in a test.
+func mapBytes(t testing.TB, format string, data []byte) model.MapResult {
+	t.Helper()
+	res, err := New().Map(connector.RawRecord{UserID: testUser, Provider: Slug, Fields: fields(t, format, data)})
+	require.NoError(t, err)
+	return res
+}
+
+// cadenceFIT builds a one session FIT file whose records carry the given
+// cadences, one second apart.
+func cadenceFIT(t testing.TB, sport typedef.Sport, sub typedef.SubSport, recs ...fitRecord) []byte {
+	t.Helper()
+	for i := range recs {
+		recs[i].at = i
+	}
+	return buildFIT(t, fitSpec{
+		fileType: typedef.FileActivity, manufacturer: typedef.ManufacturerGarmin,
+		sessions: []fitSessionSpec{{sport: sport, subSport: sub, elapsed: float64(len(recs)), timer: float64(len(recs)), records: recs}},
+	})
+}
+
+// cadenceTCX builds a TCX file of one activity with the given track point
+// bodies, one second apart.
+func cadenceTCX(sport string, points ...string) []byte {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Activities><Activity Sport="` + sport + `"><Id>2026-03-06T07:00:00Z</Id><Lap StartTime="2026-03-06T07:00:00Z"><TotalTimeSeconds>10</TotalTimeSeconds><Track>`)
+	for i, p := range points {
+		b.WriteString(`<Trackpoint><Time>` + time.Date(2026, 3, 6, 7, 0, i, 0, time.UTC).Format(time.RFC3339) + `</Time>` + p + `</Trackpoint>`)
+	}
+	b.WriteString(`</Track></Lap></Activity></Activities></TrainingCenterDatabase>`)
+	return []byte(b.String())
+}
+
+func TestCadenceQuantity(t *testing.T) {
+	for _, tc := range []struct {
+		activity, qt string
+		factor       float64
+	}{
+		{"cycling", "cycling_cadence", 1},
+		{"hand_cycling", "cycling_cadence", 1},
+		{"running", "step_cadence", 2},
+		{"walking", "step_cadence", 2},
+		{"hiking", "step_cadence", 2},
+		{"rowing", "", 0},
+		{"swimming", "", 0},
+		{"other", "", 0},
+	} {
+		qt, factor := cadenceQuantity(tc.activity)
+		require.Equal(t, tc.qt, qt, tc.activity)
+		require.Equal(t, tc.factor, factor, tc.activity)
+	}
+}
+
+func TestFITCadence(t *testing.T) {
+	ride := mapBytes(t, "fit", cadenceFIT(t, typedef.SportCycling, typedef.SubSportRoad,
+		fitRecord{cadence: 85, hr: 120}, fitRecord{hr: 121}, fitRecord{cadence: 86}))
+	require.Equal(t, []float64{85, 86}, values(samples(ride, "cycling_cadence")), "no power on these records")
+	require.Equal(t, "count/min", samples(ride, "cycling_cadence")[0].Unit)
+	require.Empty(t, samples(ride, "step_cadence"))
+
+	run := mapBytes(t, "fit", cadenceFIT(t, typedef.SportRunning, typedef.SubSportGeneric,
+		fitRecord{cadence: 84}, fitRecord{cadence: 84, fracCad: 0.5}))
+	require.Equal(t, []float64{168, 169}, values(samples(run, "step_cadence")))
+	require.Empty(t, samples(run, "cycling_cadence"))
+
+	// A run on a treadmill and a virtual ride keep their cadence: only the
+	// positions are withheld.
+	tread := mapBytes(t, "fit", cadenceFIT(t, typedef.SportRunning, typedef.SubSportTreadmill, fitRecord{cadence: 80}))
+	require.Equal(t, []float64{160}, values(samples(tread, "step_cadence")))
+	virtual := mapBytes(t, "fit", cadenceFIT(t, typedef.SportCycling, typedef.SubSportVirtualActivity,
+		fitRecord{lat: 45, lon: 6, cadence: 90}))
+	require.Equal(t, []float64{90}, values(samples(virtual, "cycling_cadence")))
+	require.Empty(t, virtual.RoutePoints)
+
+	// A cadence of zero, or none, is no sample; so is a sport without a quantity.
+	none := mapBytes(t, "fit", cadenceFIT(t, typedef.SportCycling, typedef.SubSportRoad, fitRecord{hr: 120}, fitRecord{hr: 121}))
+	require.Empty(t, samples(none, "cycling_cadence"))
+	rowing := mapBytes(t, "fit", cadenceFIT(t, typedef.SportRowing, typedef.SubSportGeneric, fitRecord{cadence: 24}))
+	require.Empty(t, samples(rowing, "cycling_cadence"))
+	require.Empty(t, samples(rowing, "step_cadence"))
+}
+
+func TestFITCadenceZeroIsNoSample(t *testing.T) {
+	a := &activity{
+		format: "fit", sha: strings.Repeat("a", 64),
+		sessions: []session{{activity: "cycling", cadence: "cycling_cadence", start: fixtureStart, end: fixtureStart.Add(time.Minute)}},
+	}
+	for i, c := range []float64{0, 70} {
+		p := newPoint(fixtureStart.Add(time.Duration(i) * time.Second))
+		p.cadence, p.sess = c, 0
+		a.points = append(a.points, p)
+	}
+	require.Equal(t, []float64{70}, values(samples(a.mapResult(testUser), "cycling_cadence")))
+}
+
+// A cadence of 0 with a fractional part is no cadence: the fraction does not
+// make it one (0.5 would be 1 step per minute once doubled).
+func TestFITCadenceZeroWithFractionIsNoSample(t *testing.T) {
+	run := mapBytes(t, "fit", cadenceFIT(t, typedef.SportRunning, typedef.SubSportGeneric,
+		fitRecord{zeroCad: true, fracCad: 0.5}, fitRecord{zeroCad: true}, fitRecord{cadence: 84, fracCad: 0.5}))
+	require.Equal(t, []float64{169}, values(samples(run, "step_cadence")))
+}
+
+// A FIT file with records and no session message: the one workout made over
+// the records carries their cadence and power like a session would.
+func TestFITWithoutSessionStoresCadenceAndPower(t *testing.T) {
+	build := func(sport typedef.Sport) []byte {
+		recs := []fitRecord{{at: 0, hr: 120, cadence: 85, power: 200}, {at: 1, hr: 121, cadence: 86, power: 210}}
+		return buildFIT(t, fitSpec{
+			fileType: typedef.FileActivity, manufacturer: typedef.ManufacturerDevelopment,
+			sport:      mesgdef.NewSport(nil).SetSport(sport).SetSubSport(typedef.SubSportGeneric),
+			noSessions: true,
+			sessions:   []fitSessionSpec{{records: recs}},
+		})
+	}
+	ride := mapBytes(t, "fit", build(typedef.SportCycling))
+	require.Len(t, ride.Workouts, 1)
+	require.Equal(t, []float64{85, 86}, values(samples(ride, "cycling_cadence")))
+	require.Equal(t, []float64{200, 210}, values(samples(ride, "cycling_power")))
+	require.Empty(t, samples(ride, "step_cadence"))
+
+	run := mapBytes(t, "fit", build(typedef.SportRunning))
+	require.Equal(t, []float64{170, 172}, values(samples(run, "step_cadence")))
+	require.Empty(t, samples(run, "cycling_cadence"))
+}
+
+func TestFITCadenceSameSecondIsOneSample(t *testing.T) {
+	a, err := parse("fit", cadenceFIT(t, typedef.SportCycling, typedef.SubSportRoad, fitRecord{cadence: 85}))
+	require.NoError(t, err)
+	// A second record at the same second, as a device writes after a pause.
+	dup := a.points[0]
+	dup.cadence = 99
+	a.points = append(a.points, dup)
+	require.Equal(t, []float64{85}, values(samples(a.mapResult(testUser), "cycling_cadence")))
+}
+
+func TestTCXCadence(t *testing.T) {
+	res := mapFile(t, "strava_ride.tcx")
+	require.Equal(t, []float64{80, 82, 84}, values(samples(res, "cycling_cadence")))
+	require.Len(t, samples(res, "cycling_power"), 3, "power is still stored beside it")
+
+	run := mapBytes(t, "tcx", cadenceTCX("Running",
+		`<Extensions><ns3:TPX><ns3:RunCadence>85</ns3:RunCadence></ns3:TPX></Extensions>`,
+		`<Cadence>86</Cadence>`,
+		// Both: RunCadence wins, whatever the order.
+		`<Cadence>10</Cadence><Extensions><ns3:TPX><ns3:RunCadence>87</ns3:RunCadence></ns3:TPX></Extensions>`,
+		`<Extensions><ns3:TPX><ns3:RunCadence>88</ns3:RunCadence></ns3:TPX></Extensions><Cadence>10</Cadence>`,
+		`<Cadence>0</Cadence>`))
+	require.Equal(t, []float64{170, 172, 174, 176}, values(samples(run, "step_cadence")))
+}
+
+func TestTCXCadenceOutOfRangeDoesNotFailTheFile(t *testing.T) {
+	data := cadenceTCX("Running",
+		`<Cadence>-5</Cadence>`, `<Cadence>NaN</Cadence>`, `<Cadence>Inf</Cadence>`,
+		`<Cadence>250</Cadence>`, `<Cadence>85</Cadence>`)
+	res := mapBytes(t, "tcx", data)
+	require.Equal(t, []float64{170}, values(samples(res, "step_cadence")))
+	require.Empty(t, etl.Rejections(etl.ValidateMapResult(&res)))
+	ride := mapBytes(t, "tcx", cadenceTCX("Biking", `<Cadence>400</Cadence>`, `<Cadence>90</Cadence>`))
+	require.Equal(t, []float64{90}, values(samples(ride, "cycling_cadence")))
+}
+
+func TestGPXHasNoCadence(t *testing.T) {
+	gpx := []byte(`<gpx creator="Garmin Connect"><trk><type>cycling</type><trkseg>
+<trkpt lat="45.1" lon="6.1"><time>2026-03-01T08:00:00Z</time><extensions><hr>120</hr><cad>85</cad></extensions></trkpt>
+</trkseg></trk></gpx>`)
+	res := mapBytes(t, "gpx", gpx)
+	require.Empty(t, samples(res, "cycling_cadence"))
+	require.Empty(t, samples(res, "step_cadence"))
+}
+
+func TestInfoCountsCadence(t *testing.T) {
+	in, err := Inspect("tcx", fixture(t, "strava_ride.tcx"))
+	require.NoError(t, err)
+	require.Equal(t, 3, in.Cadence)
+	require.Equal(t, 3, in.Power)
+	require.Equal(t, 3, in.HeartRate)
+}
+
+// TestBothFeetCadenceIsFlagged: a run that states both feet (170 where the
+// stride figure is 85) doubles to 340. That is kept and flagged, not parked.
+func TestBothFeetCadenceIsFlagged(t *testing.T) {
+	res := mapBytes(t, "tcx", cadenceTCX("Running", `<Cadence>170</Cadence>`))
+	require.Equal(t, []float64{340}, values(samples(res, "step_cadence")))
+	errs := etl.ValidateMapResult(&res)
+	require.Empty(t, etl.Rejections(errs))
+	suspicions := etl.Suspicions(errs)
+	require.Len(t, suspicions, 1)
+	require.Equal(t, 340.0, suspicions[0].Value)
 }

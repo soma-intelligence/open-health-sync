@@ -101,6 +101,11 @@ public data class SyncReport(
      * waiting for its retry time.
      */
     val uploadError: Exception? = null,
+    /**
+     * Types not read because this device's Health Connect does not offer them (skin temperature
+     * and mindfulness need a recent version). The other types are read as usual.
+     */
+    val typesUnavailable: Set<HealthConnectRecordType> = emptySet(),
 ) {
     /** Lines read and queued, deletions excluded. */
     val linesQueued: Int get() = linesByType.values.sum()
@@ -156,14 +161,19 @@ public class HealthConnectSync(
     /** The Health Connect permissions the user granted this app. */
     public suspend fun grantedPermissions(): Set<String> = reader.grantedPermissions()
 
-    /** Whether the user granted read access to every type of [types]. */
+    /**
+     * Whether the user granted read access to every type of [types] that this device's Health
+     * Connect offers: a type it lacks (see [SyncReport.typesUnavailable]) cannot be granted and
+     * does not count.
+     */
     public suspend fun hasPermissions(types: Set<HealthConnectRecordType> = allSupportedTypes): Boolean =
-        grantedPermissions().containsAll(authorizationPermissions(types))
+        grantedPermissions().containsAll(authorizationPermissions(types.filter { reader.isAvailable(it) }.toSet()))
 
     /**
      * Reads the changes of [types] and uploads them, then whatever was already waiting in the
      * queue. A type whose read permission is missing is skipped and listed in
-     * [SyncReport.typesWithoutPermission].
+     * [SyncReport.typesWithoutPermission]; one this Health Connect does not offer is skipped and
+     * listed in [SyncReport.typesUnavailable].
      *
      * A failed upload does not throw: the parts stay queued and the report carries
      * [SyncReport.partsPending] and [SyncReport.uploadError]. A failed read does throw (a
@@ -177,6 +187,10 @@ public class HealthConnectSync(
         var readError: Exception? = null
         try {
             for (type in types.sortedBy { it.ordinal }) {
+                if (!reader.isAvailable(type)) {
+                    report.typesUnavailable += type
+                    continue
+                }
                 if (type.readPermission !in granted) {
                     report.typesWithoutPermission += type
                     continue
@@ -349,12 +363,14 @@ public class HealthConnectSync(
         val deletionsByType = LinkedHashMap<String, Int>()
         var skippedRecords = 0
         val typesWithoutPermission = LinkedHashSet<HealthConnectRecordType>()
+        val typesUnavailable = LinkedHashSet<HealthConnectRecordType>()
         val expiredTokenTypes = LinkedHashSet<HealthConnectRecordType>()
         var uploadError: Exception? = null
 
         fun toReport(pending: Int) = SyncReport(
             batchIds.toList(), partsUploaded, duplicateParts, pending, partsDropped, linesByType.toMap(),
-            deletionsByType.toMap(), skippedRecords, typesWithoutPermission.toSet(), expiredTokenTypes.toSet(), uploadError,
+            deletionsByType.toMap(), skippedRecords, typesWithoutPermission.toSet(), expiredTokenTypes.toSet(),
+            uploadError, typesUnavailable.toSet(),
         )
     }
 
@@ -364,6 +380,36 @@ public class HealthConnectSync(
 
         /** Every record type the server stores. Pass it, or a subset, to [sync] and the permission calls. */
         public val allSupportedTypes: Set<HealthConnectRecordType> = HealthConnectRecordType.entries.toSet()
+
+        /**
+         * The 22 record types the SDK read before the biomarker types were added. An app that
+         * keeps passing this set keeps asking for the same permissions and sends the same types;
+         * moving to [allSupportedTypes] asks the user for the new permissions once.
+         */
+        public val typesBeforeBiomarkers: Set<HealthConnectRecordType> = setOf(
+            HealthConnectRecordType.STEPS,
+            HealthConnectRecordType.HEART_RATE,
+            HealthConnectRecordType.RESTING_HEART_RATE,
+            HealthConnectRecordType.HEART_RATE_VARIABILITY_RMSSD,
+            HealthConnectRecordType.OXYGEN_SATURATION,
+            HealthConnectRecordType.RESPIRATORY_RATE,
+            HealthConnectRecordType.BODY_TEMPERATURE,
+            HealthConnectRecordType.BLOOD_PRESSURE,
+            HealthConnectRecordType.BLOOD_GLUCOSE,
+            HealthConnectRecordType.WEIGHT,
+            HealthConnectRecordType.HEIGHT,
+            HealthConnectRecordType.BODY_FAT,
+            HealthConnectRecordType.ACTIVE_CALORIES_BURNED,
+            HealthConnectRecordType.TOTAL_CALORIES_BURNED,
+            HealthConnectRecordType.BASAL_METABOLIC_RATE,
+            HealthConnectRecordType.DISTANCE,
+            HealthConnectRecordType.SLEEP_SESSION,
+            HealthConnectRecordType.EXERCISE_SESSION,
+            HealthConnectRecordType.MENSTRUATION_FLOW,
+            HealthConnectRecordType.INTERMENSTRUAL_BLEEDING,
+            HealthConnectRecordType.NUTRITION,
+            HealthConnectRecordType.HYDRATION,
+        )
 
         /**
          * A 4xx that sending the same part again cannot fix: a malformed part (400), other

@@ -168,6 +168,8 @@ func TestImportFiles(t *testing.T) {
 		"activity files          5", "workouts                6", "stored now              5",
 		"already stored          0", "same file twice         1", "zips opened             2",
 		"other files             2", "skipped, not an activity:", "skipped, could not be read:",
+		// The TCX fixture is the one file with cadence readings (three).
+		"cadence samples         3",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)
@@ -249,7 +251,7 @@ func TestImportFilesDryRunAndUsage(t *testing.T) {
 	if err := run([]string{"import", "files", activityExport(t), "--dry-run"}, &out); err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
-	for _, want := range []string{"dry run done", "activity files          5", "    fit                                      2"} {
+	for _, want := range []string{"dry run done", "activity files          5", "cadence samples         3", "    fit                                      2"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run output lacks %q:\n%s", want, out.String())
 		}

@@ -15,7 +15,7 @@ import (
 func runDoctor(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	quick := fs.Bool("quick", false, "check the database and raw store only")
+	quick := fs.Bool("quick", false, "check the database, its schema and the raw store only")
 	if err := fs.Parse(args); err != nil {
 		return usageErr("usage: ohs doctor [--quick]")
 	}

@@ -486,10 +486,10 @@ func samples(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Quer
 			return Page[Sample]{}, err
 		}
 	}
-	l := list{table: "ohs_data.quantity_samples", timeCol: "start_date", typeCol: "quantity_type", cols: sampleSel.List("")}
-	if err := mergeWhere(ctx, db, tenantID, userID, n, &l, quantityFamily); err != nil {
-		return Page[Sample]{}, err
+	if n.merged() {
+		return mergedSamples(ctx, db, tenantID, userID, n)
 	}
+	l := list{table: "ohs_data.quantity_samples", timeCol: "start_date", typeCol: "quantity_type", cols: sampleSel.List("")}
 	keys := keysFor(ctx, tenantID, userID)
 	return run(ctx, db, tenantID, userID, l, n, func(r pgx.Rows) (Sample, time.Time, int64, error) {
 		var s Sample

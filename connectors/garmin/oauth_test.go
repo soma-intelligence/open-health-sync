@@ -183,3 +183,13 @@ func TestRegistered(t *testing.T) {
 	_, isPush := connector.AsPush(c)
 	assert.True(t, isState && isNotified && isRevoker && isPush)
 }
+
+// A wrong client id or secret is the operator's mistake: it must not send
+// every user to reconnect.
+func TestRefresh_BadClientIsNotReauth(t *testing.T) {
+	f := newFakeGarmin(t)
+	f.TokenStatus, f.TokenBody = http.StatusUnauthorized, `{"error":"invalid_client"}`
+	_, err := f.connector().Refresh(context.Background(), testConn().Tokens)
+	require.ErrorIs(t, err, connector.ErrClientRejected)
+	assert.NotErrorIs(t, err, connector.ErrNeedsReauth)
+}

@@ -116,6 +116,12 @@ struct OutcomeView: View {
                         .textSelection(.enabled)
                 }
             }
+            if !report.typesWithoutPermission.isEmpty {
+                Text("Skipped, not asked for yet: "
+                    + report.typesWithoutPermission.map(HealthDataType.name(forIdentifier:)).joined(separator: ", ")
+                    + ". Tap Allow Health access.")
+                    .foregroundStyle(.secondary)
+            }
             if report.partsUploaded == 0 {
                 Text("Nothing new since the last sync.")
                     .foregroundStyle(.secondary)

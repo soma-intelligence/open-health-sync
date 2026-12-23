@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -152,6 +154,10 @@ func streamKeyOf(provider, source string, sourceKey []byte, sealed bool) string 
 // no sealed bucket (hours whose samples are all still clear). args are the
 // tenant, the user, the type, the range, then the provider when provider
 // (a condition) filters on one.
+//
+// The two are told apart here and not by a join, which is quadratic when the
+// planner has no statistics yet (after a restore or a first import). Once the
+// history is sealed, only the hours of the aggregate are read.
 func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, provider string) iter.Seq2[HourRow, error] {
 	return func(yield func(HourRow, error) bool) {
 		sources, err := hourSources(ctx, db, keys, args, provider)
@@ -160,6 +166,13 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 			return
 		}
 		const where = `tenant_id = $1 AND user_id = $2 AND quantity_type = $3 AND bucket >= $4 AND bucket < $5`
+		// The hours of the aggregate, less those with a sealed bucket. Read
+		// before the buckets: an hour written in between has its bucket then.
+		unsealed, err := hourSet(ctx, db, `SELECT DISTINCT bucket FROM ohs_data.quantity_hourly WHERE `+where+provider, args)
+		if err != nil {
+			yield(HourRow{}, err)
+			return
+		}
 		rows, err := db.Query(ctx, `SELECT `+hourSel.List("")+` FROM ohs_data.quantity_hourly_sealed
 			WHERE `+where+provider+` ORDER BY bucket`, args...)
 		if err != nil {
@@ -178,6 +191,7 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 				yield(HourRow{}, fmt.Errorf("read: stats: scan: %w", err))
 				return
 			}
+			delete(unsealed, r.Bucket.Unix())
 			r.Source = sources[r.Provider+"|"+string(sourceKey)]
 			r.StreamKey = streamKeyOf(r.Provider, r.Source, sourceKey, true)
 			if !worn {
@@ -201,12 +215,28 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 			return
 		}
 
+		if len(unsealed) > 0 && provider != "" {
+			// An hour is sealed whole: a bucket of any provider covers it.
+			sealed, err := hourSet(ctx, db, `SELECT DISTINCT bucket FROM ohs_data.quantity_hourly_sealed WHERE `+where, args[:5])
+			if err != nil {
+				yield(HourRow{}, err)
+				return
+			}
+			for h := range sealed {
+				delete(unsealed, h)
+			}
+		}
+		if len(unsealed) == 0 {
+			return
+		}
+		first, last := int64(math.MaxInt64), int64(math.MinInt64)
+		for h := range unsealed {
+			first, last = min(first, h), max(last, h)
+		}
+		args := slices.Clone(args)
+		args[3], args[4] = time.Unix(first, 0).UTC(), time.Unix(last, 0).UTC().Add(time.Hour)
 		rows, err = db.Query(ctx, `SELECT bucket, provider, source, slug, worn, unit, n, total, low, high
-			FROM ohs_data.quantity_hourly h WHERE `+where+provider+`
-			  AND NOT EXISTS (SELECT 1 FROM ohs_data.quantity_hourly_sealed s
-				WHERE s.tenant_id = h.tenant_id AND s.user_id = h.user_id AND s.quantity_type = h.quantity_type
-				  AND s.bucket = h.bucket)
-			ORDER BY bucket`, args...)
+			FROM ohs_data.quantity_hourly WHERE `+where+provider+` ORDER BY bucket`, args...)
 		if err != nil {
 			yield(HourRow{}, fmt.Errorf("read: stats: %w", err))
 			return
@@ -218,6 +248,9 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 			if err := rows.Scan(&r.Bucket, &r.Provider, &r.Source, &r.Slug, &r.Worn, &r.Unit, &r.N, &sum, &low, &high); err != nil {
 				yield(HourRow{}, fmt.Errorf("read: stats: scan: %w", err))
 				return
+			}
+			if _, ok := unsealed[r.Bucket.Unix()]; !ok {
+				continue // its sealed bucket answered
 			}
 			r.StreamKey = streamKeyOf(r.Provider, r.Source, nil, false)
 			if sum == nil || low == nil || high == nil {
@@ -234,6 +267,27 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 			yield(HourRow{}, fmt.Errorf("read: stats: %w", err))
 		}
 	}
+}
+
+// hourSet runs a query of hours and returns them as Unix times.
+func hourSet(ctx context.Context, db Querier, sql string, args []any) (map[int64]struct{}, error) {
+	rows, err := db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read: stats: hours: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]struct{}{}
+	for rows.Next() {
+		var h time.Time
+		if err := rows.Scan(&h); err != nil {
+			return nil, fmt.Errorf("read: stats: hours: scan: %w", err)
+		}
+		out[h.Unix()] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read: stats: hours: %w", err)
+	}
+	return out, nil
 }
 
 // hourSources resolves the source string of every stream of the sealed

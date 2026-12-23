@@ -119,6 +119,15 @@ func Doctor(ctx context.Context, out io.Writer, o DoctorOptions) error {
 			fmt.Fprintln(out, "warn  vault: vault root key is derived from OHS_ENCRYPTION_KEY: one secret guards both "+
 				"(set OHS_VAULT_ROOT_KEY or OHS_VAULT_ROOT_KEY_FILE, or use a KMS provider)")
 		}
+		if !o.Quick {
+			warnings := transportWarnings(cfg)
+			for _, w := range warnings {
+				fmt.Fprintf(out, "warn  transport: %s\n", w)
+			}
+			if len(warnings) == 0 {
+				report("transport", nil, "nothing leaves this host or its private network in clear")
+			}
+		}
 	}
 
 	// Database and raw store use the raw variables so they are still checked
@@ -126,6 +135,9 @@ func Doctor(ctx context.Context, out io.Writer, o DoctorOptions) error {
 	dbURL := get("OHS_DATABASE_URL", "")
 	dbErr := checkDB(ctx, dbURL, o.Timeout)
 	report("database", dbErr, "")
+	if dbErr == nil {
+		doctorSchema(ctx, out, report, dbURL, o)
+	}
 	report("raw store", checkRawStore(ctx, get("OHS_RAW_STORE", "file:///var/lib/ohs/raw"), o.Timeout, !o.Quick), "")
 
 	if !o.Quick {
@@ -143,6 +155,44 @@ func Doctor(ctx context.Context, out io.Writer, o DoctorOptions) error {
 		return ErrDoctorFailed
 	}
 	return nil
+}
+
+// doctorSchema compares the schema with the one this binary needs. A process
+// whose database is behind or half migrated serves nothing, so the container
+// healthcheck (Quick) must not pass while `ohs up` still migrates.
+func doctorSchema(ctx context.Context, out io.Writer, report func(string, error, string), dbURL string, o DoctorOptions) {
+	const name = "schema"
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	st, err := db.ReadSchemaState(ctx, dbURL)
+	if err != nil {
+		report(name, errors.New(redact(err, dbURL)), "")
+		return
+	}
+	if st.Database == 0 && !st.Dirty && !o.Quick {
+		// The full doctor also runs before the first start, to check a .env.
+		fmt.Fprintf(out, "skip  %s: the database is not migrated yet (ohs migrate up)\n", name)
+		return
+	}
+	if err := schemaUsable(st); err != nil {
+		report(name, err, "")
+		return
+	}
+	if st.Database > st.Binary {
+		fmt.Fprintf(out, "warn  %s: %v\n", name, st.Err())
+		return
+	}
+	report(name, nil, fmt.Sprintf("version %d", st.Database))
+}
+
+// schemaUsable is st.Err, except for a database a newer release migrated, or
+// migrates right now: during a rolling upgrade the processes of the old
+// release keep running on it, and a failed probe would kill them.
+func schemaUsable(st db.SchemaState) error {
+	if st.Database > st.Binary {
+		return nil
+	}
+	return st.Err()
 }
 
 func doctorConnectors(out io.Writer, report func(string, error, string), o DoctorOptions, cfg config.Config, public string) {

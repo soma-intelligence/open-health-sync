@@ -296,8 +296,8 @@ final class HealthSyncBridge: @unchecked Sendable {
 
     // MARK: - Channel values
 
-    /// A report as the Dart side reads it. HealthKit has no upload queue and no permission
-    /// answer, so those members are empty.
+    /// A report as the Dart side reads it. HealthKit has no upload queue and its anchors do
+    /// not expire, so those members are empty.
     static func reportMap(_ report: SyncReport) -> [String: Any] {
         return [
             "batchIds": report.batchIds,
@@ -309,7 +309,7 @@ final class HealthSyncBridge: @unchecked Sendable {
             "deletionsByType": report.deletionsByType,
             "deletionsPendingByType": report.deletionsPendingByType,
             "skippedRecords": report.skippedSamples,
-            "typesWithoutPermission": [String](),
+            "typesWithoutPermission": report.typesWithoutPermission,
             "expiredTokenTypes": [String](),
         ]
     }

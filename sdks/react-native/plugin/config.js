@@ -6,7 +6,8 @@
 /**
  * The Health Connect read permission of each data type Android has
  * (`android.permission.health.` + the value). The keys are the Android names of
- * src/health/types.ts; a test keeps the two lists equal.
+ * src/health/types.ts; a test keeps the two lists equal. A value may repeat: types that
+ * share a permission are declared once by {@link androidPermissions}.
  */
 export const ANDROID_READ_PERMISSIONS = {
   steps: "READ_STEPS",
@@ -31,6 +32,26 @@ export const ANDROID_READ_PERMISSIONS = {
   hydration: "READ_HYDRATION",
   totalEnergy: "READ_TOTAL_CALORIES_BURNED",
   basalMetabolicRate: "READ_BASAL_METABOLIC_RATE",
+  vo2Max: "READ_VO2_MAX",
+  leanBodyMass: "READ_LEAN_BODY_MASS",
+  boneMass: "READ_BONE_MASS",
+  bodyWaterMass: "READ_BODY_WATER_MASS",
+  basalBodyTemperature: "READ_BASAL_BODY_TEMPERATURE",
+  flightsClimbed: "READ_FLOORS_CLIMBED",
+  wheelchairPushes: "READ_WHEELCHAIR_PUSHES",
+  elevationGained: "READ_ELEVATION_GAINED",
+  // Three types share the permission of a sibling: cadence with steps, cycling cadence with
+  // exercise, and menstruation periods with menstrual flow.
+  stepsCadence: "READ_STEPS",
+  cyclingCadence: "READ_EXERCISE",
+  exercisePower: "READ_POWER",
+  exerciseSpeed: "READ_SPEED",
+  skinTemperature: "READ_SKIN_TEMPERATURE",
+  mindfulSession: "READ_MINDFULNESS",
+  menstruationPeriod: "READ_MENSTRUATION",
+  sexualActivity: "READ_SEXUAL_ACTIVITY",
+  ovulationTest: "READ_OVULATION_TEST",
+  cervicalMucus: "READ_CERVICAL_MUCUS",
 };
 
 const PREFIX = "android.permission.health.";

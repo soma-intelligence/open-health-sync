@@ -114,6 +114,8 @@ canonical/workout-routes.ndjson the route points of every workout (each names it
 canonical/nutrition.ndjson
 canonical/daily.ndjson          daily summaries
 canonical/labs.ndjson           lab results
+canonical/ehr-observations.ndjson  observations of a health record that are neither vital signs nor lab results
+canonical/clinical-records.ndjson  FHIR resources of a health record, as the health system returned them
 canonical/ecg.ndjson            ECG recordings, each with its voltage samples
 canonical/app-records.ndjson    the app's own documents (each names its collection)
 fhir/bundle.json                one FHIR R4 Bundle, type collection
@@ -136,8 +138,9 @@ raw/<provider>/<day>/<file>     every raw payload, byte for byte
   recording, `samples.truncated` beyond).
 - **`fhir/bundle.json`**: a Bundle of type `collection` with every Observation the FHIR
   endpoints serve (quantity samples, blood pressure panels, sleep sessions, workouts, daily
-  summaries, ECG recordings with their waveform), as described in [fhir.md](fhir.md). Each `fullUrl` is the Observation's URL on
-  the instance. A user without records gets a Bundle without `entry`.
+  summaries, ECG recordings with their waveform, nutrition logs, lab results), every lab report
+  and every resource of the user's [health records](fhir.md#health-records), as described in
+  [fhir.md](fhir.md). Each `fullUrl` is the resource's URL on the instance. A user without records gets a Bundle without `entry`.
 - **`omh/data-points.ndjson`**: the records that have an Open mHealth schema, as
   `GET /v1/users/{id}/omh/data-points` serves them; see [open-mhealth.md](open-mhealth.md).
 - **`raw/`**: every object of the raw store under `raw/<tenant>/<user>/`, with its path below

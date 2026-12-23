@@ -1,6 +1,6 @@
 # Spec: health data vault
 
-Status: built in 0.3.0 (release N, migration `0050_vault`). The release N+1 migration that drops the clear columns is not built yet. Plan: [plans/vault.md](../plans/vault.md).
+Status: built in 0.4.0 (release N, migration `0050_vault`). The release N+1 migration that drops the clear columns is not built yet. Plan: [plans/vault.md](../plans/vault.md).
 
 ## Problem
 
@@ -151,7 +151,9 @@ Every table of `ohs_data` that holds a value about a person:
 
 `quantity_samples`, `category_samples`, `heartbeat_samples`, `ecg_recordings`, `ecg_samples`,
 `sleep_sessions`, `sleep_phases`, `workouts`, `workout_tracks`, `route_points`,
-`nutrition_logs`, `observations`, `daily_summaries`, `time_tags`, `app_records`, `failed_records`, the derived
+`nutrition_logs`, `observations`, `daily_summaries`, `time_tags`, `app_records`,
+`clinical_records` (migration 0065: the FHIR resources of a health record,
+[health-records.md](health-records.md)), `failed_records`, the derived
 rollup and profile tables when they land, self-reports, and the new
 `quantity_hourly_sealed`, and `series_blobs` (migration 0053: one compressed, sealed blob per
 ECG recording, workout route or heartbeat series, replacing the per-point rows of
@@ -193,9 +195,10 @@ rate, a step count in an hour) that hash can be reversed by trying every candida
 one to one per user. The same key makes the group key of a sealed source:
 `source_key = HMAC(index key, source)` replaces the clear source string in the hourly table.
 
-`daily_summaries` and the other upserts compare rows with `IS DISTINCT FROM` on value columns.
-Sealed bytes differ on every write (fresh nonce), so the comparison moves to a `content_mac`
-column: the HMAC of the row's plaintext. An unchanged row is still not rewritten.
+`daily_summaries`, `category_samples` (since migration 0062) and the other upserts compare rows
+with `IS DISTINCT FROM` on value columns. Sealed bytes differ on every write (fresh nonce), so the
+comparison moves to a `content_mac` column: the HMAC of the row's plaintext. An unchanged row is
+still not rewritten.
 
 ## Aggregates move to Go
 
@@ -302,9 +305,26 @@ The vault is always on, so an upgrade must convert existing data without downtim
 2. `ohs vault seal` converts old rows user by user, in batches, resumable after a stop: seal the
    row, recompute `content_hash` as an HMAC, fill `worn` and `content_mac`, null the clear
    columns, in one transaction per batch. Raw objects are rewritten sealed. The hourly table is
-   rebuilt for each converted user. `ohs vault status` reports what is left.
+   rebuilt for each converted user, the hours of a batch in its transaction, so a stop leaves no
+   sealed sample without its hour. `ohs vault status` reports what is left.
+   The `etl` role runs the same conversion by itself (`OHS_VAULT_AUTO_SEAL`, on by default): one
+   process at a time (an advisory lock), only the users with something clear, at half speed, past
+   a user whose data does not convert, stopped by a key provider outage and tried again later. It
+   ends for good once nothing is left. So by release N+1 an instance that kept running is sealed
+   without a command.
 3. **Release N+1** drops the clear columns and the continuous aggregate. Its migration refuses
    to run while `ohs vault status` would report a clear row, with a message naming the command.
+   It ships no sooner than one release after the background conversion, or every instance that
+   skipped the command would be refused its upgrade.
+4. `ohs vault compact` rewrites every chunk and the plain tables that held clear values
+   (`VACUUM FULL`, a compressed chunk compressed again, the hourly aggregate refreshed), so the
+   dead row versions leave the table files. It waits for the transactions open when it starts,
+   whose snapshots would keep them. WAL archives and older backups keep them until they expire.
+
+Values outside `ohs_data` follow the same steps: a stored `Idempotency-Key` response is sealed
+under a key derived from the tenant key (HKDF-SHA-256, info `ohs.vault.tenant.value.v1`), a
+share label under the user's data key, each with an additional data of its own
+(`ohs.vault.value.v1`, tenant, user, purpose, identity).
 
 Migration numbers were assigned when the branch merged: release N is `0050_vault`, after the
 pre-0.3 migrations 0045 to 0049; release N+1 takes the next free number.
@@ -325,7 +345,7 @@ pre-0.3 migrations 0045 to 0049; release N+1 takes the next free number.
 ## Observability and audit
 
 Audit events: `vault.key_created`, `vault.key_rotated`, `vault.user_shredded`,
-`vault.open_failed`, `vault.seal_progress` (from `ohs vault seal`). Metrics: opens and seals by
+`vault.open_failed`, `vault.seal_progress` (from `ohs vault seal` and the background conversion). Metrics: opens and seals by
 result, cache hits and misses, KMS latency, rows left in clear (until release N+1).
 
 ## Performance targets

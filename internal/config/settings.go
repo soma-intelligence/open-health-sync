@@ -144,6 +144,7 @@ var registry = []Setting{
 	boolSetting("OHS_COMPRESSION", "Compress responses", "Server", "Gzip JSON, NDJSON, FHIR, CSV and YAML responses for clients that accept it. Turn it off behind a proxy that compresses.", "true", ApplyRestart),
 	intSetting("OHS_MAX_CONNECTIONS", "Maximum connections", "Server", "HTTP connections the api role holds open at once. One over it is closed at once.", "4096", 1, math.MaxInt, ApplyRestart),
 	plain("OHS_BOOTSTRAP_TENANT", "Bootstrap tenant", "Server", "Name of a tenant created at first start so an API key can be issued right away. Empty creates none.", "", false),
+	boolSetting("OHS_TWIN", "Digital twin", "Server", "Serve forecasts of a user's own figures (/v1/users/{id}/twin). Computed on request, never stored.", "false", ApplyRestart),
 
 	// Storage
 	plain("OHS_DATABASE_URL", "Database URL", "Storage", "Postgres connection URL.", "", true),
@@ -242,6 +243,7 @@ var registry = []Setting{
 	{Name: "OHS_VAULT_CACHE_TTL", Label: "Key cache lifetime", Section: "Vault", Type: TypeDuration, Default: "10m", Apply: ApplyBootstrap,
 		Help:     "How long an unwrapped user key stays in memory, for example 10m.",
 		Validate: check(positiveDuration("OHS_VAULT_CACHE_TTL"))},
+	boolSetting("OHS_VAULT_AUTO_SEAL", "Seal older data", "Vault", "Seal in the background what an earlier version stored in clear, at half speed so the server stays responsive. False leaves it to `ohs vault seal`.", "true", ApplyBootstrap),
 }
 
 // withNote says how a derived default is computed.

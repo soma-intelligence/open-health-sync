@@ -31,6 +31,8 @@ final class RFC3339Tests: XCTestCase {
         XCTAssertEqual(RFC3339.format(Date(timeIntervalSince1970: 1_768_055_400.25)), "2026-01-10T14:30:00.250Z")
         XCTAssertEqual(RFC3339.format(Date(timeIntervalSince1970: 951_782_400)), "2000-02-29T00:00:00.000Z")
         XCTAssertEqual(RFC3339.format(Date(timeIntervalSince1970: -1)), "1969-12-31T23:59:59.000Z")
+        // The end of a HealthKit entry that is still running: the server reads it as no end.
+        XCTAssertEqual(RFC3339.format(.distantFuture), "4001-01-01T00:00:00.000Z")
     }
 
     func testLocalDay() throws {

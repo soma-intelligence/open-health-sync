@@ -42,7 +42,7 @@ written once, with the boring parts done properly.
 
 ## What ships today
 
-Everything below is in v0.3.0.
+Everything below is in v0.5.0.
 
 <Status is="available" /> **Sources (nineteen):** [Apple Health](/documentation/connectors/apple-health) through your
 iOS app or a Health app export, [Health Connect](/documentation/connectors/health-connect) through your Android app,
@@ -54,7 +54,8 @@ iOS app or a Health app export, [Health Connect](/documentation/connectors/healt
 Mi Fitness data copy, [activity files](/documentation/connectors/activity-files) (FIT, GPX, TCX) and
 [Bluetooth devices](/documentation/connectors/bluetooth) on the standard health profiles. Lab results are uploaded
 as FHIR R4 or JSON ([lab results](https://github.com/soma-intelligence/open-health-sync/blob/main/docs/labs.md)), and a [sandbox provider](/documentation/connectors/sandbox),
-off by default, runs the connect flow on synthetic data. Some need keys that the
+off by default, runs the connect flow on synthetic data. Health records come from an EHR over
+[SMART on FHIR](/documentation/connectors/smart-fhir), in preview. Some need keys that the
 vendor gives to approved developers only: the [sources page](/documentation/connectors/sources)
 says which.
 
@@ -67,8 +68,7 @@ React Native and Flutter (installed from the repository, not from package regist
 Swift SDK reads HealthKit, the Kotlin SDK reads Health Connect, and the React Native and Flutter
 health modules read both through them.
 
-<Status is="planned" /> **Next:** a Garmin Personal API connector, then health records (EHR) through
-SMART on FHIR. The
+<Status is="planned" /> **Next:** a Garmin Personal API connector. The
 [sources page](/documentation/connectors/sources) tracks each one.
 
 <Callout title="Early preview">
@@ -89,7 +89,7 @@ database and raw store. Logs never contain tokens, keys or health values.
     by a business associate agreement. What it gives you: data stays on infrastructure you choose,
     `DELETE /v1/users/{id}` is a hard delete of raw files and rows, `OHS_RETENTION_DAYS` enforces a
     retention period, every query is scoped to a tenant and a user, keys and tokens are stored
-    hashed, provider OAuth tokens are encrypted, and from 0.3.0 health records and raw payloads
+    hashed, provider OAuth tokens are encrypted, and from 0.4.0 health records and raw payloads
     are sealed per user ([security model](/documentation/concepts/security-model)). Ids, types,
     times and units stay readable in the database: use disk or database encryption as well, TLS
     in front of the API, and your own access controls.

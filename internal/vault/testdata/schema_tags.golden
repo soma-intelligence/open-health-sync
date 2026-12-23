@@ -4,6 +4,7 @@ category_samples value_label 2 4
 category_samples source_name 3 4
 category_samples device_id 4 4
 category_samples metadata 5 5
+clinical_records resource 1 5
 daily_summaries readiness_score 1 1
 daily_summaries activity_score 2 1
 daily_summaries sleep_score 3 1

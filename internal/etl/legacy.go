@@ -127,6 +127,12 @@ func convertRow(ctx context.Context, tx TxLike, sc scope, table string, r Row, h
 	if rid, ok := r["id"]; ok {
 		args = append(args, rid)
 		locate = append(locate, fmt.Sprintf("id = $%d", len(args)))
+		// With its time, so a hypertable looks into one chunk, not into
+		// every one of them.
+		if at, ok := r[sealTime[table]].(time.Time); ok {
+			args = append(args, at)
+			locate = append(locate, fmt.Sprintf("%s = $%d::%s", quoteCols([]string{sealTime[table]}), len(args), timeType(table)))
+		}
 	} else {
 		for _, c := range t.Identity {
 			args = append(args, r[c])

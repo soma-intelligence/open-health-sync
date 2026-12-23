@@ -135,7 +135,7 @@ func runMigrate(rest []string, out io.Writer) error {
 		_, err = fmt.Fprintf(out, "schema version %d%s\n", v, suffix)
 		return err
 	}
-	if err := db.Migrate(url, action); err != nil {
+	if err := db.MigrateProgress(url, action, out); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(out, "migrate %s: ok\n", action)

@@ -30,7 +30,7 @@ func TestVaultDefaultsDeriveRootKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := c.Vault
-	if v.Provider != "local" || !v.RootDerived || v.CacheUsers != 1024 || v.CacheTTL != 10*time.Minute || v.HashiCorpMount != "transit" {
+	if v.Provider != "local" || !v.RootDerived || v.CacheUsers != 1024 || v.CacheTTL != 10*time.Minute || v.HashiCorpMount != "transit" || !v.AutoSeal {
 		t.Fatalf("defaults: %+v", v)
 	}
 	want, _ := DeriveVaultRootKey(c.EncryptionKey)
@@ -114,6 +114,7 @@ func TestVaultRefusals(t *testing.T) {
 		"cache users text":      {"OHS_VAULT_CACHE_USERS": "many"},
 		"cache ttl bad":         {"OHS_VAULT_CACHE_TTL": "soon"},
 		"cache ttl negative":    {"OHS_VAULT_CACHE_TTL": "-1m"},
+		"auto seal text":        {"OHS_VAULT_AUTO_SEAL": "later"},
 	} {
 		_, err := load(t, withBase(kv))
 		if err == nil {
@@ -125,6 +126,13 @@ func TestVaultRefusals(t *testing.T) {
 				t.Errorf("%s: the error carries a key: %v", name, err)
 			}
 		}
+	}
+}
+
+func TestVaultAutoSealOff(t *testing.T) {
+	c, err := load(t, withBase(map[string]string{"OHS_VAULT_AUTO_SEAL": "false"}))
+	if err != nil || c.Vault.AutoSeal {
+		t.Fatalf("%v %+v", err, c.Vault)
 	}
 }
 

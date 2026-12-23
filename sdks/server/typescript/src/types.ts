@@ -39,7 +39,7 @@ export interface PageBase {
   next_cursor: string | null;
 }
 
-export type ConsentCategoryName = "activity" | "location" | "heart" | "ecg" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "nutrition" | "reproductive" | "mental" | "labs" | "other";
+export type ConsentCategoryName = "activity" | "location" | "heart" | "ecg" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "nutrition" | "reproductive" | "mental" | "labs" | "clinical" | "other";
 
 export interface ConsentCategory {
   category: ConsentCategoryName;
@@ -1512,6 +1512,113 @@ export interface SampleStatsBucket {
   max: number;
 }
 
+/** A forecast value, in the figure's unit. */
+export interface TwinInterval {
+  median: number;
+  /** The value is between low_50 and high_50 in 50% of cases. */
+  low_50: number;
+  high_50: number;
+  /** The value is between low_90 and high_90 in 90% of cases. */
+  low_90: number;
+  high_90: number;
+}
+
+export interface TwinLeftOut {
+  metric: string;
+  /**
+   * `not_enough_data`: fewer than 7 of the last 56 days hold the figure, or too few
+   * readings in the last six hours. `not_accurate_enough`: the model missed a gate on the
+   * people it was tested on. `stale`: the last reading is two hours old or more.
+   * `insulin`: the user has insulin records, or a prescription for insulin. `too_late`: the planned meal (metric
+   * `meal_scenario`) comes after the end of the forecast.
+   */
+  reason: "not_enough_data" | "not_accurate_enough" | "stale" | "insulin" | "too_late";
+}
+
+export interface TwinDaily {
+  /** Version of the model. */
+  model: string;
+  /** Time zone of the days. */
+  tz: string;
+  /** The last day read: yesterday in tz. */
+  last_day: string;
+  metrics: TwinDailyMetric[];
+  left_out: TwinLeftOut[];
+}
+
+export interface TwinDailyMetric {
+  metric: string;
+  unit: string;
+  /** How many of the last 56 days hold the figure. */
+  days_seen: number;
+  /** The 14 days after last_day. */
+  days: TwinDailyMetricDay[];
+}
+
+export interface TwinDailyMetricDay {
+  median: number;
+  /** The value is between low_50 and high_50 in 50% of cases. */
+  low_50: number;
+  high_50: number;
+  /** The value is between low_90 and high_90 in 90% of cases. */
+  low_90: number;
+  high_90: number;
+  date: string;
+}
+
+export interface TwinStep {
+  median: number;
+  /** The value is between low_50 and high_50 in 50% of cases. */
+  low_50: number;
+  high_50: number;
+  /** The value is between low_90 and high_90 in 90% of cases. */
+  low_90: number;
+  high_90: number;
+  at: string;
+}
+
+export interface TwinGlucose {
+  /** Version of the model. */
+  model: string;
+  metric: string;
+  unit: string;
+  /** The reading the forecast starts from. */
+  last_reading: string | null;
+  /** The 24 five minute steps after last_reading, or none. */
+  steps: TwinStep[];
+  /** The forecast with the planned meal eaten; null without `meal_carbs`. */
+  meal: TwinGlucoseMeal | null;
+  left_out: TwinLeftOut[];
+}
+
+/** The forecast with the planned meal eaten; null without `meal_carbs`. */
+export interface TwinGlucoseMeal {
+  at: string;
+  carbs_g: number;
+  /** The same steps, with the meal. */
+  steps: TwinStep[];
+}
+
+export interface TwinScore {
+  metric: string;
+  unit: string;
+  /** How far ahead, an ISO 8601 duration. */
+  ahead: string;
+  /** How many forecasts were compared. */
+  forecasts: number;
+  /** Mean absolute error of the median. */
+  mean_error: number;
+  /** Mean absolute error of repeating the last known value. */
+  last_value_error: number;
+  /** Share of values inside the 90% interval, 0 to 1. */
+  within_90: number;
+}
+
+export interface TwinAccuracy {
+  daily: TwinScore[];
+  glucose: TwinScore[];
+}
+
 export interface SamplePage {
   data: Sample[];
   /** Null on the last page. */
@@ -1775,6 +1882,7 @@ export interface LabResultInput {
  */
 export interface FHIRLabUpload {
   resourceType: "Bundle" | "DiagnosticReport" | "Observation";
+  [member: string]: unknown;
 }
 
 export interface LabUploadResponse {
@@ -1811,13 +1919,17 @@ export interface LabResult {
   source_code: string | null;
   source_system: string | null;
   display: string | null;
+  /** The key of the catalog analyte of the LOINC code (`cholesterol_total`); null for a code outside the catalog and for a source's own code (docs/labs.md). */
+  analyte: string | null;
+  /** The display name of that analyte. */
+  analyte_name: string | null;
   value: number | null;
   unit: string | null;
   comparator: string | null;
   value_string: string | null;
   value_code: string | null;
   value_system: string | null;
-  /** The value in `normalized_unit`, only for the analytes and units of the normalization table (docs/labs.md). */
+  /** The value in `normalized_unit`, only for the analytes and units of the catalog (docs/labs.md). A result stored before the catalog grew has it computed on read. */
   normalized_value: number | null;
   normalized_unit: string | null;
   reference_low: number | null;
@@ -1895,7 +2007,7 @@ export interface TimeTagPage {
 
 /**
  * The consent categories a share link can hold: those with records in the FHIR view.
- * location, ecg, nutrition, reproductive, mental and labs are refused (400).
+ * location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
  */
 export type ShareCategory = "activity" | "heart" | "blood_pressure" | "glucose" | "respiratory" | "body" | "sleep" | "other";
 
@@ -2251,7 +2363,8 @@ export interface FHIRProvenanceBundleEntrySearch {
 
 /**
  * One page of a Patient's $everything: a FHIR R4 searchset Bundle of the Patient (first
- * page), Observations, Devices and Provenance.
+ * page), Observations, Devices, Provenance, lab reports and the resources of the user's
+ * health records.
  */
 export interface FHIREverythingBundle {
   resourceType: "Bundle";
@@ -2263,7 +2376,7 @@ export interface FHIREverythingBundle {
 
 export interface FHIREverythingBundleEntry {
   fullUrl: string;
-  resource: FHIRPatient | FHIRObservation | FHIRDiagnosticReport | FHIRDevice | FHIRProvenance;
+  resource: FHIRPatient | FHIRObservation | FHIRDiagnosticReport | FHIRClinicalResource | FHIRDevice | FHIRProvenance;
   search?: FHIREverythingBundleEntrySearch;
 }
 
@@ -2344,8 +2457,7 @@ export interface FHIRDiagnosticReportBundle {
 
 export interface FHIRDiagnosticReportBundleEntry {
   fullUrl: string;
-  /** A FHIR R4 DiagnosticReport made from one lab report (docs/labs.md). */
-  resource: FHIRDiagnosticReport;
+  resource: FHIRDiagnosticReport | FHIRClinicalResource;
   search?: FHIRDiagnosticReportBundleEntrySearch;
 }
 
@@ -2354,9 +2466,56 @@ export interface FHIRDiagnosticReportBundleEntrySearch {
 }
 
 /**
+ * A FHIR R4 resource of the user's health records as the health system wrote it, under
+ * this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+ * the elements of its type in the FHIR specification; only those below are listed here.
+ */
+export interface FHIRClinicalResource {
+  resourceType: "Condition" | "AllergyIntolerance" | "MedicationRequest" | "Immunization" | "Procedure" | "DiagnosticReport";
+  id: string;
+  meta: FHIRClinicalResourceMeta;
+  /** The health system's own identifiers, then its resource id. */
+  identifier: (Record<string, unknown>)[];
+  [member: string]: unknown;
+}
+
+export interface FHIRClinicalResourceMeta {
+  source: string;
+  /** When the resource last changed here. */
+  lastUpdated: string;
+  /** The profiles the health system claims. */
+  profile?: string[];
+  [member: string]: unknown;
+}
+
+/** A FHIR R4 searchset Bundle of resources of one type of the user's health records. */
+export interface FHIRClinicalBundle {
+  resourceType: "Bundle";
+  type: "searchset";
+  link: FHIRBundleLink[];
+  /** Absent on an empty page. */
+  entry?: FHIRClinicalBundleEntry[];
+}
+
+export interface FHIRClinicalBundleEntry {
+  fullUrl: string;
+  /**
+   * A FHIR R4 resource of the user's health records as the health system wrote it, under
+   * this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+   * the elements of its type in the FHIR specification; only those below are listed here.
+   */
+  resource: FHIRClinicalResource;
+  search?: FHIRClinicalBundleEntrySearch;
+}
+
+export interface FHIRClinicalBundleEntrySearch {
+  mode?: "match";
+}
+
+/**
  * A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
- * session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
- * docs/labs.md).
+ * session, a workout, a daily summary, an ECG recording, a lab result or another
+ * observation of a health record (docs/fhir.md, docs/labs.md).
  */
 export interface FHIRObservation {
   resourceType: "Observation";
@@ -2486,8 +2645,8 @@ export interface FHIRBundleEntry {
   fullUrl: string;
   /**
    * A FHIR R4 Observation made from one quantity sample, a blood pressure pair, a sleep
-   * session, a workout, a daily summary, an ECG recording or a lab result (docs/fhir.md,
-   * docs/labs.md).
+   * session, a workout, a daily summary, an ECG recording, a lab result or another
+   * observation of a health record (docs/fhir.md, docs/labs.md).
    */
   resource: FHIRObservation;
   search?: FHIRBundleEntrySearch;

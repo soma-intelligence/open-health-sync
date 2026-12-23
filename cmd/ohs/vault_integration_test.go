@@ -125,6 +125,9 @@ func TestVaultCommands(t *testing.T) {
 	wants(t, out, "5 rows and 1 raw objects are still stored clear", "quantity_samples", "ohs vault seal")
 	wants(t, c.mustOHS("vault", "status"), "5 rows and 1 raw objects")
 	wants(t, c.mustOHS("vault", "seal", "--dry-run"), "5 rows and 1 raw objects to seal")
+	if out, err := c.ohs("vault", "compact"); err == nil || !strings.Contains(err.Error(), "ohs vault seal") {
+		t.Fatalf("compact before seal: %v\n%s", err, out)
+	}
 	wants(t, c.mustOHS("doctor"), "ok    vault key provider (local)", "warn  vault: 5 rows and 1 raw objects are still stored clear")
 
 	out = c.mustOHS("vault", "seal", "--batch", "2")
@@ -134,6 +137,15 @@ func TestVaultCommands(t *testing.T) {
 	}
 	wants(t, c.mustOHS("vault", "status", "--check"), "nothing is stored clear")
 	wants(t, c.mustOHS("vault", "seal"), "seal: 0 users, 0 rows, 0 raw objects")
+
+	// The old row versions seal left behind are rewritten away.
+	out = c.mustOHS("vault", "compact", "--dry-run", "--table", "quantity_samples")
+	wants(t, out, "compact --dry-run:", "chunk", "dead rows")
+	out = c.mustOHS("vault", "compact", "--lock-timeout", "5s")
+	wants(t, out, "compact: [1/", "tables and chunks rewritten", `"ohs_core"."idempotency_keys"`)
+	if _, err := c.ohs("vault", "compact", "--table", "ohs_core.tenants"); err == nil {
+		t.Fatal("compact accepts a table it does not rewrite")
+	}
 	var clearValues, buckets int
 	c.scan(&clearValues, `SELECT count(*) FROM ohs_data.quantity_samples WHERE value IS NOT NULL OR source_name IS NOT NULL OR sealed IS NULL`)
 	c.scan(&buckets, `SELECT count(*) FROM ohs_data.quantity_hourly_sealed WHERE user_id = $1`, c.user)

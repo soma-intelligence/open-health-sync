@@ -28,6 +28,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/rawstore"
 	"github.com/soma-intelligence/open-health-sync/internal/settings"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 // syncBuffer is a log sink safe for concurrent writes.
@@ -493,4 +494,47 @@ func TestLiveSettingsApplyWithoutRestart(t *testing.T) {
 	if !ok {
 		t.Log(logs.String())
 	}
+}
+
+// An instance upgraded from a version without the vault seals what that
+// version stored, without a command: the etl role converts it in the
+// background and says when nothing is left.
+func TestRunSealsOlderDataByItself(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	url := db.TestDB(t)
+	pool, err := db.Open(ctx, url)
+	require.NoError(t, err)
+	defer pool.Close()
+	var tn, user uuid.UUID
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO ohs_core.tenants (name) VALUES ('old') RETURNING id`).Scan(&tn))
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO ohs_core.end_users (tenant_id, external_ref) VALUES ($1, 'u') RETURNING id`, tn).Scan(&user))
+	_, err = pool.Exec(ctx, `INSERT INTO ohs_data.quantity_samples
+		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, end_date, content_hash, metadata)
+		SELECT $1, $2, 'dev', 'heart_rate', 60, 'bpm', t, t, 'h' || t, '{}'
+		FROM generate_series(now() - interval '30 days', now() - interval '1 day', interval '1 hour') t`, tn, user)
+	require.NoError(t, err)
+
+	cfg := testConfig(t, url)
+	cfg.Vault.AutoSeal = true
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- runWith(ctx, cfg, logs, options{grace: ShutdownGrace, margin: shutdownMargin, sealDelay: time.Millisecond})
+	}()
+	require.Eventually(t, func() bool {
+		st, err := vault.Status(ctx, pool)
+		return err == nil && st.Sealed()
+	}, 60*time.Second, 50*time.Millisecond, "%s", logs)
+	var clear int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.quantity_samples WHERE value IS NOT NULL`).Scan(&clear))
+	assert.Zero(t, clear)
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "vault: sealing pass done") }, 10*time.Second, 20*time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("the server stopped with the sealer: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	cancel()
+	require.NoError(t, <-done)
 }

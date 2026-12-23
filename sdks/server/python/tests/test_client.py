@@ -4,7 +4,9 @@ what the test queued."""
 
 import json
 import threading
+import time
 import unittest
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -118,6 +120,22 @@ class ClientTest(unittest.TestCase):
             self.client.list_providers()
         self.assertEqual(ctx.exception.status, 502)
         self.assertEqual(ctx.exception.body, "bad gateway")
+
+    def test_error_says_when_to_try_again(self):
+        def wait(value=None):
+            headers = {} if value is None else {"Retry-After": value}
+            self.server.answers.append(_json(429, {"title": "Too Many Requests"}, headers))
+            with self.assertRaises(OhsError) as ctx:
+                self.client.list_providers()
+            return ctx.exception.retry_after_seconds
+
+        self.assertEqual(wait("60"), 60)
+        self.assertIsNone(wait())
+        self.assertIsNone(wait("soon"))
+        # A proxy in front of the instance may send a date.
+        date = wait(formatdate(time.time() + 90, usegmt=True))
+        self.assertTrue(80 < date <= 90, date)
+        self.assertEqual(wait(formatdate(time.time() - 90, usegmt=True)), 0)
 
     def test_no_content(self):
         self.server.answers.append((204, {}, b""))

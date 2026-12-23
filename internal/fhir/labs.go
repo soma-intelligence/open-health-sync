@@ -31,9 +31,6 @@ const (
 	// InterpretationSystem codes the interpretation flags (H, L, N, A,
 	// HH, LL, AA).
 	InterpretationSystem = "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation"
-	// LabReportIDSystem is the system of a DiagnosticReport's identifier:
-	// the source's report id.
-	LabReportIDSystem = Namespace + "/provider/" + labs.Slug + "/report-id"
 )
 
 var interpretationDisplay = map[string]string{
@@ -128,7 +125,7 @@ func FromLabResult(user uuid.UUID, x read.LabResult) Observation {
 		o.ValueQuantity = labQuantity(x.Value, x.Unit)
 		o.ValueQuantity.Comparator = deref(x.Comparator)
 	case deref(x.ValueCode) != "":
-		o.ValueCodeableConcept = &CodeableConcept{Coding: []Coding{{System: deref(x.ValueSystem), Code: *x.ValueCode}}}
+		o.ValueCodeableConcept = &CodeableConcept{Coding: []Coding{{System: deref(x.ValueSystem), Code: *x.ValueCode}}, Text: deref(x.ValueString)}
 	case deref(x.ValueString) != "":
 		o.ValueString = *x.ValueString
 	default:
@@ -179,11 +176,15 @@ type DiagnosticReport struct {
 // FromLabReport maps one lab report to a DiagnosticReport that references
 // the Observation of each of its results.
 func FromLabReport(user uuid.UUID, rep read.LabReport) DiagnosticReport {
+	provider := labs.Slug
+	if len(rep.Results) > 0 {
+		provider = rep.Results[0].Provider
+	}
 	d := DiagnosticReport{
 		ResourceType: "DiagnosticReport",
 		ID:           LabReportID(rep.ID),
-		Meta:         &Meta{Source: Namespace + "/provider/" + labs.Slug},
-		Identifier:   []Identifier{{System: LabReportIDSystem, Value: rep.ID}},
+		Meta:         &Meta{Source: ProviderSystem + "/" + provider},
+		Identifier:   []Identifier{{System: ProviderSystem + "/" + provider + "/report-id", Value: rep.ID}},
 		Status:       deref(rep.Status),
 		Category: []CodeableConcept{{
 			Coding: []Coding{{System: DiagnosticServiceSystem, Code: "LAB", Display: "Laboratory"}},
@@ -211,12 +212,16 @@ func FromLabReport(user uuid.UUID, rep read.LabReport) DiagnosticReport {
 	return d
 }
 
-// DiagnosticReportSet is the searchset Bundle of one page of reports.
-func DiagnosticReportSet(user uuid.UUID, base, self, next string, reps []read.LabReport) SearchBundle[DiagnosticReport] {
-	b := newSearchSet[DiagnosticReport](self, next)
+// DiagnosticReportSet is the searchset Bundle of one page of reports: those an
+// app uploaded, then those of the user's chart.
+func DiagnosticReportSet(user uuid.UUID, base, self, next string, reps []read.LabReport, chart []ClinicalResource) SearchBundle[any] {
+	b := newSearchSet[any](self, next)
 	for _, rep := range reps {
 		d := FromLabReport(user, rep)
 		b.add(base+"/DiagnosticReport/"+d.ID, d, ModeMatch)
+	}
+	for _, c := range chart {
+		b.add(base+"/"+c.Path(), c, ModeMatch)
 	}
 	return b
 }

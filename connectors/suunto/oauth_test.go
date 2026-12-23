@@ -171,6 +171,7 @@ func TestTokenErrors(t *testing.T) {
 		rate   bool
 	}{
 		{http.StatusUnauthorized, `{"error":"unauthorized"}`, true, false},
+		{http.StatusUnauthorized, `{"error":"invalid_client"}`, false, false},
 		{http.StatusBadRequest, `{"error":"invalid_grant"}`, true, false},
 		{http.StatusBadRequest, `{"error":"invalid_request"}`, false, false},
 		{http.StatusTooManyRequests, ``, false, true},

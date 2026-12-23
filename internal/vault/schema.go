@@ -37,7 +37,9 @@ const SeriesTable = "series_blobs"
 // passes. The columns the vault migration adds (sealed, content_mac, source_key,
 // worn, tz, derived, synthesized, summary_date) are listed with the tables they
 // were added to (daily_summaries had summary_date already). captured_at
-// (migration 0045) is clear on the five replaceable tables: it is when the raw
+// (migration 0045, later 0053, 0055 and 0062) is clear on the eight tables whose rows
+// a later copy can replace (quantity_samples, category_samples, sleep_sessions, workouts,
+// nutrition_logs, observations, daily_summaries, series_blobs): it is when the raw
 // object a row came from was captured, an ordering timestamp the writer
 // compares in SQL, and it says nothing the clear ingested_at does not.
 
@@ -96,8 +98,9 @@ var Schema = map[string]Table{
 			{"device_id", 4, KindText},
 			{"metadata", 5, KindJSON},
 		},
-		Clear:    []string{"id", "tenant_id", "user_id", "provider", "source_slug", "external_id", "category_type", "start_date", "end_date", "content_hash", "ingested_at", "sealed", "tz"},
+		Clear:    []string{"id", "tenant_id", "user_id", "provider", "source_slug", "external_id", "category_type", "start_date", "end_date", "content_hash", "ingested_at", "sealed", "content_mac", "tz", "captured_at"},
 		Identity: []string{"content_hash", "start_date"},
+		MAC:      true,
 	},
 	"heartbeat_samples": {
 		Name: "heartbeat_samples",
@@ -291,6 +294,22 @@ var Schema = map[string]Table{
 		},
 		Clear:    []string{"tenant_id", "user_id", "collection", "id", "revision", "deleted", "updated_at", "sealed"},
 		Identity: []string{"collection", "id"},
+	},
+	// clinical_records (migration 0065) holds one FHIR resource of a health
+	// record per row, sealed whole: what a person has, takes or was given, and
+	// when, is in no clear column. resource_type, category (its consent
+	// category) and external_id ("<type>/<id>" at the source) are the type
+	// names and the source id every table keeps clear. The identity is the
+	// source's: a provider slug holds no capital letter and a FHIR type starts
+	// with one, so the two cannot trade bytes.
+	"clinical_records": {
+		Name: "clinical_records",
+		Sealed: []Column{
+			{"resource", 1, KindJSON},
+		},
+		Clear:    []string{"id", "tenant_id", "user_id", "provider", "resource_type", "external_id", "category", "sealed", "content_mac", "captured_at", "ingested_at", "updated_at"},
+		Identity: []string{"provider", "external_id"},
+		MAC:      true,
 	},
 	// failed_records: the id is GENERATED ALWAYS and the identity of the row, but
 	// the multi-row INSERT of the writer gives no ids. The writer must reserve ids

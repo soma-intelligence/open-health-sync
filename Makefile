@@ -29,7 +29,7 @@ test-race:
 # Rewrites internal/db/released_migrations.txt from the migrations on disk,
 # keeping its comment header. The release pull request runs it with the tag
 # to come, so the next cycle cannot add a migration below this release's:
-#   make released-migrations RELEASE_TAG=v0.3.0
+#   make released-migrations RELEASE_TAG=v0.5.0
 released-migrations:
 	@test -n "$(RELEASE_TAG)" || { echo "released-migrations: set RELEASE_TAG=vX.Y.Z" >&2; exit 2; }
 	@f=internal/db/released_migrations.txt; \
@@ -85,7 +85,8 @@ reliability:
 # Upgrade from the last release: builds it from its tag, fills it with the
 # Apple Health fixture, then migrates to this checkout and compares the reads
 # (Postgres in Docker, binaries on the host, port OHS_UPGRADE_PORT, default
-# 18082). OHS_UPGRADE_FROM picks another tag. Needs docker, git with the
+# 18082). OHS_UPGRADE_FROM picks another tag: v0.3.0 is the last release that
+# stored health data in clear, and CI runs both. Needs docker, git with the
 # tags, go, curl, jq. See docs/self-hosting.md#upgrading.
 upgrade-test:
 	test/upgrade/upgrade.sh
@@ -119,7 +120,7 @@ fhir-validate:
 	scripts/fhir-validate.sh
 
 # Checks to run before tagging a release, with the tag to come:
-#   make release-check RELEASE_TAG=v0.3.0
+#   make release-check RELEASE_TAG=v0.5.0
 # The tag's release notes, the compose default version and the list of
 # released migrations (make released-migrations), build, vet, unit
 # tests, the forbidden-terms guard (set OHS_TERMS_FILE or

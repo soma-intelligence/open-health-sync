@@ -113,6 +113,7 @@ func decodeFIT(data []byte) (*activity, error) {
 		s.sport, s.subSport = l.sport, l.subSport
 		s.activity, s.indoor, s.virtual = fitActivity(s.sport, s.subSport)
 		s.power = powerQuantity(s.activity)
+		s.cadence, _ = cadenceQuantity(s.activity)
 		s.summarize(a.points)
 		a.sessions = []session{s}
 	}
@@ -216,6 +217,7 @@ func fitSession(m *mesgdef.Session) session {
 	s.sport, s.subSport = fitName(m.Sport.String()), fitName(m.SubSport.String())
 	s.activity, s.indoor, s.virtual = fitActivity(s.sport, s.subSport)
 	s.power = powerQuantity(s.activity)
+	s.cadence, _ = cadenceQuantity(s.activity)
 	s.start = m.StartTime.UTC()
 
 	s.elapsedS = nonNeg(m.TotalElapsedTimeScaled())
@@ -267,6 +269,13 @@ func fitPoint(r *mesgdef.Record) (point, bool) {
 	}
 	if r.Power != basetype.Uint16Invalid {
 		p.power = float64(r.Power)
+	}
+	// A cadence of 0 is a sensor at rest: no cadence, whatever the fraction says.
+	if r.Cadence != basetype.Uint8Invalid && r.Cadence != 0 {
+		p.cadence = float64(r.Cadence)
+		if fr := r.FractionalCadenceScaled(); !math.IsNaN(fr) {
+			p.cadence += fr
+		}
 	}
 	return p, true
 }

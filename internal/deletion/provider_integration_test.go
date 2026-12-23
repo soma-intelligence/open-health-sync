@@ -148,13 +148,15 @@ func (e *env) seed(t *testing.T, user uuid.UUID, provider, connStatus string) []
 		VALUES ($1, $2, $3, 'alias-1', 'quantity_samples', 'h', now())`, ten, user, provider)
 	e.exec(t, `INSERT INTO ohs_sync.consents (tenant_id, user_id, provider, category, granted, granted_at)
 		VALUES ($1, $2, $3, 'heart', true, now())`, ten, user, provider)
+	e.exec(t, `INSERT INTO ohs_data.clinical_records (tenant_id, user_id, provider, resource_type, external_id, resource)
+		VALUES ($1, $2, $3, 'Condition', 'Condition/c-1', '{"resourceType":"Condition"}')`, ten, user, provider)
 	e.exec(t, `INSERT INTO ohs_sync.consent_events (tenant_id, user_id, provider, category, action)
 		VALUES ($1, $2, $3, 'heart', 'granted')`, ten, user, provider)
 	e.exec(t, `INSERT INTO ohs_sync.consent_purges (tenant_id, user_id, provider, category, finished_at, rows_deleted)
 		VALUES ($1, $2, $3, 'sleep', now(), 0)`, ten, user, provider)
 
 	return []string{
-		"ohs_data.category_samples", "ohs_data.daily_summaries", "ohs_data.deleted_records",
+		"ohs_data.category_samples", "ohs_data.clinical_records", "ohs_data.daily_summaries", "ohs_data.deleted_records",
 		"ohs_data.ecg_recordings", "ohs_data.ecg_samples", "ohs_data.failed_records",
 		"ohs_data.heartbeat_samples", "ohs_data.nutrition_logs", "ohs_data.observations",
 		"ohs_data.quantity_hourly_sealed", "ohs_data.quantity_samples", "ohs_data.record_aliases", "ohs_data.route_points", "ohs_data.series_blobs", "ohs_data.sleep_phases",

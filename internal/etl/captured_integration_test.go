@@ -111,8 +111,9 @@ func TestProcess_StaleObjectDoesNotOverwriteNewerRevision(t *testing.T) {
 	assert.EqualValues(t, 12000, value())
 }
 
-// The capture guard on every replaceable table: daily summaries, nutrition
-// logs, sleep sessions with their phases, workouts with their routes.
+// The capture guard on every replaceable table: category samples, daily
+// summaries, nutrition logs, sleep sessions with their phases, workouts with
+// their routes.
 func TestWriter_StaleCopyIsHeldBackOnEveryReplaceableTable(t *testing.T) {
 	eachMode(t, testWriterStaleCopyIsHeldBackOnEveryReplaceableTable)
 }
@@ -127,6 +128,8 @@ func testWriterStaleCopyIsHeldBackOnEveryReplaceableTable(t *testing.T, e *env) 
 
 	batch := func(steps int, kcal float64, total int, dist float64, phase string) *model.MapResult {
 		return &model.MapResult{
+			CategorySamples: []model.CategorySample{{Provider: "dev", CategoryType: "c", ValueInt: steps, StartDate: at, EndDate: at.Add(time.Hour),
+				ContentHash: "c", Replaceable: true}},
 			DailySummaries: []model.DailySummary{{Provider: "dev", SummaryDate: day, StepCount: ip(steps), ContentHash: "d", Replaceable: true}},
 			NutritionLogs: []model.NutritionLog{{Provider: "dev", StartDate: at, EnergyKcal: fp(kcal),
 				ContentHash: "n", Replaceable: true}},
@@ -140,6 +143,7 @@ func testWriterStaleCopyIsHeldBackOnEveryReplaceableTable(t *testing.T, e *env) 
 	}
 	check := func(steps int, kcal float64, total int, dist float64, phase string) {
 		t.Helper()
+		assert.EqualValues(t, steps, e.scalar(`SELECT value_int FROM ohs_data.category_samples WHERE tenant_id = $1`, e.tenant))
 		assert.EqualValues(t, steps, e.scalar(`SELECT step_count FROM ohs_data.daily_summaries WHERE tenant_id = $1`, e.tenant))
 		assert.EqualValues(t, kcal, e.scalar(`SELECT energy_kcal FROM ohs_data.nutrition_logs WHERE tenant_id = $1`, e.tenant))
 		assert.EqualValues(t, total, e.scalar(`SELECT total_sleep_seconds FROM ohs_data.sleep_sessions WHERE tenant_id = $1`, e.tenant))
@@ -153,7 +157,7 @@ func testWriterStaleCopyIsHeldBackOnEveryReplaceableTable(t *testing.T, e *env) 
 	// An older copy arrives late: nothing moves, and its children are not mixed in.
 	c := e.writeAt(t1, batch(3000, 100, 20000, 4000, "light"))
 	check(9000, 500, 28000, 5200, "deep")
-	for _, table := range []string{tDaily, tNutrition, tSleep, tWorkouts} {
+	for _, table := range []string{tCategory, tDaily, tNutrition, tSleep, tWorkouts} {
 		assert.Equal(t, TableCount{Skipped: 1}, c[table], table)
 	}
 	assert.Equal(t, TableCount{Skipped: 1}, c[tPhases])
@@ -167,7 +171,7 @@ func testWriterStaleCopyIsHeldBackOnEveryReplaceableTable(t *testing.T, e *env) 
 	check(9200, 520, 28200, 5400, "deep")
 
 	// A row stored before captured_at existed carries no order: it is replaced.
-	for _, table := range []string{"daily_summaries", "nutrition_logs", "sleep_sessions", "workouts"} {
+	for _, table := range []string{"category_samples", "daily_summaries", "nutrition_logs", "sleep_sessions", "workouts"} {
 		e.exec(`UPDATE ohs_data.` + table + ` SET captured_at = NULL`)
 	}
 	e.writeAt(t1, batch(1, 2, 3, 4, "light"))
@@ -264,13 +268,15 @@ func testWriterNewerIdenticalCopyAdvancesCaptureTime(t *testing.T, e *env) {
 	ip := func(v int) *int { return &v }
 	fp := func(v float64) *float64 { return &v }
 	tables := map[string]string{
-		"quantity_samples": "value", "daily_summaries": "step_count", "nutrition_logs": "energy_kcal",
+		"quantity_samples": "value", "category_samples": "value_int", "daily_summaries": "step_count", "nutrition_logs": "energy_kcal",
 		"sleep_sessions": "total_sleep_seconds", "workouts": "distance_m",
 	}
 	batch := func(v int) *model.MapResult {
 		return &model.MapResult{
 			QuantitySamples: []model.QuantitySample{{Provider: "dev", QuantityType: "step_count", Value: float64(v), Unit: "count",
 				StartDate: day, EndDate: day, ContentHash: "q", Replaceable: true}},
+			CategorySamples: []model.CategorySample{{Provider: "dev", CategoryType: "c", ValueInt: v, StartDate: day, EndDate: day,
+				ContentHash: "c", Replaceable: true}},
 			DailySummaries: []model.DailySummary{{Provider: "dev", SummaryDate: day, StepCount: ip(v), ContentHash: "d", Replaceable: true}},
 			NutritionLogs: []model.NutritionLog{{Provider: "dev", StartDate: at, EnergyKcal: fp(float64(v)),
 				ContentHash: "n", Replaceable: true}},

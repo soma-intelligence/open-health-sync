@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 // CodedSample is a quantity sample with the standard codes the quantity type
@@ -48,6 +50,9 @@ const (
 	KindNutrition Kind = 6
 	// KindLab is a lab result (a row of ohs_data.observations, read.LabResult).
 	KindLab Kind = 7
+	// KindEHR is another observation of a health record (also a row of
+	// ohs_data.observations, read.EHRObservation).
+	KindEHR Kind = 8
 )
 
 // The two halves of a blood pressure reading.
@@ -71,6 +76,7 @@ type ObservationRecord struct {
 	ECG       *ECGRecordingDetail
 	Nutrition *NutritionLog
 	Lab       *LabResult
+	EHR       *EHRObservation
 }
 
 // ObservationFilter says which records a merged list holds.
@@ -91,11 +97,19 @@ type ObservationFilter struct {
 	// canonical codes (lab:loinc:<code>, lab:local:<code>).
 	Labs     bool
 	LabCodes []string
+	// EHR keeps the other observations of a health record; EHRCodes, when not
+	// nil, only those of these canonical codes, and EHRCategory, when set, only
+	// those of this HL7 observation category. A category is sealed with its
+	// record, so those of another are dropped from a page after it is read:
+	// the page may come back short, with a cursor.
+	EHR         bool
+	EHRCodes    []string
+	EHRCategory string
 }
 
 // AllObservations is the filter that keeps every record.
 func AllObservations() ObservationFilter {
-	return ObservationFilter{Quantities: true, Sleep: true, Workouts: true, Daily: true, ECG: true, Nutrition: true, Labs: true}
+	return ObservationFilter{Quantities: true, Sleep: true, Workouts: true, Daily: true, ECG: true, Nutrition: true, Labs: true, EHR: true}
 }
 
 // And is the filter that keeps what both f and g keep.
@@ -108,21 +122,14 @@ func (f ObservationFilter) And(g ObservationFilter) ObservationFilter {
 		ECG:        f.ECG && g.ECG,
 		Nutrition:  f.Nutrition && g.Nutrition,
 		Labs:       f.Labs && g.Labs,
+		EHR:        f.EHR && g.EHR && (f.EHRCategory == "" || g.EHRCategory == "" || f.EHRCategory == g.EHRCategory),
 	}
 	if out.Labs {
-		switch {
-		case f.LabCodes == nil:
-			out.LabCodes = g.LabCodes
-		case g.LabCodes == nil:
-			out.LabCodes = f.LabCodes
-		default:
-			out.LabCodes = []string{}
-			for _, c := range f.LabCodes {
-				if slices.Contains(g.LabCodes, c) {
-					out.LabCodes = append(out.LabCodes, c)
-				}
-			}
-		}
+		out.LabCodes = both(f.LabCodes, g.LabCodes)
+	}
+	if out.EHR {
+		out.EHRCodes = both(f.EHRCodes, g.EHRCodes)
+		out.EHRCategory = max(f.EHRCategory, g.EHRCategory)
 	}
 	if !out.Quantities {
 		return out
@@ -135,26 +142,37 @@ func (f ObservationFilter) And(g ObservationFilter) ObservationFilter {
 	case f.PanelsOnly || g.PanelsOnly:
 		out.PanelsOnly = true
 		out.Quantities = keepsPanels(f) && keepsPanels(g)
-	case f.Types == nil:
-		out.Types = g.Types
-	case g.Types == nil:
-		out.Types = f.Types
 	default:
-		out.Types = []string{}
-		for _, t := range f.Types {
-			if slices.Contains(g.Types, t) {
-				out.Types = append(out.Types, t)
-			}
+		out.Types = both(f.Types, g.Types)
+	}
+	return out
+}
+
+// both is the names a and b both list; nil lists every name.
+func both(a, b []string) []string {
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	}
+	out := []string{}
+	for _, s := range a {
+		if slices.Contains(b, s) {
+			out = append(out, s)
 		}
 	}
 	return out
 }
 
+// keeps reports whether a list of names that was asked for can match: nil
+// lists every name, an empty one none.
+func keeps(names []string) bool { return names == nil || len(names) > 0 }
+
 // Empty reports whether the filter keeps nothing.
 func (f ObservationFilter) Empty() bool {
-	q := f.Quantities && (f.Types == nil || len(f.Types) > 0)
-	l := f.Labs && (f.LabCodes == nil || len(f.LabCodes) > 0)
-	return !q && !l && !f.Sleep && !f.Workouts && !f.Daily && !f.ECG && !f.Nutrition
+	coded := f.Quantities && keeps(f.Types) || f.Labs && keeps(f.LabCodes) || f.EHR && keeps(f.EHRCodes)
+	return !coded && !f.Sleep && !f.Workouts && !f.Daily && !f.ECG && !f.Nutrition
 }
 
 // Blood pressure pairing. A systolic and a diastolic sample pair when they
@@ -246,7 +264,7 @@ func decodeObsCursor(c string) (time.Time, Kind, int64, error) {
 	t, err1 := time.Parse(time.RFC3339Nano, parts[0])
 	k, err2 := strconv.Atoi(parts[1])
 	id, err3 := strconv.ParseInt(parts[2], 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || k < int(KindQuantity) || k > int(KindLab) {
+	if err1 != nil || err2 != nil || err3 != nil || k < int(KindQuantity) || k > int(KindEHR) {
 		return time.Time{}, 0, 0, ErrInvalidCursor
 	}
 	return t, Kind(k), id, nil
@@ -298,31 +316,32 @@ func cutPage(keys []obsKey, limit int) ([]obsKey, string) {
 }
 
 // Observations lists, in one page, the records f keeps: quantity samples,
-// sleep sessions, workouts, daily summaries, ECG recordings, nutrition logs
-// and lab results, ordered by time (a sample's start, a session's bedtime, a
-// workout's start, a day's date at midnight UTC, a recording's or a log's
-// start, a lab result's collection), then kind, then id. q.Type is
+// sleep sessions, workouts, daily summaries, ECG recordings, nutrition logs,
+// lab results and the other observations of a health record, ordered by time
+// (a sample's start, a session's bedtime, a workout's start, a day's date at
+// midnight UTC, a recording's or a log's start, a lab result's collection, an
+// observation's effective time), then kind, then id. q.Type is
 // ignored (it belongs in f). A systolic sample paired with a diastolic one
 // comes with it as Partner, and the diastolic one is not listed on its own,
 // so a pair is never split across pages. A page holds at most MaxECGPerPage
 // ECG recordings (each comes with its samples): one that reaches it ends
 // there, with a cursor.
 //
-// A page of the merged view with no end is read through windows (see
-// windowed).
+// The merged view decides the quantity samples in memory (mergedPage). The
+// nights and the workouts it still looks up in SQL, so a page with no end
+// that the samples do not fill is read through windows (see windowed).
 func Observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query, f ObservationFilter) (Page[ObservationRecord], error) {
-	if !q.merged() || !q.End.IsZero() || f.Empty() {
-		return observations(ctx, db, tenantID, userID, q, f)
+	o, err := newObservationList(ctx, db, tenantID, userID, q, f)
+	if err != nil {
+		return Page[ObservationRecord]{}, err
 	}
-	since := q.Start
-	if q.Cursor != "" {
-		t, _, _, err := decodeObsCursor(q.Cursor)
-		if err != nil {
-			return Page[ObservationRecord]{}, err
-		}
-		if t.After(since) {
-			since = t
-		}
+	lookups := o.pol != nil && (f.Sleep || f.Workouts)
+	if !lookups || !o.n.End.IsZero() || len(o.samples) > o.n.Limit {
+		return o.page(ctx, o.n.End)
+	}
+	since := o.n.Start
+	if o.after != nil && o.after.t.After(since) {
+		since = o.after.t
 	}
 	mine := "tenant_id = $1 AND user_id = $2"
 	sets := []timed{
@@ -332,73 +351,178 @@ func Observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 		{"ohs_data.daily_summaries WHERE " + mine, "(summary_date::timestamp AT TIME ZONE 'UTC')"},
 		{"ohs_data.ecg_recordings WHERE " + mine, "start_date"},
 		{"ohs_data.nutrition_logs WHERE " + mine, "start_date"},
-		{"ohs_data.observations WHERE " + mine + " AND " + labCond, "ts"},
+		{"ohs_data.observations WHERE " + mine + " AND (" + labCond + " OR " + ehrCond + ")", "ts"},
 	}
 	first := func(from time.Time) (time.Time, error) {
 		return firstFrom(ctx, db, sets, []any{tenantID, userID}, from)
 	}
-	return windowed(since, first, func(end time.Time) (Page[ObservationRecord], error) {
-		wq := q
-		wq.End = end
-		return observations(ctx, db, tenantID, userID, wq, f)
-	})
+	return windowed(since, first, func(end time.Time) (Page[ObservationRecord], error) { return o.page(ctx, end) })
 }
 
-func observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query, f ObservationFilter) (Page[ObservationRecord], error) {
+// observationList is one read of the merged observation list.
+type observationList struct {
+	db               Querier
+	tenantID, userID uuid.UUID
+	n                normalized
+	after            *obsKey // the cursor
+	f                ObservationFilter
+	// pol is nil in the view of every record.
+	pol *fusion.Policy
+	// samples are, in the merged view, the keys of the first quantity
+	// samples of the list, one more than the page holds when there are.
+	samples []obsKey
+}
+
+func newObservationList(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query, f ObservationFilter) (*observationList, error) {
 	cursor := q.Cursor
-	q.Cursor = ""
+	q.Cursor, q.Type = "", ""
 	n, err := q.normalize(false)
 	if err != nil {
-		return Page[ObservationRecord]{}, err
+		return nil, err
 	}
-	var after *obsKey
+	o := &observationList{db: db, tenantID: tenantID, userID: userID, n: n, f: f}
 	if cursor != "" {
 		t, k, id, err := decodeObsCursor(cursor)
 		if err != nil {
-			return Page[ObservationRecord]{}, err
+			return nil, err
 		}
-		after = &obsKey{k, t, id}
+		o.after = &obsKey{k, t, id}
 	}
 	if err := userExists(ctx, db, tenantID, userID); err != nil {
-		return Page[ObservationRecord]{}, err
+		return nil, err
 	}
+	if f.Empty() || !n.merged() {
+		return o, nil
+	}
+	p, err := policy(ctx, db, tenantID, userID, n.Query)
+	if err != nil {
+		return nil, err
+	}
+	o.pol = &p
+	if f.quantities() {
+		if o.samples, err = o.mergedSamples(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return o, nil
+}
+
+// quantities reports whether f keeps quantity samples.
+func (f ObservationFilter) quantities() bool {
+	return f.Quantities && (f.Types == nil || len(f.Types) > 0)
+}
+
+// mergedSamples lists the keys of the quantity samples of the list that the
+// merged view keeps, from the cursor on: enough to fill the page and one more.
+func (o *observationList) mergedSamples(ctx context.Context) ([]obsKey, error) {
+	q := o.n
+	if o.after != nil {
+		// The samples come first among the records of one time.
+		q.afterT, q.afterID, q.paged = o.after.t, o.after.id, true
+		if o.after.kind != KindQuantity {
+			q.afterID = math.MaxInt64
+		}
+	}
+	// A list with the diastolic type also keeps the systolic samples paired
+	// with one.
+	types := o.f.Types
+	switch {
+	case o.f.PanelsOnly:
+		types = []string{Systolic}
+	case slices.Contains(types, Diastolic) && !slices.Contains(types, Systolic):
+		types = append(slices.Clone(types), Systolic)
+	}
+	if len(types) == 1 {
+		q.Type, types = types[0], nil
+	}
+	m := newMergedPage(*o.pol, o.db, o.tenantID, o.userID, q, types, keyColumns)
+	m.hide = o.hidden
+	if err := m.fill(ctx); err != nil {
+		return nil, err
+	}
+	keys := make([]obsKey, 0, o.n.Limit+1)
+	for _, r := range m.rows[:min(len(m.rows), o.n.Limit+1)] {
+		keys = append(keys, obsKey{kind: KindQuantity, t: r.s.StartDate, id: r.s.ID})
+	}
+	return keys, nil
+}
+
+// keyColumns are what the merged view decides on: the records of the page
+// are read back by id.
+var keyColumns = pageColumns{"id, quantity_type, provider, source_slug, start_date, end_date",
+	func(r pgx.Rows, row *pageRow, extra ...any) error {
+		s := &row.s
+		return r.Scan(append([]any{&s.ID, &s.Type, &s.Provider, &s.Source, &s.StartDate, &s.EndDate}, extra...)...)
+	}}
+
+// hidden names the rows the list leaves out whatever their source: the
+// diastolic half of a pair, and a systolic sample that is in none when the
+// filter keeps it only for its pair.
+func (o *observationList) hidden(ctx context.Context, rows []*pageRow) (map[int64]bool, error) {
+	pairedOnly := o.f.PanelsOnly || (o.f.Types != nil && !slices.Contains(o.f.Types, Systolic))
+	var ids []int64
+	var span timeSpan
+	for _, r := range rows {
+		if r.s.Type == Diastolic || (r.s.Type == Systolic && pairedOnly) {
+			ids = append(ids, r.s.ID)
+			span = span.add(r.s.StartDate)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	cond, bounds := span.where("h.start_date", 3, "timestamptz")
+	bd := func(a string) string { return " AND " + a + ".start_date BETWEEN $4::timestamptz AND $5::timestamptz" }
+	found, err := o.db.Query(ctx, `SELECT h.id FROM ohs_data.quantity_samples h
+		WHERE h.tenant_id = $1 AND h.user_id = $2 AND h.id = ANY($3::bigint[])`+cond+`
+		  AND CASE WHEN h.quantity_type = '`+Diastolic+`' THEN `+absorbed("h", bd)+` ELSE NOT `+paired("h", bd)+` END`,
+		append([]any{o.tenantID, o.userID, ids}, bounds...)...)
+	if err != nil {
+		return nil, fmt.Errorf("read: blood pressure pairs: %w", err)
+	}
+	out := map[int64]bool{}
+	var id int64
+	if _, err := pgx.ForEachRow(found, []any{&id}, func() error { out[id] = true; return nil }); err != nil {
+		return nil, fmt.Errorf("read: blood pressure pairs: %w", err)
+	}
+	return out, nil
+}
+
+// page is the page of the list with the records before end (zero: no end).
+func (o *observationList) page(ctx context.Context, end time.Time) (Page[ObservationRecord], error) {
+	n, after, f, pol := o.n, o.after, o.f, o.pol
+	n.End = end
 	out := Page[ObservationRecord]{Records: []ObservationRecord{}}
 	if f.Empty() {
 		return out, nil
 	}
-	var pol *fusion.Policy
-	if n.merged() {
-		p, err := policy(ctx, db, tenantID, userID, n.Query)
-		if err != nil {
-			return Page[ObservationRecord]{}, err
+	if len(o.samples) > n.Limit {
+		// The samples fill the page: no record after the last of them is
+		// on it, whatever its kind.
+		if last := o.samples[n.Limit].t.Add(time.Microsecond); n.End.IsZero() || last.Before(n.End) {
+			n.End = last
 		}
-		pol = &p
 	}
 
-	args := []any{tenantID, userID}
+	args := []any{o.tenantID, o.userID}
 	arg := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
 	var mp *mergeParams
 	if pol != nil {
-		mp = bindMerge(*pol, append(fusion.KnownMetrics(), f.Types...), arg)
 		since := n.Start
 		if after != nil && after.t.After(since) {
 			since = after.t
 		}
-		mp.window(since, n.End)
+		mp = bindMerge(*pol, nil, arg).window(since, n.End)
 	}
-	// mergedOut adds the merged view's condition for a branch.
-	mergedOut := func(where []string, cond func() string) []string {
-		if pol == nil {
-			return where
-		}
-		return append(where, cond())
-	}
-	limit := arg(n.Limit + 1)
+	var limit string
 	var branches []string
 	branch := func(k Kind, from, alias, timeExpr string, where []string) {
+		if limit == "" {
+			limit = arg(n.Limit + 1)
+		}
 		where = append([]string{alias + ".tenant_id = $1", alias + ".user_id = $2"}, where...)
 		if !n.Start.IsZero() {
 			where = append(where, timeExpr+" >= "+arg(n.Start)+"::timestamptz")
@@ -415,7 +539,14 @@ func observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 		branches = append(branches, fmt.Sprintf("(SELECT %d AS kind, %s AS ts, %s.id AS id FROM %s %s WHERE %s ORDER BY 2, 3 LIMIT %s)",
 			k, timeExpr, alias, from, alias, strings.Join(where, " AND "), limit))
 	}
-	if f.Quantities && (f.Types == nil || len(f.Types) > 0) {
+	// merged is the merged view's condition for a branch.
+	merged := func(fam family, alias string) []string {
+		if pol == nil {
+			return nil
+		}
+		return []string{"NOT " + fam.covered(mp, alias, fam.key)}
+	}
+	if f.quantities() && pol == nil {
 		// The pairing subqueries get the page's time bounds too (see bound).
 		var bounds []string
 		if !n.Start.IsZero() {
@@ -442,28 +573,16 @@ func observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 			}
 			where = append(where, cond)
 		}
-		where = mergedOut(where, func() string { return "NOT " + quantityFamily.covered(mp, "q", "") })
 		branch(KindQuantity, "ohs_data.quantity_samples", "q", "q.start_date", where)
 	}
 	if f.Sleep {
-		branch(KindSleep, "ohs_data.sleep_sessions", "s", "s.bedtime_start",
-			mergedOut(nil, func() string { return "NOT " + sleepFamily.covered(mp, "s", fusion.MetricSleep) }))
+		branch(KindSleep, "ohs_data.sleep_sessions", "s", "s.bedtime_start", merged(sleepFamily, "s"))
 	}
 	if f.Workouts {
-		branch(KindWorkout, "ohs_data.workouts", "w", "w.start_date",
-			mergedOut(nil, func() string { return "NOT " + workoutFamily.covered(mp, "w", fusion.MetricWorkouts) }))
+		branch(KindWorkout, "ohs_data.workouts", "w", "w.start_date", merged(workoutFamily, "w"))
 	}
-	// In the merged view a day's row stays when it holds a figure no better
-	// ranked row of the day holds (fetchRecords blanks the figures it does
-	// not own). The figures are sealed, so those keys are found on the opened
-	// rows and merged with the keys of the other kinds below.
-	var dailyKeys []obsKey
 	if f.Daily && pol == nil {
 		branch(KindDaily, "ohs_data.daily_summaries", "d", dailyUTC("d"), nil)
-	} else if f.Daily {
-		if dailyKeys, err = dailyOwnerKeys(ctx, db, tenantID, userID, n, after, *pol, n.Limit+1); err != nil {
-			return Page[ObservationRecord]{}, err
-		}
 	}
 	if f.ECG {
 		// No merged view: two recordings of one moment are two recordings.
@@ -473,7 +592,7 @@ func observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 		// No merged view either: two apps logging one meal are two entries.
 		branch(KindNutrition, "ohs_data.nutrition_logs", "n", "n.start_date", nil)
 	}
-	if f.Labs && (f.LabCodes == nil || len(f.LabCodes) > 0) {
+	if f.Labs && keeps(f.LabCodes) {
 		// No merged view: each lab result is its own record.
 		where := []string{labCondOn("o")}
 		if f.LabCodes != nil {
@@ -481,13 +600,20 @@ func observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 		}
 		branch(KindLab, "ohs_data.observations", "o", "o.ts", where)
 	}
+	if f.EHR && keeps(f.EHRCodes) {
+		where := []string{"o." + ehrCond}
+		if f.EHRCodes != nil {
+			where = append(where, "o.canonical_code = ANY("+arg(f.EHRCodes)+"::text[])")
+		}
+		branch(KindEHR, "ohs_data.observations", "o", "o.ts", where)
+	}
 	var keys []obsKey
 	if len(branches) > 0 {
 		sql := "SELECT kind, ts, id FROM (" + strings.Join(branches, " UNION ALL ") + ") k ORDER BY ts, kind, id LIMIT " + limit
 		if pol != nil {
 			args = append([]any{customPlan}, args...)
 		}
-		rows, err := db.Query(ctx, sql, args...)
+		rows, err := o.db.Query(ctx, sql, args...)
 		if err != nil {
 			return Page[ObservationRecord]{}, fmt.Errorf("read: observations: %w", err)
 		}
@@ -504,10 +630,25 @@ func observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 			return Page[ObservationRecord]{}, fmt.Errorf("read: observations: %w", err)
 		}
 	}
-	if len(dailyKeys) > 0 {
-		// Each list holds the first limit+1 keys of its kinds, so the first
-		// limit+1 of both are among them.
-		keys = append(keys, dailyKeys...)
+	if pol != nil {
+		// The keys the statement does not give: the samples, and the daily
+		// rows. In the merged view a day's row stays when it holds a figure
+		// no better ranked row of the day holds (fetchRecords blanks the
+		// figures it does not own); the figures are sealed, so those rows
+		// are found opened. Each list holds the first limit+1 keys of its
+		// kinds, so the first limit+1 of all are among them.
+		for _, k := range o.samples {
+			if n.End.IsZero() || k.t.Before(n.End) {
+				keys = append(keys, k)
+			}
+		}
+		if f.Daily {
+			days, err := dailyOwnerKeys(ctx, o.db, o.tenantID, o.userID, n, after, *pol, n.Limit+1)
+			if err != nil {
+				return Page[ObservationRecord]{}, err
+			}
+			keys = append(keys, days...)
+		}
 		slices.SortFunc(keys, func(a, b obsKey) int {
 			switch {
 			case obsAfter(a, b):
@@ -520,13 +661,14 @@ func observations(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q
 		keys = keys[:min(len(keys), n.Limit+1)]
 	}
 	keys, out.NextCursor = cutPage(keys, n.Limit)
-	recs, err := fetchRecords(ctx, db, tenantID, userID, keys, pol)
+	recs, err := fetchRecords(ctx, o.db, o.tenantID, o.userID, keys, pol)
 	if err != nil {
 		return Page[ObservationRecord]{}, err
 	}
 	for _, k := range keys {
 		// A record deleted between the two queries is left out.
-		if r, ok := recs[obsKey{kind: k.kind, id: k.id}]; ok {
+		r, ok := recs[obsKey{kind: k.kind, id: k.id}]
+		if ok && (r.EHR == nil || f.EHRCategory == "" || slices.Contains(r.EHR.Categories, f.EHRCategory)) {
 			out.Records = append(out.Records, r)
 		}
 	}
@@ -743,6 +885,22 @@ func fetchRecords(ctx context.Context, db Querier, tenantID, userID uuid.UUID, k
 				return nil
 			}
 			out[obsKey{kind: KindLab, id: x.ID}] = ObservationRecord{Kind: KindLab, Lab: &x}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(ids[KindEHR]) > 0 {
+		err := fetchByIDs(ctx, db, "ohs_data.observations", ehrSel.List("r"), tenantID, userID, ids[KindEHR], spans[KindEHR], "ts", "timestamptz", func(r pgx.Rows) error {
+			x, err := scanEHR(ctx, rd, r)
+			if err != nil {
+				return err
+			}
+			if !strings.HasPrefix(x.Code, model.EHRCodePrefix) {
+				return nil
+			}
+			out[obsKey{kind: KindEHR, id: x.ID}] = ObservationRecord{Kind: KindEHR, EHR: &x}
 			return nil
 		})
 		if err != nil {

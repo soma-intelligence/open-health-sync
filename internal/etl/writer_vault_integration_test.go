@@ -6,6 +6,7 @@ package etl
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -53,6 +54,8 @@ func everyFamily(at time.Time) *model.MapResult {
 		DailySummaries: []model.DailySummary{{Provider: "dev", SummaryDate: dateOnly(at.AddDate(0, 0, -3)), RestingHR: f(52),
 			StepCount: n(9000), ContentHash: "d1", Replaceable: true}},
 		Observations: []model.Observation{{TS: at, CanonicalCode: "body_temperature", ValueNum: f(36.6), UnitUCUM: "Cel"}},
+		ClinicalRecords: []model.ClinicalRecord{{Provider: "dev", ResourceType: "Condition", ExternalID: "Condition/c1",
+			Category: model.CategoryClinical, Resource: json.RawMessage(`{"resourceType":"Condition","id":"c1","code":{"text":"Asthma"}}`)}},
 	}
 }
 
@@ -62,7 +65,7 @@ func everyFamily(at time.Time) *model.MapResult {
 // is checked apart.
 var etlWritten = []string{
 	tQuantity, tCategory, tSleep, tPhases, tWorkouts, tNutrition, tECG, tSeries,
-	tDaily, tObservation, "failed_records",
+	tDaily, tObservation, tClinical, "failed_records",
 }
 
 // Every row the ETL writes for a user with keys is sealed: the sealed value is

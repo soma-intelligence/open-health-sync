@@ -23,6 +23,9 @@ struct ExampleApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(AppModel.shared)
+                #if DEBUG
+                .modifier(UITestRequest(model: .shared))
+                #endif
         }
     }
 }

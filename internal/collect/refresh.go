@@ -91,9 +91,15 @@ func (d Deps) refresh(ctx context.Context, tenantID, userID uuid.UUID, provider,
 	if c.status != StatusActive {
 		return connector.Connection{}, errInactive
 	}
-	conn, err := d.renewLocked(ctx, ctx, tx, c, rejected)
+	// From here only the provider call follows ctx. Once the provider rotated
+	// the refresh token the stored one is spent: a stop (a deploy, a job past
+	// its time) between its answer and the commit would lose the new one, and
+	// the next refresh would send the user to connect again.
+	store, cancel := outlive(ctx, storeGrace)
+	defer cancel()
+	conn, err := d.renewLocked(store, ctx, tx, c, rejected)
 	if errors.Is(err, connector.ErrNeedsReauth) {
-		if cerr := tx.Commit(ctx); cerr != nil {
+		if cerr := tx.Commit(store); cerr != nil {
 			return connector.Connection{}, fmt.Errorf("commit: %w", cerr)
 		}
 		return connector.Connection{}, err
@@ -101,10 +107,25 @@ func (d Deps) refresh(ctx context.Context, tenantID, userID uuid.UUID, provider,
 	if err != nil {
 		return connector.Connection{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(store); err != nil {
 		return connector.Connection{}, fmt.Errorf("commit: %w", err)
 	}
 	return conn, nil
+}
+
+// storeGrace bounds the database work that stores refreshed tokens after the
+// context of the caller ended. It fits the margin a shutdown leaves after its
+// grace period.
+const storeGrace = 2 * time.Second
+
+// outlive returns a context that ends d after ctx does.
+func outlive(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(d, cancel) })
+	return out, func() {
+		stop()
+		cancel()
+	}
 }
 
 // renewLocked returns the connection of c, a row the caller locked FOR UPDATE

@@ -50,8 +50,8 @@ func noon(date string) time.Time {
 }
 
 // seedCycles writes three periods (2 Jan, 30 Jan, 27 Feb 2026) from two
-// providers, with a none day, intermenstrual bleeding and a mindful session
-// that must all be ignored.
+// providers, with a none day, intermenstrual bleeding, a menstrual period and a
+// mindful session that must all be ignored.
 func (e *env) seedCycles(tn, u uuid.UUID) {
 	e.t.Helper()
 	for _, d := range []string{"2026-01-02", "2026-01-03", "2026-01-04"} {
@@ -62,6 +62,8 @@ func (e *env) seedCycles(tn, u uuid.UUID) {
 	e.category(tn, u, "apple_health", "menstrual_flow", "none", noon("2026-01-10"), "")
 	e.category(tn, u, "apple_health", "intermenstrual_bleeding", "", noon("2026-01-15"), "")
 	e.category(tn, u, "apple_health", "mindful_session", "done", noon("2026-01-16"), "")
+	// A Health Connect period has no flow per day: it does not start a cycle.
+	e.category(tn, u, "health_connect", "menstrual_period", "", noon("2026-01-20"), "")
 	for _, d := range []string{"2026-01-30", "2026-01-31", "2026-02-03"} {
 		e.category(tn, u, "apple_health", "menstrual_flow", "light", noon(d), "")
 	}
@@ -150,6 +152,26 @@ func TestMenstrualCycles(t *testing.T) {
 		assert.Equal(t, want, e.do("GET", path, e.keyA, nil).code, path)
 	}
 	assert.Equal(t, http.StatusNotFound, e.do("GET", base, e.keyB, nil).code, "another tenant")
+}
+
+// A flow sample HealthKit has not ended is stored without an end_date: the
+// cycle reader only uses its start, so it counts like any other flow day.
+func TestMenstrualCyclesFlowWithoutAnEnd(t *testing.T) {
+	e := newEnv(t)
+	u := e.user(e.tenantA, "a-1")
+	for _, d := range []string{"2026-01-02", "2026-01-03"} {
+		e.exec(`INSERT INTO ohs_data.category_samples
+			(tenant_id, user_id, provider, category_type, value_label, start_date, end_date, content_hash, metadata)
+			VALUES ($1, $2, 'apple_health', 'menstrual_flow', 'medium', $3, NULL, $4, '{"ongoing":true}'::jsonb)`,
+			e.tenantA, u, noon(d), uuid.NewString())
+	}
+	p := e.cycles("/v1/users/" + u.String() + "/menstrual-cycles")
+	require.Len(t, p.Data, 1)
+	assert.Equal(t, "2026-01-02", p.Data[0].StartDate)
+	assert.Equal(t, "2026-01-03", p.Data[0].PeriodEndDate)
+	assert.Equal(t, 2, p.Data[0].PeriodLengthDays)
+	require.Len(t, p.Data[0].FlowDays, 2)
+	assert.Equal(t, "medium", p.Data[0].FlowDays[0].Flow)
 }
 
 // A user of another tenant with flow on the same days never leaks in.

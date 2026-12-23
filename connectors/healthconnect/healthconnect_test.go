@@ -5,6 +5,7 @@ package healthconnect
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
+	"github.com/soma-intelligence/open-health-sync/internal/etl"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -237,11 +239,77 @@ func TestMapMenstruation(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestMapBodyComposition: the mass records of a body composition scale. The
+// Withings app writes muscle mass as LeanBodyMass (bone is not in it), so its
+// line is stored as muscle_mass; another app's LeanBodyMass stays lean_body_mass.
+func TestMapBodyComposition(t *testing.T) {
+	at := time.Date(2026, 3, 2, 6, 50, 0, 0, time.UTC)
+	for id, want := range map[string]struct {
+		qt     string
+		v      float64
+		source string
+	}{
+		"lb-1": {"muscle_mass", 55.1, "withings"},
+		"bo-1": {"bone_mass", 2.9, "withings"},
+		"bw-1": {"water_mass", 40.2, "withings"},
+		"lb-2": {"lean_body_mass", 58.3, "com_example_scale"},
+	} {
+		t.Run(id, func(t *testing.T) {
+			res := mapOne(t, lines(t)[id])
+			require.Len(t, res.QuantitySamples, 1)
+			s := res.QuantitySamples[0]
+			require.Equal(t, want.qt, s.QuantityType)
+			require.Equal(t, want.v, s.Value)
+			require.Equal(t, want.source, s.SourceSlug)
+			require.Equal(t, id, s.ExternalID)
+			if id != "lb-2" {
+				require.Equal(t, at, s.StartDate)
+				require.Equal(t, "Withings Body Comp", s.DeviceID)
+				require.Equal(t, "scale", s.Metadata["device_type"])
+			}
+			// The record type stays in metadata, so a muscle_mass row shows it came
+			// from a LeanBodyMass record.
+			require.Equal(t, lines(t)[id]["recordType"], s.Metadata["record_type"])
+			require.Equal(t, 60, s.Metadata["utc_offset_minutes"])
+
+			v, unit, err := model.ToStorageUnit(s.QuantityType, s.Value, s.Unit)
+			require.NoError(t, err)
+			require.Equal(t, "kg", unit)
+			require.Equal(t, want.v, v)
+			require.Empty(t, etl.ValidateMapResultAt(&res, at.Add(time.Hour)), "inside the type's bands")
+		})
+	}
+
+	// The same weigh-in from the Withings API is stored under the same names, so
+	// the merged view can rank one against the other.
+	lean := lines(t)["lb-1"]
+	lean["metadata"].(map[string]any)["dataOrigin"] = "com.withings.wiscale2.beta"
+	require.Equal(t, "muscle_mass", mapOne(t, lean).QuantitySamples[0].QuantityType, "any Withings package")
+
+	// An edited weigh-in keeps its id: a new value replaces the stored one.
+	edited := lines(t)["bo-1"]
+	edited["massKilograms"] = 3.0
+	a, b := mapOne(t, lines(t)["bo-1"]).QuantitySamples[0], mapOne(t, edited).QuantitySamples[0]
+	require.Equal(t, a.ContentHash, b.ContentHash)
+	require.True(t, b.Replaceable)
+}
+
+func TestMapBodyCompositionErrors(t *testing.T) {
+	// A mass record carries massKilograms; another field is no value.
+	noValue := instantLine("BoneMass", "weightKilograms", 3, "")
+	_, err := New().Map(connector.RawRecord{UserID: testUser, Fields: noValue})
+	require.EqualError(t, err, "health_connect: BoneMass id-BoneMass: no value")
+
+	// Zero is mapped, and refused by validation (a mass is above zero).
+	zero := mapOne(t, instantLine("BodyWaterMass", "massKilograms", 0, ""))
+	require.NotEmpty(t, etl.Rejections(etl.ValidateMapResultAt(&zero, time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))))
+}
+
 func TestMapDeletionAndUnknown(t *testing.T) {
 	res := mapOne(t, lines(t)["st-0"])
 	require.Equal(t, []model.Deletion{{ExternalID: "st-0"}}, res.Deletions)
 
-	res = mapOne(t, lines(t)["vo-1"])
+	res = mapOne(t, lines(t)["pl-1"])
 	require.Equal(t, model.MapResult{}, res)
 
 	_, err := New().Map(connector.RawRecord{Fields: map[string]any{"recordType": "Deletion"}})
@@ -370,4 +438,435 @@ func TestParseOffset(t *testing.T) {
 	}
 	_, ok := parseOffset("Europe/Paris")
 	require.False(t, ok)
+}
+
+// TestMapBiomarkerRecords pins the simple records of the biomarkers work: the
+// name, the unit, the value, and the metadata each one keeps.
+func TestMapBiomarkerRecords(t *testing.T) {
+	at := time.Date(2026, 5, 4, 6, 30, 0, 0, time.UTC)
+	start := time.Date(2026, 5, 4, 8, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC)
+	instantCases := []struct {
+		recordType string
+		fields     map[string]any
+		qt, unit   string
+		value      float64
+		md         map[string]any
+	}{
+		{"Vo2Max", map[string]any{"vo2MillilitersPerMinuteKilogram": 45.0, "measurementMethod": "cooper_test"},
+			"vo2_max", "mL/kg/min", 45, map[string]any{"measurement_method": "cooper_test"}},
+		{"Vo2Max", map[string]any{"vo2MillilitersPerMinuteKilogram": 45.0, "measurementMethod": "other"},
+			"vo2_max", "mL/kg/min", 45, nil},
+		{"BasalBodyTemperature", map[string]any{"temperatureCelsius": 36.4, "measurementLocation": "mouth"},
+			"basal_body_temperature", "celsius", 36.4, map[string]any{"measurement_location": "mouth"}},
+	}
+	for _, tc := range instantCases {
+		t.Run(tc.recordType, func(t *testing.T) {
+			line := map[string]any{
+				"recordType": tc.recordType, "metadata": map[string]any{"id": "b-1"}, "time": "2026-05-04T06:30:00Z",
+			}
+			for k, v := range tc.fields {
+				line[k] = v
+			}
+			res := mapOne(t, line)
+			require.Len(t, res.QuantitySamples, 1)
+			s := res.QuantitySamples[0]
+			require.Equal(t, tc.qt, s.QuantityType)
+			require.Equal(t, tc.unit, s.Unit)
+			require.Equal(t, tc.value, s.Value)
+			require.Equal(t, at, s.StartDate)
+			for k, v := range tc.md {
+				require.Equal(t, v, s.Metadata[k])
+			}
+			if tc.md == nil {
+				require.NotContains(t, s.Metadata, "measurement_method")
+			}
+		})
+	}
+	for _, tc := range []struct {
+		recordType, field string
+		v                 float64
+		qt, unit          string
+	}{
+		{"FloorsClimbed", "floors", 3.5, "flights_climbed", "count"},
+		{"WheelchairPushes", "count", 120, "push_count", "count"},
+		{"ElevationGained", "elevationMeters", 42, "elevation_gain", "m"},
+	} {
+		t.Run(tc.recordType, func(t *testing.T) {
+			res := mapOne(t, map[string]any{
+				"recordType": tc.recordType, "metadata": map[string]any{"id": "b-2"},
+				"startTime": "2026-05-04T08:00:00Z", "endTime": "2026-05-04T09:00:00Z", tc.field: tc.v,
+			})
+			require.Len(t, res.QuantitySamples, 1)
+			s := res.QuantitySamples[0]
+			require.Equal(t, tc.qt, s.QuantityType)
+			require.Equal(t, tc.unit, s.Unit)
+			require.Equal(t, tc.v, s.Value)
+			require.Equal(t, start, s.StartDate)
+			require.Equal(t, end, s.EndDate)
+		})
+	}
+}
+
+// seriesLine is a series record with the given points.
+func seriesLine(recordType, id string, points ...map[string]any) map[string]any {
+	samples := make([]any, len(points))
+	for i, p := range points {
+		samples[i] = p
+	}
+	return map[string]any{
+		"recordType": recordType, "metadata": map[string]any{"id": id, "dataOrigin": "com.example.app"},
+		"startTime": "2026-05-04T10:00:00Z", "endTime": "2026-05-04T10:10:00Z", "samples": samples,
+	}
+}
+
+// TestMapSeriesRecords: each point of a series record is a sample of its own
+// name and unit, and a zero cadence is no reading.
+func TestMapSeriesRecords(t *testing.T) {
+	p := func(field string, v float64) map[string]any {
+		return map[string]any{"time": "2026-05-04T10:00:00Z", field: v}
+	}
+	p2 := func(field string, v float64) map[string]any {
+		return map[string]any{"time": "2026-05-04T10:01:00Z", field: v}
+	}
+	for _, tc := range []struct {
+		recordType, field string
+		in                []float64
+		qt, unit          string
+		want              []float64
+		indexes           []string
+	}{
+		{"StepsCadence", "rate", []float64{168, 0}, "step_cadence", "count/min", []float64{168}, []string{"s-1_0"}},
+		{"CyclingPedalingCadence", "revolutionsPerMinute", []float64{85}, "cycling_cadence", "count/min", []float64{85}, []string{"s-1_0"}},
+		{"CyclingPedalingCadence", "revolutionsPerMinute", []float64{0, 85}, "cycling_cadence", "count/min", []float64{85}, []string{"s-1_1"}},
+		{"Power", "powerWatts", []float64{210, 0}, "exercise_power", "W", []float64{210, 0}, []string{"s-1_0", "s-1_1"}},
+		{"Speed", "speedMetersPerSecond", []float64{3.1}, "exercise_speed", "m/s", []float64{3.1}, []string{"s-1_0"}},
+		{"HeartRate", "beatsPerMinute", []float64{61, 0}, "heart_rate", "bpm", []float64{61, 0}, []string{"s-1_0", "s-1_1"}},
+	} {
+		t.Run(tc.recordType, func(t *testing.T) {
+			points := []map[string]any{p(tc.field, tc.in[0])}
+			if len(tc.in) > 1 {
+				points = append(points, p2(tc.field, tc.in[1]))
+			}
+			res := mapOne(t, seriesLine(tc.recordType, "s-1", points...))
+			require.Len(t, res.QuantitySamples, len(tc.want))
+			for i, s := range res.QuantitySamples {
+				require.Equal(t, tc.qt, s.QuantityType)
+				require.Equal(t, tc.unit, s.Unit)
+				require.Equal(t, tc.want[i], s.Value)
+				require.Equal(t, tc.indexes[i], s.ExternalID)
+				require.False(t, s.Replaceable)
+				require.Equal(t, tc.recordType, s.Metadata["record_type"])
+			}
+		})
+	}
+
+	t.Run("a series of zero cadences stores nothing", func(t *testing.T) {
+		res := mapOne(t, seriesLine("StepsCadence", "s-2", p("rate", 0)))
+		require.Equal(t, model.MapResult{}, res)
+	})
+	t.Run("an unreadable time names the record type", func(t *testing.T) {
+		_, err := New().Map(connector.RawRecord{UserID: testUser, Provider: Slug,
+			Fields: seriesLine("Power", "s-3", map[string]any{"time": "later", "powerWatts": 100})})
+		require.ErrorContains(t, err, "Power s-3 sample 0")
+	})
+}
+
+// TestSeriesSentTwice: the same cadence record mapped twice gives the same
+// content hashes in the same order.
+func TestSeriesSentTwice(t *testing.T) {
+	line := func() map[string]any {
+		return seriesLine("StepsCadence", "s-4",
+			map[string]any{"time": "2026-05-04T10:00:00Z", "rate": 168.0},
+			map[string]any{"time": "2026-05-04T10:00:30Z", "rate": 171.0})
+	}
+	first, second := mapOne(t, line()), mapOne(t, line())
+	require.Len(t, first.QuantitySamples, 2)
+	require.Len(t, second.QuantitySamples, 2)
+	for i := range first.QuantitySamples {
+		require.Equal(t, first.QuantitySamples[i].ContentHash, second.QuantitySamples[i].ContentHash)
+	}
+	require.NotEqual(t, first.QuantitySamples[0].ContentHash, first.QuantitySamples[1].ContentHash)
+}
+
+// skinLine is a SkinTemperature record whose deltas are 0.2 and 0.4 over a
+// baseline of 33.0, measured at the wrist.
+func skinLine(id string) map[string]any {
+	return map[string]any{
+		"recordType": "SkinTemperature", "metadata": map[string]any{"id": id, "dataOrigin": "com.example.app"},
+		"startTime": "2026-05-04T01:00:00Z", "endTime": "2026-05-04T07:00:00Z",
+		"baselineCelsius": 33.0, "measurementLocation": "wrist",
+		"deltas": []any{
+			map[string]any{"time": "2026-05-04T02:00:00Z", "deltaCelsius": 0.2},
+			map[string]any{"time": "2026-05-04T03:00:00Z", "deltaCelsius": 0.4},
+		},
+	}
+}
+
+// TestMapSkinTemperature: the mean of the deltas is one deviation over the
+// span, and with a baseline each delta is also one absolute point.
+func TestMapSkinTemperature(t *testing.T) {
+	start := time.Date(2026, 5, 4, 1, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 5, 4, 7, 0, 0, 0, time.UTC)
+
+	res := mapOne(t, skinLine("sk-1"))
+	require.Len(t, res.QuantitySamples, 3)
+	dev := res.QuantitySamples[0]
+	require.Equal(t, "body_temperature_deviation", dev.QuantityType)
+	require.Equal(t, "celsius", dev.Unit)
+	require.InDelta(t, 0.3, dev.Value, 1e-9)
+	require.Equal(t, "sk-1", dev.ExternalID)
+	require.Equal(t, start, dev.StartDate)
+	require.Equal(t, end, dev.EndDate)
+	require.True(t, dev.Replaceable)
+	require.Equal(t, "wrist", dev.Metadata["measurement_location"])
+	require.Equal(t, 33.0, dev.Metadata["baseline_celsius"])
+	require.Equal(t, "SkinTemperature", dev.Metadata["record_type"])
+
+	for i, want := range []float64{33.2, 33.4} {
+		p := res.QuantitySamples[1+i]
+		require.Equal(t, "skin_temperature", p.QuantityType)
+		require.Equal(t, "celsius", p.Unit)
+		require.InDelta(t, want, p.Value, 1e-9)
+		require.Equal(t, "sk-1_"+string(rune('0'+i)), p.ExternalID)
+		require.Equal(t, time.Date(2026, 5, 4, 2+i, 0, 0, 0, time.UTC), p.StartDate)
+		require.Equal(t, p.StartDate, p.EndDate)
+		require.False(t, p.Replaceable)
+		require.False(t, p.SupersedeMoved)
+		require.Equal(t, "wrist", p.Metadata["measurement_location"])
+		require.NotContains(t, p.Metadata, "baseline_celsius")
+	}
+	require.NotEqual(t, res.QuantitySamples[1].ContentHash, res.QuantitySamples[2].ContentHash)
+
+	t.Run("no baseline gives the deviation only", func(t *testing.T) {
+		l := skinLine("sk-2")
+		delete(l, "baselineCelsius")
+		res := mapOne(t, l)
+		require.Len(t, res.QuantitySamples, 1)
+		require.Equal(t, "body_temperature_deviation", res.QuantitySamples[0].QuantityType)
+		require.NotContains(t, res.QuantitySamples[0].Metadata, "baseline_celsius")
+	})
+	t.Run("no deltas gives no record and no error", func(t *testing.T) {
+		l := skinLine("sk-3")
+		l["deltas"] = []any{}
+		require.Equal(t, model.MapResult{}, mapOne(t, l))
+		delete(l, "deltas")
+		require.Equal(t, model.MapResult{}, mapOne(t, l))
+	})
+	t.Run("a delta without a value is ignored", func(t *testing.T) {
+		l := skinLine("sk-4")
+		l["deltas"] = []any{
+			map[string]any{"time": "2026-05-04T02:00:00Z"},
+			map[string]any{"time": "2026-05-04T03:00:00Z", "deltaCelsius": 0.4},
+		}
+		res := mapOne(t, l)
+		require.Len(t, res.QuantitySamples, 2)
+		require.InDelta(t, 0.4, res.QuantitySamples[0].Value, 1e-9)
+		require.Equal(t, "sk-4_1", res.QuantitySamples[1].ExternalID, "the index is the one of the line")
+		l["deltas"] = []any{map[string]any{"time": "2026-05-04T02:00:00Z"}}
+		require.Equal(t, model.MapResult{}, mapOne(t, l))
+	})
+	t.Run("an unknown location is not kept", func(t *testing.T) {
+		l := skinLine("sk-5")
+		l["measurementLocation"] = "unknown"
+		for _, s := range mapOne(t, l).QuantitySamples {
+			require.NotContains(t, s.Metadata, "measurement_location")
+		}
+	})
+	t.Run("an unreadable time names the record type and the index", func(t *testing.T) {
+		l := skinLine("sk-6")
+		l["deltas"] = []any{
+			map[string]any{"time": "2026-05-04T02:00:00Z", "deltaCelsius": 0.2},
+			map[string]any{"time": "later", "deltaCelsius": 0.4},
+		}
+		_, err := New().Map(connector.RawRecord{UserID: testUser, Provider: Slug, Fields: l})
+		require.ErrorContains(t, err, "SkinTemperature sk-6 delta 1")
+	})
+	t.Run("an unreadable span is an error", func(t *testing.T) {
+		l := skinLine("sk-7")
+		l["endTime"] = "never"
+		_, err := New().Map(connector.RawRecord{UserID: testUser, Provider: Slug, Fields: l})
+		require.ErrorContains(t, err, "startTime and endTime are required")
+	})
+}
+
+// TestSkinTemperatureEdited: the same record with other deltas replaces the
+// stored deviation (same hash, replaceable) and the points keep their own
+// identity.
+func TestSkinTemperatureEdited(t *testing.T) {
+	edited := skinLine("sk-8")
+	edited["deltas"] = []any{
+		map[string]any{"time": "2026-05-04T02:00:00Z", "deltaCelsius": 0.6},
+		map[string]any{"time": "2026-05-04T03:00:00Z", "deltaCelsius": 0.8},
+	}
+	a, b := mapOne(t, skinLine("sk-8")), mapOne(t, edited)
+	require.Equal(t, a.QuantitySamples[0].ContentHash, b.QuantitySamples[0].ContentHash)
+	require.True(t, b.QuantitySamples[0].Replaceable)
+	require.InDelta(t, 0.7, b.QuantitySamples[0].Value, 1e-9)
+	require.NotEqual(t, a.QuantitySamples[1].ContentHash, b.QuantitySamples[1].ContentHash)
+}
+
+func TestMapActivityIntensity(t *testing.T) {
+	line := func(kind string, end string) map[string]any {
+		return map[string]any{
+			"recordType": "ActivityIntensity", "metadata": map[string]any{"id": "ai-1"},
+			"startTime": "2026-05-04T10:00:00Z", "endTime": end, "activityIntensityType": kind,
+		}
+	}
+	for kind, qt := range map[string]string{"moderate": "moderate_activity_time", "vigorous": "vigorous_activity_time"} {
+		res := mapOne(t, line(kind, "2026-05-04T10:25:00Z"))
+		require.Len(t, res.QuantitySamples, 1, kind)
+		s := res.QuantitySamples[0]
+		require.Equal(t, qt, s.QuantityType)
+		require.Equal(t, "min", s.Unit)
+		require.Equal(t, 25.0, s.Value)
+		require.Equal(t, "ai-1", s.ExternalID)
+		require.True(t, s.Replaceable)
+		require.Equal(t, time.Date(2026, 5, 4, 10, 25, 0, 0, time.UTC), s.EndDate)
+	}
+	require.Equal(t, 1.5, mapOne(t, line("moderate", "2026-05-04T10:01:30Z")).QuantitySamples[0].Value, "not rounded")
+	for _, kind := range []string{"", "unknown", "light"} {
+		require.Equal(t, model.MapResult{}, mapOne(t, line(kind, "2026-05-04T10:25:00Z")), kind)
+	}
+	require.Equal(t, model.MapResult{}, mapOne(t, line("moderate", "2026-05-04T10:00:00Z")), "a span of 0")
+	_, err := New().Map(connector.RawRecord{UserID: testUser, Provider: Slug, Fields: line("moderate", "2026-05-04T09:00:00Z")})
+	require.ErrorContains(t, err, "endTime is before startTime")
+}
+
+func TestMapMindfulnessSession(t *testing.T) {
+	line := func(kind string) map[string]any {
+		return map[string]any{
+			"recordType": "MindfulnessSession", "metadata": map[string]any{"id": "ms-1", "dataOrigin": "com.example.calm"},
+			"startTime": "2026-05-04T06:00:00Z", "endTime": "2026-05-04T06:10:00Z", "startZoneOffset": "+02:00",
+			"mindfulnessSessionType": kind, "title": "Morning secret title", "notes": "private note text",
+		}
+	}
+	res := mapOne(t, line("breathing"))
+	require.Len(t, res.CategorySamples, 1)
+	s := res.CategorySamples[0]
+	require.Equal(t, "mindful_session", s.CategoryType)
+	require.Equal(t, 0, s.ValueInt)
+	require.Equal(t, "breathing", s.ValueLabel)
+	require.Equal(t, "ms-1", s.ExternalID)
+	require.Equal(t, time.Date(2026, 5, 4, 6, 0, 0, 0, time.UTC), s.StartDate)
+	require.Equal(t, time.Date(2026, 5, 4, 6, 10, 0, 0, time.UTC), s.EndDate)
+	require.Equal(t, "Etc/GMT-2", s.Metadata["timezone"])
+	for k, v := range s.Metadata {
+		require.NotContains(t, k, "title")
+		require.NotContains(t, k, "notes")
+		require.NotContains(t, fmt.Sprint(v), "secret")
+		require.NotContains(t, fmt.Sprint(v), "private")
+	}
+	require.True(t, s.Replaceable, "an edited session replaces the stored one")
+	require.Empty(t, mapOne(t, line("unknown")).CategorySamples[0].ValueLabel)
+	require.Empty(t, mapOne(t, line("")).CategorySamples[0].ValueLabel)
+	require.Equal(t, "meditation", mapOne(t, line("meditation")).CategorySamples[0].ValueLabel)
+}
+
+// TestMapCycleRecords pins the category records of the cycle: the name, the
+// value, the label and the metadata each one keeps.
+func TestMapCycleRecords(t *testing.T) {
+	instantLine := func(recordType string, fields map[string]any) map[string]any {
+		l := map[string]any{"recordType": recordType, "metadata": map[string]any{"id": "c-1"}, "time": "2026-05-04T06:30:00Z"}
+		for k, v := range fields {
+			l[k] = v
+		}
+		return l
+	}
+	at := time.Date(2026, 5, 4, 6, 30, 0, 0, time.UTC)
+
+	t.Run("MenstruationPeriod", func(t *testing.T) {
+		res := mapOne(t, map[string]any{
+			"recordType": "MenstruationPeriod", "metadata": map[string]any{"id": "c-1"},
+			"startTime": "2026-05-01T00:00:00Z", "endTime": "2026-05-05T00:00:00Z",
+		})
+		require.Len(t, res.CategorySamples, 1)
+		s := res.CategorySamples[0]
+		require.Equal(t, "menstrual_period", s.CategoryType)
+		require.Equal(t, 0, s.ValueInt)
+		require.Empty(t, s.ValueLabel)
+		require.Equal(t, time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), s.StartDate)
+		require.Equal(t, time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC), s.EndDate)
+		require.True(t, s.Replaceable, "a period an app extends day by day keeps its latest end")
+	})
+
+	t.Run("SexualActivity", func(t *testing.T) {
+		s := mapOne(t, instantLine("SexualActivity", map[string]any{"protectionUsed": "protected"})).CategorySamples[0]
+		require.Equal(t, "sexual_activity", s.CategoryType)
+		require.Equal(t, 0, s.ValueInt)
+		require.Equal(t, at, s.StartDate)
+		require.Equal(t, "protected", s.Metadata["protection_used"])
+		for _, v := range []string{"unknown", ""} {
+			s = mapOne(t, instantLine("SexualActivity", map[string]any{"protectionUsed": v})).CategorySamples[0]
+			require.NotContains(t, s.Metadata, "protection_used", v)
+		}
+	})
+
+	t.Run("OvulationTest", func(t *testing.T) {
+		for word, want := range map[string]struct {
+			value int
+			label string
+		}{
+			"negative": {1, "negative"}, "positive": {2, "luteinizing_hormone_surge"},
+			"inconclusive": {3, "indeterminate"}, "high": {4, "estrogen_surge"}, "other": {0, ""},
+		} {
+			s := mapOne(t, instantLine("OvulationTest", map[string]any{"result": word})).CategorySamples[0]
+			require.Equal(t, "ovulation_test_result", s.CategoryType, word)
+			require.Equal(t, want.value, s.ValueInt, word)
+			require.Equal(t, want.label, s.ValueLabel, word)
+			require.Equal(t, word, s.Metadata["result"], word)
+		}
+	})
+
+	t.Run("CervicalMucus", func(t *testing.T) {
+		for word, want := range map[string]struct {
+			value int
+			label string
+		}{
+			"dry": {1, "dry"}, "sticky": {2, "sticky"}, "creamy": {3, "creamy"}, "watery": {4, "watery"},
+			"egg_white": {5, "egg_white"}, "unusual": {0, "unusual"}, "unknown": {0, ""}, "": {0, ""},
+		} {
+			s := mapOne(t, instantLine("CervicalMucus", map[string]any{"appearance": word, "sensation": "light"})).CategorySamples[0]
+			require.Equal(t, "cervical_mucus_quality", s.CategoryType, word)
+			require.Equal(t, want.value, s.ValueInt, word)
+			require.Equal(t, want.label, s.ValueLabel, word)
+			require.Equal(t, "light", s.Metadata["sensation"], word)
+		}
+		s := mapOne(t, instantLine("CervicalMucus", map[string]any{"appearance": "dry", "sensation": "unknown"})).CategorySamples[0]
+		require.NotContains(t, s.Metadata, "sensation")
+	})
+
+	t.Run("instant records are never replaceable", func(t *testing.T) {
+		for recordType, fields := range map[string]map[string]any{
+			"SexualActivity": {}, "OvulationTest": {"result": "negative"}, "CervicalMucus": {"appearance": "dry"},
+			"MenstruationFlow": {"flow": "heavy"}, "IntermenstrualBleeding": {},
+		} {
+			s := mapOne(t, instantLine(recordType, fields)).CategorySamples[0]
+			require.False(t, s.Replaceable, recordType)
+		}
+	})
+
+	t.Run("first write wins, like the flow", func(t *testing.T) {
+		a := mapOne(t, instantLine("OvulationTest", map[string]any{"result": "negative"})).CategorySamples[0]
+		b := mapOne(t, instantLine("OvulationTest", map[string]any{"result": "positive"})).CategorySamples[0]
+		require.Equal(t, a.ContentHash, b.ContentHash)
+	})
+}
+
+// TestMenstruationHashKeys pins what the category hash is made of, so that
+// the builder the category records share keeps the stored rows of the flow and
+// the bleeding as they were.
+func TestMenstruationHashKeys(t *testing.T) {
+	for recordType, ct := range map[string]string{"MenstruationFlow": "menstrual_flow", "IntermenstrualBleeding": "intermenstrual_bleeding"} {
+		s := mapOne(t, map[string]any{
+			"recordType": recordType, "metadata": map[string]any{"id": "m-1", "dataOrigin": "com.example.cycles"},
+			"time": "2026-05-04T06:30:00Z", "flow": "heavy",
+		}).CategorySamples[0]
+		require.Equal(t, model.ComputeContentHash(map[string]string{
+			"user_id": testUser, "provider": Slug, "category_type": ct, "external_id": "m-1",
+			"start_date": "2026-05-04T06:30:00Z",
+		}), s.ContentHash, recordType)
+		require.Equal(t, "com.example.cycles", s.SourceName)
+		require.Equal(t, s.StartDate, s.EndDate)
+	}
 }

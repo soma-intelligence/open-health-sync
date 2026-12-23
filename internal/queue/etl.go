@@ -28,7 +28,7 @@ type ETLJob struct {
 	Key      string
 	Tier     string
 	Attempts int
-	// ClaimedAt is set by Claim and fences Complete and Fail.
+	// ClaimedAt is set by Claim and fences Complete, Fail and Defer.
 	ClaimedAt time.Time
 }
 
@@ -74,13 +74,14 @@ type ETLHooks struct {
 	Poll func(tier string)
 	// Claimed runs for each job a Claim returns.
 	Claimed func(j ETLJob)
-	// Settled runs once Complete or Fail has answered for a job, with how it
-	// ended: completed, failed, claim_lost (ErrNotRunning) or settle_error.
+	// Settled runs once Complete, Fail or Defer has answered for a job, with
+	// how it ended: completed, failed, deferred, claim_lost (ErrNotRunning)
+	// or settle_error.
 	Settled func(j ETLJob, outcome string)
 }
 
-// settled reports the end of j: outcome is what the worker meant (completed
-// or failed), err what the settle statement answered.
+// settled reports the end of j: outcome is what the worker meant (completed,
+// failed or deferred), err what the settle statement answered.
 func (q *ETL) settled(j ETLJob, outcome string, err error) {
 	if q.Hooks.Settled == nil {
 		return
@@ -220,6 +221,25 @@ func (q *ETL) Complete(ctx context.Context, j ETLJob) error {
 func (q *ETL) Fail(ctx context.Context, j ETLJob, cause error) error {
 	err := fail(ctx, "etl_jobs", q.pool, j.ID, j.ClaimedAt, cause, standardBackoff)
 	q.settled(j, "failed", err)
+	return err
+}
+
+// Defer puts the job back for delay from now and records why, without
+// burning an attempt: what failed is something every job needs (the raw
+// store, the key provider), not the job, which must not end parked for it.
+// It returns ErrNotRunning if the claim is gone.
+func (q *ETL) Defer(ctx context.Context, j ETLJob, delay time.Duration, cause error) error {
+	tag, err := settleExec(ctx, q.pool, `
+		UPDATE ohs_sync.etl_jobs SET status = 'pending', claimed_at = NULL, last_error = $3,
+			not_before = now() + make_interval(secs => $4::double precision)
+		WHERE id = $1 AND status = 'running' AND claimed_at = $2`, j.ID, j.ClaimedAt, errText(cause), delay.Seconds())
+	switch {
+	case err != nil:
+		err = fmt.Errorf("defer etl job: %w", err)
+	case tag.RowsAffected() == 0:
+		err = ErrNotRunning
+	}
+	q.settled(j, "deferred", err)
 	return err
 }
 

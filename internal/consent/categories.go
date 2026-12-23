@@ -16,25 +16,26 @@ import (
 
 // Data categories a user consents to, per source.
 const (
-	Activity      = "activity"       // steps, distances, energy, workouts, daily summaries
-	Location      = "location"       // workout GPS routes
-	Heart         = "heart"          // heart rate, HRV, RR intervals, rhythm events
-	ECG           = "ecg"            // electrocardiograms
-	BloodPressure = "blood_pressure" // systolic and diastolic
-	Glucose       = "glucose"        // blood glucose (CGM included), insulin
-	Respiratory   = "respiratory"    // respiratory rate, SpO2, VO2 max, lung function
-	Body          = "body"           // weight, height, composition, temperatures
-	Sleep         = "sleep"          // sleep sessions, phases, scores
-	Nutrition     = "nutrition"      // food, drinks, water
-	Reproductive  = "reproductive"   // menstrual cycle, ovulation, sexual activity, pregnancy
-	Mental        = "mental"         // mindfulness, state of mind, stress
-	Labs          = "labs"           // lab results (docs/labs.md)
-	Other         = "other"          // anything no category above describes
+	Activity      = "activity"             // steps, distances, energy, workouts, daily summaries
+	Location      = "location"             // workout GPS routes
+	Heart         = "heart"                // heart rate, HRV, RR intervals, rhythm events
+	ECG           = "ecg"                  // electrocardiograms
+	BloodPressure = "blood_pressure"       // systolic and diastolic
+	Glucose       = "glucose"              // blood glucose (CGM included), insulin
+	Respiratory   = "respiratory"          // respiratory rate, SpO2, VO2 max, lung function
+	Body          = "body"                 // weight, height, composition, temperatures
+	Sleep         = "sleep"                // sleep sessions, phases, scores
+	Nutrition     = "nutrition"            // food, drinks, water
+	Reproductive  = "reproductive"         // menstrual cycle, ovulation, sexual activity, pregnancy
+	Mental        = "mental"               // mindfulness, state of mind, stress
+	Labs          = model.CategoryLabs     // lab results (docs/labs.md)
+	Clinical      = model.CategoryClinical // the chart of a health record: conditions, allergies, medications...
+	Other         = "other"                // anything no category above describes
 )
 
 // Categories lists every category, in documentation order.
 var Categories = []string{Activity, Location, Heart, ECG, BloodPressure, Glucose, Respiratory, Body,
-	Sleep, Nutrition, Reproductive, Mental, Labs, Other}
+	Sleep, Nutrition, Reproductive, Mental, Labs, Clinical, Other}
 
 // Known reports whether c is a category.
 func Known(c string) bool { return slices.Contains(Categories, c) }
@@ -52,28 +53,33 @@ var rules = []rule{
 	// A lab result is filed by its prefix before any other rule: a glucose
 	// or a cholesterol from a lab is a lab result, not CGM data.
 	{category: Labs, prefixes: []string{"lab:"}},
+	// So is what a health record holds beside its vital signs and lab results.
+	{category: Clinical, prefixes: []string{model.EHRCodePrefix}},
 	{category: ECG, prefixes: []string{"ecg", "electrocardiogram"}},
-	{category: BloodPressure, prefixes: []string{"blood_pressure"}},
+	{category: BloodPressure, exact: []string{"hypertension_event"}, prefixes: []string{"blood_pressure"}},
 	{category: Glucose, prefixes: []string{"blood_glucose", "glucose", "insulin"}},
 	{category: Reproductive, prefixes: []string{"menstrual", "intermenstrual", "ovulation", "cervical_mucus",
 		"sexual_activity", "pregnancy", "lactation", "contraceptive", "basal_body_temperature", "progesterone_test",
-		"infrequent_menstrual", "irregular_menstrual", "persistent_intermenstrual", "prolonged_menstrual"}},
+		"bleeding_", "menopausal_state", "infrequent_menstrual", "irregular_menstrual", "persistent_intermenstrual", "prolonged_menstrual"}},
 	{category: Heart, exact: []string{"pulse_wave_velocity", "vascular_age", "atrial_fibrillation_burden"},
 		prefixes: []string{"heart_rate", "resting_heart_rate", "walking_heart_rate", "hrv", "heartbeat",
 			"high_heart_rate", "low_heart_rate", "irregular_heart_rhythm", "heart_rate_variability"},
 		contains: []string{"_hrv"}},
-	{category: Respiratory, prefixes: []string{"respiratory", "oxygen_saturation", "spo2", "vo2", "forced_",
-		"peak_expiratory", "inhaler", "breathing"}},
+	{category: Respiratory, exact: []string{"peripheral_perfusion_index", "apple_sleeping_breathing_disturbances"},
+		prefixes: []string{"respiratory", "oxygen_saturation", "spo2", "vo2", "forced_",
+			"peak_expiratory", "inhaler", "breathing"}},
 	{category: Sleep, exact: []string{"reported_sleep_quality"}, prefixes: []string{"sleep"}},
 	{category: Nutrition, prefixes: []string{"dietary", "nutrition", "water_intake", "caffeine"}},
-	{category: Mental, exact: []string{"reported_feeling", "reported_mood", "reported_stress", "reported_energy"},
+	{category: Mental, exact: []string{"reported_feeling", "reported_mood", "reported_stress", "reported_energy",
+		"garmin_stress_level", "xiaomi_stress_level"},
 		prefixes: []string{"mindful", "state_of_mind", "stress", "mood"}},
 	{category: Body, exact: []string{"height", "bone_mass", "muscle_mass", "lean_body_mass", "water_mass",
 		"visceral_fat_rating", "waist_circumference", "basal_metabolic_rate"},
 		prefixes: []string{"body_", "skin_temperature", "wrist_temperature"}, contains: []string{"temperature"}},
 	{category: Activity, exact: []string{"strain", "workout_strain", "push_count", "physical_effort",
 		"reported_exertion", "reported_muscle_soreness", "total_energy_burned", "moderate_activity_time",
-		"vigorous_activity_time"},
+		"vigorous_activity_time", "six_minute_walk_test_distance", "time_in_daylight",
+		"estimated_workout_effort_score"},
 		prefixes: []string{"step", "distance", "flights", "active_energy", "basal_energy", "apple_", "workout",
 			"running_", "walking_", "cycling_", "swimming", "stand", "exercise", "activity", "cadence",
 			"wheelchair", "downhill", "elevation"}, contains: []string{"_speed", "_power"}},
@@ -147,6 +153,9 @@ func Filter(mr *model.MapResult, allowed func(category string) bool) int {
 		n += len(mr.NutritionLogs)
 		mr.NutritionLogs = nil
 	}
+	mr.ClinicalRecords = slices.DeleteFunc(mr.ClinicalRecords, func(r model.ClinicalRecord) bool {
+		return !keep(allowed(r.Category))
+	})
 	for i := range mr.SleepSessions {
 		clearFigures(allowed, sleepFigures(&mr.SleepSessions[i]))
 	}

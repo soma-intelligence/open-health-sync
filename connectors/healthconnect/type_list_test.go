@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package healthconnect
+
+import (
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/soma-intelligence/open-health-sync/internal/synth/synthtest"
+)
+
+// excludedTypes lists the Health Connect record types the connector does not
+// store, with the reason. A type leaves this map in the change that maps it.
+var excludedTypes = map[string]string{
+	"PlannedExerciseSession": "a plan, not a measurement",
+}
+
+// isMapped reports whether mapRecord knows the record type: a known type
+// without metadata.id is an error, an unknown one gives nil, nil.
+func isMapped(recordType string) bool {
+	res, err := mapRecord(map[string]any{"recordType": recordType}, "u")
+	return err != nil || res != nil
+}
+
+// TestEveryRecordTypeIsMappedOrExcluded keeps the record type list of the
+// Health Connect client and the mapper in step: a listed type is mapped or
+// excluded with a reason, and an exclusion never outlives the mapping.
+func TestEveryRecordTypeIsMappedOrExcluded(t *testing.T) {
+	listed := synthtest.ReadTypeList(t, "testdata/record_types.txt")
+	inList := map[string]bool{}
+	for _, id := range listed {
+		inList[id] = true
+	}
+	if len(listed) != len(inList) {
+		t.Errorf("record_types.txt lists %d types, %d distinct", len(listed), len(inList))
+	}
+	var unmapped, stale, unknown, noReason []string
+	for _, id := range listed {
+		_, excluded := excludedTypes[id]
+		switch {
+		case isMapped(id) && excluded:
+			stale = append(stale, id)
+		case !isMapped(id) && !excluded:
+			unmapped = append(unmapped, id)
+		}
+	}
+	for id, reason := range excludedTypes {
+		if !inList[id] {
+			unknown = append(unknown, id)
+		}
+		if strings.TrimSpace(reason) == "" {
+			noReason = append(noReason, id)
+		}
+	}
+	for name, ids := range map[string][]string{
+		"neither mapped nor excluded":  unmapped,
+		"excluded but mapped (stale)":  stale,
+		"excluded but not in the list": unknown,
+		"excluded without a reason":    noReason,
+	} {
+		if len(ids) == 0 {
+			continue
+		}
+		sort.Strings(ids)
+		t.Errorf("%d record types %s: %s", len(ids), name, strings.Join(ids, ", "))
+	}
+}

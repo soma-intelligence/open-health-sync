@@ -56,7 +56,7 @@ and that attempt is not counted against its retries. A pull deferred for a rate 
 waiting.
 
 A pull that gave up shows as a `failed` sync run, with the provider's error. Once the cause is
-fixed, queue it again with fresh attempts (tenant key; 0.3.0 and later):
+fixed, queue it again with fresh attempts (tenant key; 0.4.0 and later):
 
 ```sh
 # One run, by its id: 202 with the run, queued again.
@@ -135,6 +135,7 @@ So each connector declares how it is pulled (`connector.SyncPolicy`, see
 | OMRON | | 3 h | 72 h | 30 days | 14 days |
 | Oura | 6 h | 1 h | 24 h | 90 days | 7 days |
 | Polar | 6 h | 1 h | 24 h | 28 days | 7 days |
+| SMART on FHIR | | 24 h | 7 days | 365 days | none |
 | Strava | 12 h | 12 h | 24 h | 30 days | 7 days |
 | Suunto | 24 h | 24 h | 24 h | 28 days | none |
 | Ultrahuman | | 3 h | 48 h | 30 days | 7 days |

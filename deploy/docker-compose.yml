@@ -4,7 +4,7 @@
 # OHS_ENCRYPTION_KEY and POSTGRES_PASSWORD in it (the README quickstart
 # generates both):
 #   docker compose --env-file .env -f deploy/docker-compose.yml up -d
-# It pulls the published image (OHS_VERSION picks the tag, default 0.3.0). To
+# It pulls the published image (OHS_VERSION picks the tag, default 0.5.0). To
 # build from source instead, add the overlay deploy/docker-compose.build.yml.
 # Needs Docker Compose v2.24 or later (env_file path/required syntax).
 # POSTGRES_PASSWORD is required and has no default: compose refuses to run
@@ -50,7 +50,7 @@ services:
       start_period: 10s
 
   ohs:
-    image: ghcr.io/soma-intelligence/open-health-sync:${OHS_VERSION:-0.3.0}
+    image: ghcr.io/soma-intelligence/open-health-sync:${OHS_VERSION:-0.5.0}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -84,7 +84,9 @@ services:
       interval: 10s
       timeout: 12s
       retries: 6
-      start_period: 15s
+      # Not healthy until the migrations of `ohs up` are done, which takes
+      # minutes when an upgrade rewrites a large table.
+      start_period: 5m
 
 volumes:
   pgdata:

@@ -387,6 +387,7 @@ public final class OHSHealthBridge: NSObject, @unchecked Sendable {
         total.deletionsByType.merge(report.deletionsByType, uniquingKeysWith: +)
         total.deletionsPendingByType.merge(report.deletionsPendingByType, uniquingKeysWith: +)
         total.skippedSamples += report.skippedSamples
+        total.typesWithoutPermission += report.typesWithoutPermission
     }
 
     private static func reportJSON(_ report: SyncReport) -> [String: Any] {
@@ -398,6 +399,7 @@ public final class OHSHealthBridge: NSObject, @unchecked Sendable {
             "deletionsByType": report.deletionsByType,
             "deletionsPendingByType": report.deletionsPendingByType,
             "skippedRecords": report.skippedSamples,
+            "typesWithoutPermission": report.typesWithoutPermission,
             "uploadError": NSNull(),
         ]
     }

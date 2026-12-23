@@ -51,6 +51,13 @@ func (m *Metrics) SetClearRows(s StatusReport) {
 	m.clear = &s
 }
 
+// clearStatus is the last status recorded, nil before the first.
+func (m *Metrics) clearStatus() *StatusReport {
+	m.clearMu.Lock()
+	defer m.clearMu.Unlock()
+	return m.clear
+}
+
 // NewMetrics returns counters at zero.
 func NewMetrics() *Metrics {
 	return &Metrics{providerBucket: make([]atomic.Int64, len(providerBuckets))}
@@ -132,9 +139,7 @@ func (m *Metrics) Write(w io.Writer) {
 	fmt.Fprintf(w, "ohs_vault_provider_seconds_sum %s\n", strconv.FormatFloat(float64(m.providerMicros.Load())/1e6, 'g', -1, 64))
 	fmt.Fprintf(w, "ohs_vault_provider_seconds_count %d\n", n)
 
-	m.clearMu.Lock()
-	st := m.clear
-	m.clearMu.Unlock()
+	st := m.clearStatus()
 	if st == nil {
 		return
 	}

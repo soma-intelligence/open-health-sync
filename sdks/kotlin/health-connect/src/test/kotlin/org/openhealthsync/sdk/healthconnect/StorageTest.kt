@@ -151,6 +151,6 @@ class HealthConnectSyncWorkerTest {
         assertEquals(setOf(HealthConnectRecordType.STEPS), HealthConnectSyncWorker.typesOf("Steps,Gone,"))
         assertEquals(HealthConnectSync.allSupportedTypes, HealthConnectSyncWorker.typesOf(null))
         assertEquals(HealthConnectSync.allSupportedTypes, HealthConnectSyncWorker.typesOf(""))
-        assertEquals(22, HealthConnectSync.allSupportedTypes.size)
+        assertEquals(40, HealthConnectSync.allSupportedTypes.size)
     }
 }

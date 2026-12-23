@@ -223,8 +223,25 @@ func TestMapWorkouts(t *testing.T) {
 	require.Nil(t, w.DistanceM)
 }
 
+func TestMapStress(t *testing.T) {
+	s := one(t, mapOne(t, lines(t)["fitness_data/stress"]))
+	require.Equal(t, "xiaomi_stress_level", s.QuantityType)
+	require.Equal(t, "score", s.Unit)
+	require.Equal(t, 35.0, s.Value)
+	require.Equal(t, at("2026-03-08T09:00:00Z"), s.StartDate)
+
+	// A 0 is a placeholder, like the zero heart rates of the export.
+	var m map[string]any
+	require.NoError(t, json.Unmarshal([]byte(`{"table":"fitness_data","key":"stress","time":1772960400,"value":{"stress":0}}`), &m))
+	require.Empty(t, mapOne(t, m).QuantitySamples)
+	require.NoError(t, json.Unmarshal([]byte(`{"table":"fitness_data","key":"stress","time":1772960400,"value":{"stress":140}}`), &m))
+	require.Empty(t, mapOne(t, m).QuantitySamples)
+}
+
 func TestMapUnknownKeyIsSkipped(t *testing.T) {
-	res := mapOne(t, lines(t)["fitness_data/stress"])
+	var m map[string]any
+	require.NoError(t, json.Unmarshal([]byte(`{"table":"fitness_data","key":"skin_temperature","time":1772960400,"value":{"time":1772960400,"skin_temperature":33.1}}`), &m))
+	res := mapOne(t, m)
 	require.Empty(t, res.QuantitySamples)
 	require.Empty(t, res.SleepSessions)
 }

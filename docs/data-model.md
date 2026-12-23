@@ -73,10 +73,11 @@ Stored in `ohs_data.category_samples`.
 | `ValueInt` | `int` |  |
 | `ValueLabel` | `string` |  |
 | `StartDate` | `time.Time` |  |
-| `EndDate` | `time.Time` |  |
+| `EndDate` | `time.Time` | Null when the source gives no end: an entry that is still running. |
 | `SourceName` | `string` |  |
 | `ContentHash` | `string` | De-duplication identity of the source record. Part of the unique key with the time column. |
 | `Metadata` | `map[string]any` | Provider fields kept as sent, plus `timezone` (IANA name) when the provider gives one. |
+| `Replaceable` | `bool` | Writer instruction, not a column: a later copy of an interval replaces the stored one, but a copy without an end never replaces one that has it. |
 
 ### SleepSession
 
@@ -156,7 +157,7 @@ Stored in `ohs_data.workouts`.
 
 RoutePoint represents a GPS coordinate from a workout route.
 
-Stored in `ohs_data.series_blobs`: one compressed blob per series, the route of one workout (kind 2), sealed like any sealed row. Rows stored before 0.3.0 stay in `ohs_data.route_points` until `ohs vault seal` moves them into their blob.
+Stored in `ohs_data.series_blobs`: one compressed blob per series, the route of one workout (kind 2), sealed like any sealed row. Rows stored before 0.4.0 stay in `ohs_data.route_points` until `ohs vault seal` moves them into their blob.
 
 | Field | Type | Note |
 |---|---|---|
@@ -224,7 +225,7 @@ Stored in `ohs_data.ecg_recordings`.
 
 ECGVoltageSample represents a single voltage measurement from an ECG recording.
 
-Stored in `ohs_data.series_blobs`: one compressed blob per series, the voltages of one recording (kind 1), sealed like any sealed row. Rows stored before 0.3.0 stay in `ohs_data.ecg_samples` until `ohs vault seal` moves them into their blob.
+Stored in `ohs_data.series_blobs`: one compressed blob per series, the voltages of one recording (kind 1), sealed like any sealed row. Rows stored before 0.4.0 stay in `ohs_data.ecg_samples` until `ohs vault seal` moves them into their blob.
 
 | Field | Type | Note |
 |---|---|---|
@@ -269,7 +270,7 @@ Stored in `ohs_data.daily_summaries`.
 
 HeartbeatSample represents a single beat-to-beat RR interval measurement.
 
-Stored in `ohs_data.series_blobs`: one compressed blob per series, the beats of one series (kind 3), sealed like any sealed row. Rows stored before 0.3.0 stay in `ohs_data.heartbeat_samples` until `ohs vault seal` moves them into their blob.
+Stored in `ohs_data.series_blobs`: one compressed blob per series, the beats of one series (kind 3), sealed like any sealed row. Rows stored before 0.4.0 stay in `ohs_data.heartbeat_samples` until `ohs vault seal` moves them into their blob.
 
 | Field | Type | Note |
 |---|---|---|
@@ -284,7 +285,7 @@ Stored in `ohs_data.series_blobs`: one compressed blob per series, the beats of 
 
 Observation is a generic coded health fact (the long-tail catch-all).
 
-Stored in `ohs_data.observations`. Lab results are its only rows today (canonical code `lab:...`, provider `labs`), served by `/labs` ([labs.md](labs.md)); no other connector writes it yet.
+Stored in `ohs_data.observations`. Lab results (canonical code `lab:...`), uploaded or read from a health system, served by `/labs` ([labs.md](labs.md)); and the other coded values a health system's record holds (canonical code `ehr:...`), served as FHIR Observations ([fhir.md](fhir.md#health-records)).
 
 | Field | Type | Note |
 |---|---|---|
@@ -309,7 +310,25 @@ Stored in `ohs_data.observations`. Lab results are its only rows today (canonica
 | `Metadata` | `map[string]any` | Provider fields kept as sent, plus `timezone` (IANA name) when the provider gives one. |
 | `ExternalID` | `string` | The source's id of the record. Clear: an id carries no value. |
 | `ReportID` | `string` | The source's id of the report (panel) a lab result belongs to. Clear, like ExternalID. |
+| `KeepReport` | `bool` | Writer instruction, not a column: the copy was read without its report, so the stored copy keeps the report it names. |
 | `Replaceable` | `bool` | Writer instruction, not a column: the latest copy of the source record (same provider and external id) replaces every stored copy whole, also under another time (an amended lab result). |
+
+### ClinicalRecord
+
+ClinicalRecord is one resource of a user's health record as the health system returned it (FHIR R4): a condition, an allergy, a prescription.
+
+Stored in `ohs_data.clinical_records`. The chart a health system returned: conditions, allergies, medications, immunizations, procedures and reports, stored as FHIR and served by the FHIR endpoints ([specs/health-records.md](specs/health-records.md)).
+
+| Field | Type | Note |
+|---|---|---|
+| `TenantID` | `string` | Owning tenant. Set by the pipeline. |
+| `UserID` | `string` | Owning end user. Set by the pipeline. |
+| `Provider` | `string` |  |
+| `ResourceType` | `string` | FHIR R4 resource type (`Condition`). |
+| `ExternalID` | `string` | The resource's reference at the source, `<type>/<id>`. Clear: an id carries no value. |
+| `Category` | `string` | Consent category the resource is filed under: `clinical`, or `labs` for the report of laboratory results. |
+| `Resource` | `json.RawMessage` | The FHIR JSON of the resource, stored sealed. |
+| `SourceModified` | `time.Time` | When the source last changed the resource. Not a column: it tells whether a copy is newer than a deletion. |
 
 ### MapResult
 
@@ -329,6 +348,7 @@ MapResult holds all canonical records produced from a single input record.
 | `HeartbeatSamples` | `[]HeartbeatSample` |  |
 | `DailySummaries` | `[]DailySummary` |  |
 | `Observations` | `[]Observation` |  |
+| `ClinicalRecords` | `[]ClinicalRecord` |  |
 | `HighFrequency` | `bool` | The result holds high volume data and is written with COPY. |
 | `SourceKey` | `string` | Raw object the batch was mapped from. Child records use it to find a parent that arrived in another object. |
 | `Deletions` | `[]Deletion` | Provider records the provider deleted: their stored rows are removed and a tombstone in `ohs_data.deleted_records` keeps older copies from being written again (a copy whose source modified it after the deletion is written). |
@@ -348,8 +368,11 @@ stored as 0 to 100, not as fractions.
 | `active_energy_burned_intraday` | `kcal` |
 | `apple_exercise_time` | `min` |
 | `apple_move_time` | `min` |
+| `apple_sleeping_breathing_disturbances` | `count` |
 | `apple_sleeping_wrist_temperature` | `celsius` |
 | `apple_stand_time` | `min` |
+| `apple_walking_steadiness` | `percent` |
+| `atrial_fibrillation_burden` | `percent` |
 | `basal_body_temperature` | `celsius` |
 | `basal_energy_burned` | `kcal` |
 | `basal_metabolic_rate` | `kcal/d` |
@@ -364,21 +387,37 @@ stored as 0 to 100, not as fractions.
 | `body_temperature` | `celsius` |
 | `body_temperature_deviation` | `celsius` |
 | `bone_mass` | `kg` |
+| `breathing_disturbance_index` | `count/h` |
+| `cross_country_skiing_speed` | `m/s` |
+| `cycling_cadence` | `count/min` |
+| `cycling_functional_threshold_power` | `W` |
 | `cycling_power` | `W` |
+| `cycling_speed` | `m/s` |
+| `distance_cross_country_skiing` | `m` |
 | `distance_cycling` | `m` |
 | `distance_downhill_snow_sports` | `m` |
+| `distance_paddle_sports` | `m` |
+| `distance_rowing` | `m` |
+| `distance_skating_sports` | `m` |
 | `distance_swimming` | `m` |
 | `distance_walking_running` | `m` |
 | `distance_walking_running_intraday` | `m` |
 | `distance_wheelchair` | `m` |
 | `electrodermal_activity` | `uS` |
+| `elevation_gain` | `m` |
 | `environmental_audio_exposure` | `dBASPL` |
 | `environmental_sound_reduction` | `dBASPL` |
+| `estimated_workout_effort_score` | `score` |
+| `exercise_power` | `W` |
+| `exercise_speed` | `m/s` |
 | `flights_climbed` | `count` |
 | `forced_expiratory_volume_1` | `L` |
 | `forced_vital_capacity` | `L` |
+| `garmin_body_battery` | `score` |
+| `garmin_stress_level` | `score` |
 | `headphone_audio_exposure` | `dBASPL` |
 | `heart_rate` | `bpm` |
+| `heart_rate_recovery_one_minute` | `bpm` |
 | `height` | `cm` |
 | `hrv_rmssd` | `ms` |
 | `hrv_sdnn` | `ms` |
@@ -391,7 +430,9 @@ stored as 0 to 100, not as fractions.
 | `number_of_alcoholic_beverages` | `count` |
 | `number_of_times_fallen` | `count` |
 | `oxygen_saturation` | `percent` |
+| `paddle_sports_speed` | `m/s` |
 | `peak_expiratory_flow_rate` | `L/min` |
+| `peripheral_perfusion_index` | `percent` |
 | `physical_effort` | `kcal/kg/h` |
 | `pulse_wave_velocity` | `m/s` |
 | `push_count` | `count` |
@@ -408,18 +449,28 @@ stored as 0 to 100, not as fractions.
 | `reported_stress` | `score` |
 | `respiratory_rate` | `bpm` |
 | `resting_heart_rate` | `bpm` |
+| `rowing_speed` | `m/s` |
 | `running_ground_contact_time` | `ms` |
 | `running_power` | `W` |
 | `running_speed` | `m/s` |
 | `running_stride_length` | `m` |
 | `running_vertical_oscillation` | `cm` |
+| `six_minute_walk_test_distance` | `m` |
 | `skin_temperature` | `celsius` |
 | `sleep_score` | `score` |
+| `stair_ascent_speed` | `m/s` |
+| `stair_descent_speed` | `m/s` |
+| `step_cadence` | `count/min` |
 | `step_count` | `count` |
 | `step_count_intraday` | `count` |
 | `strain` | `index` |
 | `stress_high_time` | `min` |
+| `swimming_stroke_count` | `count` |
+| `time_in_daylight` | `min` |
 | `total_energy_burned` | `kcal` |
+| `ultrahuman_metabolic_score` | `score` |
+| `ultrahuman_movement_index` | `score` |
+| `ultrahuman_recovery_index` | `score` |
 | `underwater_depth` | `m` |
 | `uv_exposure` | `index` |
 | `vascular_age` | `years` |
@@ -427,8 +478,13 @@ stored as 0 to 100, not as fractions.
 | `visceral_fat_rating` | `index` |
 | `vo2_max` | `mL/kg/min` |
 | `waist_circumference` | `cm` |
+| `walking_asymmetry_percentage` | `percent` |
+| `walking_double_support_percentage` | `percent` |
 | `walking_heart_rate_average` | `bpm` |
 | `walking_speed` | `m/s` |
+| `walking_step_length` | `m` |
 | `water_mass` | `kg` |
 | `water_temperature` | `celsius` |
+| `workout_effort_score` | `score` |
 | `workout_strain` | `index` |
+| `xiaomi_stress_level` | `score` |

@@ -107,7 +107,8 @@ other Android apps), Withings, Oura, WHOOP, Strava, Polar, Fitbit, Suunto, Ultra
 intervals.icu, Dexcom, OMRON, Garmin, Wahoo, Eight Sleep, Xiaomi, FIT, GPX and TCX activity files,
 and standard Bluetooth health devices. Lab results come in through an upload route, as FHIR R4 or
 JSON ([lab results](../labs.md)), and a sandbox provider, off by default, serves synthetic data
-for evaluation. Health records from EHRs and a Garmin Personal API connector are planned. The
+for evaluation. Health records come from an EHR through SMART on FHIR, in preview
+([guide](../connectors/smart-fhir.md)). A Garmin Personal API connector is planned. The
 [connectors page](../connectors/README.md) lists the status and integration path of each.
 
 ## Next

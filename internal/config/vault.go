@@ -40,6 +40,9 @@ type Vault struct {
 	// (OHS_VAULT_CACHE_TTL, default 10m).
 	CacheUsers int
 	CacheTTL   time.Duration
+	// AutoSeal seals in the background, from the etl role, what a version
+	// without the vault stored clear (OHS_VAULT_AUTO_SEAL, default true).
+	AutoSeal bool
 }
 
 // Defaults of the key cache.
@@ -80,7 +83,7 @@ func DeriveVaultRootKey(key []byte) ([]byte, error) {
 // with it, so the instance it starts holds the same keys as one started from
 // the environment with only OHS_ENCRYPTION_KEY.
 func DerivedVault(encKey []byte, prevEnc ...[]byte) (Vault, error) {
-	v := Vault{Provider: "local", HashiCorpMount: "transit", CacheUsers: DefaultVaultCacheUsers, CacheTTL: DefaultVaultCacheTTL}
+	v := Vault{Provider: "local", HashiCorpMount: "transit", CacheUsers: DefaultVaultCacheUsers, CacheTTL: DefaultVaultCacheTTL, AutoSeal: true}
 	if err := v.deriveRoot(encKey, prevEnc); err != nil {
 		return Vault{}, err
 	}
@@ -119,6 +122,7 @@ func loadVault(get func(string, string) string, encKey []byte, prevEnc [][]byte)
 		AWSKeyARN:          get("OHS_VAULT_AWS_KEY_ARN", ""),
 		CacheUsers:         DefaultVaultCacheUsers,
 		CacheTTL:           DefaultVaultCacheTTL,
+		AutoSeal:           true,
 	}
 	required := func(name, value string) error {
 		if value == "" {
@@ -157,6 +161,13 @@ func loadVault(get func(string, string) string, encKey []byte, prevEnc [][]byte)
 			return Vault{}, vaultErr("OHS_VAULT_CACHE_TTL: %q is not a positive duration (for example 10m)", s)
 		}
 		v.CacheTTL = d
+	}
+	if s := get("OHS_VAULT_AUTO_SEAL", ""); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			return Vault{}, vaultErr("OHS_VAULT_AUTO_SEAL: %q is not a boolean", s)
+		}
+		v.AutoSeal = b
 	}
 	return v, nil
 }

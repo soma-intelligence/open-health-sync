@@ -96,6 +96,8 @@ type labResultJSON struct {
 	Code            string    `json:"code"`
 	LOINC           *string   `json:"loinc"`
 	Display         *string   `json:"display"`
+	Analyte         *string   `json:"analyte"`
+	AnalyteName     *string   `json:"analyte_name"`
 	Value           *float64  `json:"value"`
 	Unit            *string   `json:"unit"`
 	ValueString     *string   `json:"value_string"`
@@ -369,4 +371,177 @@ func TestLabsRejects(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, e.do("POST", "/v1/users/"+other.String()+"/labs", tok, ok).code)
 	assert.Equal(t, http.StatusNotFound, e.do("GET", "/v1/users/"+uuid.NewString()+"/labs", e.keyA, nil).code)
 	assert.Equal(t, http.StatusNotFound, e.do("GET", base+"/labs", e.keyB, nil).code, "another tenant's user")
+}
+
+// forgetNormalized rewrites the user's lab results as they were stored before
+// the catalog: no normalized value and no normalized_unit in the metadata.
+// Sealed rows are opened and sealed again under the user's keys.
+func (e *labEnv) forgetNormalized(user uuid.UUID) {
+	e.t.Helper()
+	ctx := context.Background()
+	if e.v == nil {
+		_, err := e.pool.Exec(ctx, `UPDATE ohs_data.observations SET value_canonical = NULL, metadata = metadata - 'normalized_unit'
+			WHERE tenant_id = $1 AND user_id = $2 AND canonical_code LIKE 'lab:%'`, e.tenantA, user)
+		require.NoError(e.t, err)
+		return
+	}
+	uv, err := e.v.ForUser(ctx, e.tenantA, user)
+	require.NoError(e.t, err)
+	tbl := vault.Schema["observations"]
+	rows, err := e.pool.Query(ctx, `SELECT id, content_hash, ts, sealed FROM ohs_data.observations
+		WHERE tenant_id = $1 AND user_id = $2 AND canonical_code LIKE 'lab:%'`, e.tenantA, user)
+	require.NoError(e.t, err)
+	type stored struct {
+		id     int64
+		hash   string
+		ts     time.Time
+		sealed []byte
+	}
+	var all []stored
+	for rows.Next() {
+		var x stored
+		require.NoError(e.t, rows.Scan(&x.id, &x.hash, &x.ts, &x.sealed))
+		all = append(all, x)
+	}
+	require.NoError(e.t, rows.Err())
+	rows.Close()
+	require.NotEmpty(e.t, all)
+	for _, x := range all {
+		identity, err := vault.RowIdentity(tbl, func(c string) any {
+			if c == "ts" {
+				return x.ts
+			}
+			return x.hash
+		})
+		require.NoError(e.t, err)
+		vals, err := uv.OpenRow(tbl, identity, x.sealed)
+		require.NoError(e.t, err)
+		vals[3] = nil // value_canonical
+		var md map[string]any
+		require.NoError(e.t, json.Unmarshal(vals[9].(json.RawMessage), &md))
+		delete(md, "normalized_unit")
+		vals[9], err = json.Marshal(md)
+		require.NoError(e.t, err)
+		sealed, err := uv.SealRow(tbl, identity, vals)
+		require.NoError(e.t, err)
+		_, err = e.pool.Exec(ctx, `UPDATE ohs_data.observations SET sealed = $2 WHERE id = $1 AND tenant_id = $3 AND user_id = $4`,
+			x.id, sealed, e.tenantA, user)
+		require.NoError(e.t, err)
+	}
+}
+
+func TestLabsByAnalyte(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		name := map[bool]string{false: "clear", true: "sealed"}[sealed]
+		t.Run(name, func(t *testing.T) { testLabsByAnalyte(t, sealed) })
+	}
+}
+
+func testLabsByAnalyte(t *testing.T, sealed bool) {
+	e := newLabEnv(t, sealed)
+	u := e.newUser("patient")
+	other := e.newUser("other")
+	base := "/v1/users/" + u.String()
+	post := func(user uuid.UUID, body string) {
+		t.Helper()
+		r := e.do("POST", "/v1/users/"+user.String()+"/labs", e.keyA, body)
+		require.Equal(t, http.StatusAccepted, r.code, string(r.body))
+	}
+	post(u, `{"reports":[{"id":"r1","collected_at":"2026-03-04T07:30:00Z","results":[
+		{"id":"tc-a","loinc":"2093-3","value":5.2,"unit":"mmol/L"},
+		{"id":"tc-b","loinc":"14647-2","value":200,"unit":"mg/dL"},
+		{"id":"hdl","loinc":"2085-9","value":1.4,"unit":"mmol/L"},
+		{"id":"apob","loinc":"1884-6","value":0.9,"unit":"g/L"},
+		{"id":"odd","loinc":"99999-9","value":3,"unit":"g/L"},
+		{"id":"note","code":"COMMENT","value_string":"fasting"}]}]}`)
+	post(other, `{"reports":[{"id":"r9","collected_at":"2026-03-04T07:30:00Z","results":[
+		{"id":"tc-x","loinc":"2093-3","value":4.1,"unit":"mmol/L"}]}]}`)
+	require.Equal(t, 2, e.process(nil))
+	// Results as they were stored before the catalog, as to their normalized value.
+	e.forgetNormalized(u)
+
+	ids := func(rs []labResultJSON) []string {
+		out := make([]string, 0, len(rs))
+		for _, x := range rs {
+			out = append(out, x.ExternalID)
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []string{"tc-a", "tc-b"}, ids(e.labs(u, "?analyte=cholesterol_total")))
+	assert.Equal(t, []string{"tc-b"}, ids(e.labs(u, "?analyte=cholesterol_total&code=14647-2")))
+	assert.Empty(t, e.labs(u, "?analyte=cholesterol_total&code=2085-9"))
+	assert.Equal(t, []string{"hdl"}, ids(e.labs(u, "?analyte=cholesterol_hdl")))
+	assert.Len(t, e.labs(u, "?analyte="), 6, "an empty analyte filters nothing, as an empty code does")
+	assert.Len(t, e.labs(u, "?analyte=cholesterol_total&limit=1"), 1)
+	assert.Equal(t, []string{"tc-x"}, ids(e.labs(other, "?analyte=cholesterol_total")))
+
+	for _, bad := range []string{"?analyte=nope", "?analyte=a&analyte=b", "?analyte=Cholesterol_total"} {
+		r := e.do("GET", base+"/labs"+bad, e.keyA, nil)
+		require.Equal(t, http.StatusBadRequest, r.code, bad+": "+string(r.body))
+	}
+	r := e.do("GET", base+"/labs?analyte=nope", e.keyA, nil)
+	var p problem
+	r.json(t, &p)
+	assert.Contains(t, p.Detail, "nope")
+	assert.Contains(t, p.Detail, "docs/labs.md")
+	// The answer does not depend on the user existing.
+	r = e.do("GET", "/v1/users/"+uuid.NewString()+"/labs?analyte=nope", e.keyA, nil)
+	assert.Equal(t, http.StatusBadRequest, r.code, string(r.body))
+
+	// A result stored with no normalized_unit reads back named and normalized.
+	byID := map[string]labResultJSON{}
+	for _, x := range e.labs(u, "") {
+		byID[x.ExternalID] = x
+	}
+	apob := byID["apob"]
+	require.NotNil(t, apob.Analyte)
+	assert.Equal(t, "apob", *apob.Analyte)
+	assert.Equal(t, "Apolipoprotein B", *apob.AnalyteName)
+	require.NotNil(t, apob.NormalizedValue)
+	assert.InDelta(t, 90, *apob.NormalizedValue, 1e-9)
+	assert.Equal(t, "mg/dL", *apob.NormalizedUnit)
+	assert.Equal(t, 0.9, *apob.Value, "the value as sent is untouched")
+	assert.Equal(t, "g/L", *apob.Unit)
+	for _, id := range []string{"odd", "note"} {
+		assert.Nil(t, byID[id].Analyte, id)
+		assert.Nil(t, byID[id].AnalyteName, id)
+		assert.Nil(t, byID[id].NormalizedValue, id)
+	}
+
+	// The report carries the fields too.
+	r = e.do("GET", base+"/labs/reports/r1", e.keyA, nil)
+	require.Equal(t, http.StatusOK, r.code, string(r.body))
+	var rep labReportJSON
+	r.json(t, &rep)
+	require.Len(t, rep.Results, 6)
+	for _, x := range rep.Results {
+		if x.ExternalID == "apob" {
+			require.NotNil(t, x.Analyte)
+			assert.Equal(t, "apob", *x.Analyte)
+			require.NotNil(t, x.NormalizedValue)
+		}
+	}
+
+	// The CSV export: a column each, with a value and an empty cell for null.
+	r = e.do("GET", base+"/exports/labs", e.keyA, nil)
+	require.Equal(t, http.StatusOK, r.code, string(r.body))
+	rows, err := csv.NewReader(bytes.NewReader(r.body)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 1+6, "only this user's results")
+	col := map[string]int{}
+	for i, h := range rows[0] {
+		col[h] = i
+	}
+	require.Contains(t, col, "analyte")
+	require.Contains(t, col, "analyte_name")
+	cells := map[string][2]string{}
+	for _, row := range rows[1:] {
+		cells[row[col["external_id"]]] = [2]string{row[col["analyte"]], row[col["analyte_name"]]}
+	}
+	assert.Equal(t, [2]string{"apob", "Apolipoprotein B"}, cells["apob"])
+	assert.Equal(t, [2]string{"", ""}, cells["odd"])
+	assert.Equal(t, [2]string{"", ""}, cells["note"])
+	r = e.do("GET", base+"/exports/labs?format=parquet", e.keyA, nil)
+	require.Equal(t, http.StatusOK, r.code, string(r.body))
+	assert.True(t, bytes.HasPrefix(r.body, []byte("PAR1")))
 }

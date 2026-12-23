@@ -192,6 +192,7 @@ func Accumulate(dst, src *model.MapResult) {
 	dst.HeartbeatSamples = append(dst.HeartbeatSamples, src.HeartbeatSamples...)
 	dst.DailySummaries = append(dst.DailySummaries, src.DailySummaries...)
 	dst.Observations = append(dst.Observations, src.Observations...)
+	dst.ClinicalRecords = append(dst.ClinicalRecords, src.ClinicalRecords...)
 	dst.Deletions = append(dst.Deletions, src.Deletions...)
 	dst.HighFrequency = dst.HighFrequency || src.HighFrequency
 	dst.AliasExternalIDs = dst.AliasExternalIDs || src.AliasExternalIDs
@@ -218,7 +219,7 @@ func (w *Writer) WriteAccumulated(ctx context.Context, tx TxLike, sc scope, acc 
 	if acc == nil {
 		return Counts{}, nil
 	}
-	bw, err := w.begin(ctx, tx, sc, acc, false)
+	bw, err := w.begin(ctx, tx, sc, acc, bulkCounts{})
 	if err != nil {
 		return nil, err
 	}
@@ -246,9 +247,9 @@ type batchWrite struct {
 // begin starts the write of one object for sc in tx: it takes the alias lock
 // of an aliased object and the merge locks, and applies the object's
 // deletions. acc holds the object's deletions and every record that is not
-// written through writeChunk; bulkQuantity says the chunks will carry quantity
-// samples, which acc then does not show.
-func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulkQuantity bool) (*batchWrite, error) {
+// written through writeChunk; bulk counts the records the chunks will carry,
+// which acc then does not show.
+func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) (*batchWrite, error) {
 	bw := &batchWrite{w: w, sc: sc, c: Counts{}, aliased: acc.AliasExternalIDs}
 	if sc.uv != nil {
 		bw.sc.hours = hourSet{}
@@ -258,7 +259,7 @@ func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapR
 			return nil, err
 		}
 	}
-	if err := lockMerged(ctx, tx, sc, acc, bulkQuantity); err != nil {
+	if err := lockMerged(ctx, tx, sc, acc, bulk); err != nil {
 		return nil, err
 	}
 	if len(acc.Deletions) > 0 {
@@ -351,6 +352,9 @@ func (bw *batchWrite) writeRecords(ctx context.Context, tx TxLike, acc *model.Ma
 		}),
 		flat(tObservation, len(acc.Observations), func() (int, int, error) {
 			return w.writeObservations(ctx, tx, sc, acc.Observations)
+		}),
+		flat(tClinical, len(acc.ClinicalRecords), func() (int, int, error) {
+			return w.writeClinicalRecords(ctx, tx, sc, acc.ClinicalRecords)
 		}),
 	}
 	for _, s := range steps {
@@ -447,9 +451,9 @@ func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResul
 // sample recomputes its hourly bucket (RecomputeHours), which takes that lock,
 // and taking it there, after the daily lock of a figure clearing, would break
 // the order. Without keys the merge is one SQL statement and needs no lock.
-// bulkQuantity says the batch has quantity samples acc does not hold (the
-// chunks of a large object).
-func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulkQuantity bool) error {
+// bulk counts the samples of the batch acc does not hold (the chunks of a large
+// object).
+func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) error {
 	if sc.uv == nil {
 		return nil
 	}
@@ -466,7 +470,9 @@ func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, 
 		table string
 		need  bool
 	}{
-		{tQuantity, bulkQuantity || len(acc.QuantitySamples) > 0 || len(acc.Deletions) > 0},
+		{tQuantity, bulk.quantity > 0 || len(acc.QuantitySamples) > 0 || len(acc.Deletions) > 0},
+		{tCategory, bulk.replaceableCategory > 0 ||
+			replaceable(len(acc.CategorySamples), func(i int) bool { return acc.CategorySamples[i].Replaceable })},
 		{tNutrition, replaceable(len(acc.NutritionLogs), func(i int) bool { return acc.NutritionLogs[i].Replaceable })},
 		{tSleep, replaceable(len(acc.SleepSessions), func(i int) bool { return acc.SleepSessions[i].Replaceable })},
 		{tWorkouts, replaceable(len(acc.Workouts), func(i int) bool { return acc.Workouts[i].Replaceable })},
@@ -677,20 +683,29 @@ func (kw *kindWindows) arrays() (kinds []string, lo, hi []time.Time) {
 // The stored set is read per kind (kindCol, the table's type column) over that
 // kind's own window, which the (tenant_id, user_id, <kind>, <time>) index
 // serves. The whole batch's window is repeated as a plain bound so chunks
-// outside it are excluded when the statement is planned.
+// outside it are excluded when the statement is planned. OFFSET 0 keeps one
+// index range per kind, as in hourSamples.
+//
+// The rows are inserted in the order they were staged (ctid), so their ids
+// follow the upload: reads break a tie on the time by id, and a plan that
+// hashes the staged rows would hand them out in the order of the hash.
 func insertMissing(ctx context.Context, tx TxLike, sc scope, table, timeCol, kindCol, temp string, columns []string, kw kindWindows) (int, error) {
 	cols := quoteCols(columns)
 	at := pgx.Identifier{timeCol}.Sanitize()
 	kind := pgx.Identifier{kindCol}.Sanitize()
 	kinds, lo, hi := kw.arrays()
 	tag, err := tx.Exec(ctx, fmt.Sprintf(`WITH stored AS MATERIALIZED (
-			SELECT t.%[1]s AS at, t.content_hash
+			SELECT t.*
 			FROM unnest($3::text[], $4::timestamptz[], $5::timestamptz[]) AS k(kind, lo, hi)
-			JOIN %[2]s t ON t.%[5]s = k.kind AND t.%[1]s BETWEEN k.lo AND k.hi
-			WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[1]s BETWEEN $6 AND $7)
+			CROSS JOIN LATERAL (
+				SELECT t.%[1]s AS at, t.content_hash FROM %[2]s t
+				WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[5]s = k.kind
+				  AND t.%[1]s BETWEEN k.lo AND k.hi AND t.%[1]s BETWEEN $6 AND $7
+				OFFSET 0) t)
 		INSERT INTO %[2]s (%[3]s)
 		SELECT %[3]s FROM %[4]s s
-		WHERE NOT EXISTS (SELECT 1 FROM stored WHERE stored.at = s.%[1]s AND stored.content_hash = s.content_hash)`,
+		WHERE NOT EXISTS (SELECT 1 FROM stored WHERE stored.at = s.%[1]s AND stored.content_hash = s.content_hash)
+		ORDER BY s.ctid`,
 		at, qualified(table), cols, temp, kind), sc.tenant, sc.user, kinds, lo, hi, kw.all.lo, kw.all.hi)
 	if err != nil {
 		return 0, fmt.Errorf("insert missing into %s: %w", table, err)
@@ -844,6 +859,13 @@ func replaceableSplit[T any](rows []T, replaceable func(T) bool, key func(T) cop
 // stored (see notStale). extra are the promoted columns read from metadata,
 // which follow it.
 func latestWins(table, conflictCols string, figures, extra []string) string {
+	return latestWinsFresh(table, conflictCols, figures, extra, notStale(table+".captured_at", "EXCLUDED.captured_at"))
+}
+
+// latestWinsFresh is latestWins with the condition fresh in place of notStale,
+// for a table whose rule on what may replace a stored row has more to it
+// (shape.fresh).
+func latestWinsFresh(table, conflictCols string, figures, extra []string, fresh string) string {
 	// The existing row is referenced by the unqualified table name.
 	alias := table
 	set := make([]string, 0, len(figures)+2)
@@ -860,15 +882,16 @@ func latestWins(table, conflictCols string, figures, extra []string) string {
 		set = append(set, x+" = EXCLUDED."+x)
 	}
 	return fmt.Sprintf(" ON CONFLICT (%s) DO UPDATE SET %s WHERE (%s) IS DISTINCT FROM (%s) AND %s",
-		conflictCols, strings.Join(set, ", "), strings.Join(stored, ", "), strings.Join(merged, ", "),
-		notStale(alias+".captured_at", "EXCLUDED.captured_at"))
+		conflictCols, strings.Join(set, ", "), strings.Join(stored, ", "), strings.Join(merged, ", "), fresh)
 }
 
 // notStale is the condition under which a new copy may replace a stored row:
 // it was captured at or after the stored one. Equal times replace, so
 // processing one object again after a mapper fix still corrects its rows. A
 // row stored before captured_at existed, and a copy whose capture time is
-// unknown, carry no order and replace as before.
+// unknown, carry no order and replace as before. A table that keeps its end
+// lets a copy with an end replace a row without one whatever the times
+// (shape.fresh).
 func notStale(stored, incoming string) string {
 	return fmt.Sprintf("(%[1]s IS NULL OR %[2]s IS NULL OR %[2]s >= %[1]s)", stored, incoming)
 }

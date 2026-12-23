@@ -4,7 +4,9 @@ Open Health Sync serves a user's records as [FHIR R4](https://hl7.org/fhir/R4/) 
 Observations, so a FHIR client, an EHR integration or a research pipeline can read them without
 learning the REST JSON shapes: quantity samples (heart rate, steps, weight, SpO2...), blood
 pressure readings, sleep sessions, workouts, daily summaries, ECG recordings with their
-waveform, and what the user ate and drank. The user is served as a
+waveform, what the user ate and drank, and lab results. The [health records](#health-records)
+pulled from an EHR come with them: conditions, allergies, medications, immunizations, procedures
+and reports. The user is served as a
 [Patient](#patient), the devices the records came from as [Devices](#devices), and who produced
 each Observation as its [Provenance](#provenance); [`$everything`](#everything) pages through all
 of them in one Bundle. The output is checked against the specification with the official HL7
@@ -19,10 +21,12 @@ Category samples, sleep phases, routes and the other resources are
 |---|---|
 | `GET /v1/users/{id}/fhir/Observation` | a `searchset` Bundle of Observations, one page |
 | `GET /v1/users/{id}/fhir/Observation/{observation_id}` | one Observation, the one an entry's `fullUrl` points to |
-| `GET /v1/users/{id}/fhir/DiagnosticReport` | a `searchset` Bundle of the user's [lab reports](#lab-results), one page |
+| `GET /v1/users/{id}/fhir/DiagnosticReport` | a `searchset` Bundle of the user's [lab reports](#lab-results) and of the reports of their [health records](#health-records), one page |
 | `GET /v1/users/{id}/fhir/DiagnosticReport/{report_id}` | one DiagnosticReport |
+| `GET /v1/users/{id}/fhir/{type}` | a `searchset` Bundle of the user's [health records](#health-records) of one type, one page: `Condition`, `AllergyIntolerance`, `MedicationRequest`, `Immunization` or `Procedure` |
+| `GET /v1/users/{id}/fhir/{type}/{resource_id}` | one of them |
 | `GET /v1/users/{id}/fhir/Patient/{id}` | the user as a [Patient](#patient) |
-| `GET /v1/users/{id}/fhir/Patient/{id}/$everything` | a `searchset` Bundle of the Patient, the Observations, their Devices and Provenance, one page ([`$everything`](#everything)) |
+| `GET /v1/users/{id}/fhir/Patient/{id}/$everything` | a `searchset` Bundle of the Patient, the Observations, their Devices and Provenance, then the health records, one page ([`$everything`](#everything)) |
 | `GET /v1/users/{id}/fhir/Device` | a `searchset` Bundle of the [Devices](#devices) of the user's records, in one page |
 | `GET /v1/users/{id}/fhir/Device/{device_id}` | one Device, the one an Observation's `device` points to |
 | `GET /v1/users/{id}/fhir/Provenance?target=Observation/{observation_id}` | a `searchset` Bundle of the [Provenance](#provenance) of one Observation |
@@ -42,7 +46,8 @@ OperationOutcome).
 
 The search returns every kind of record in one list, so a client gets everything with one paged
 search. Observations come in time order, then by kind (quantity sample, sleep session, workout,
-daily summary, ECG recording, nutrition log, lab result), then by id:
+daily summary, ECG recording, nutrition log, lab result, other health record observation), then
+by id:
 
 | Record | Its time in the list |
 |---|---|
@@ -53,6 +58,7 @@ daily summary, ECG recording, nutrition log, lab result), then by id:
 | ECG recording | start |
 | nutrition log | start |
 | lab result | the specimen's collection time |
+| other health record observation | its effective time |
 
 The cursor in the `next` link is the last Observation's time, kind and id, so a page never
 skips or repeats one even when records of different kinds share a time. A REST list cursor is
@@ -67,7 +73,7 @@ matches every one given.
 |---|---|
 | `type` | one canonical quantity name, for example `heart_rate`: quantity samples of that type only, and the blood pressure panels that hold a sample of it (a name outside the catalog is a 400) |
 | `code` | a FHIR token `system\|code` matched against `Observation.code`, see below. One value; another system is a 400. |
-| `category` | an HL7 observation category code, bare (`vital-signs`) or `http://terminology.hl7.org/CodeSystem/observation-category\|vital-signs`. One value. Another code of that system finds nothing; anything else is a 400. |
+| `category` | an HL7 observation category code, bare (`vital-signs`) or `http://terminology.hl7.org/CodeSystem/observation-category\|vital-signs`. One value. A code of that system that no Observation carries finds nothing; anything else is a 400. The category of a [health record observation](#health-records) is sealed and compared once read, so a page can hold fewer than `limit` entries before the last one: follow `next`. |
 | `start`, `end` | RFC 3339 or `YYYY-MM-DD`; `start` <= the record's time above < `end` |
 | `limit`, `cursor` | page size (default 100, at most 1000) and the cursor of the `next` link |
 
@@ -83,7 +89,7 @@ for a filtered one: use `start` and `end` where FHIR has `date`, and `limit` whe
 | `http://loinc.org\|93832-4` | the sleep sessions |
 | `http://loinc.org\|55411-3` | the workouts |
 | `http://loinc.org\|11524-6` | the ECG recordings |
-| `http://loinc.org\|2093-3` (any LOINC code) | also the [lab results](#lab-results) of that test |
+| `http://loinc.org\|2093-3` (any LOINC code) | also the [lab results](#lab-results) and the [health record observations](#health-records) of that code |
 | `.../CodeSystem/quantity-type\|heart_rate` | the same as `type=heart_rate` |
 | `.../CodeSystem/record-type\|blood_pressure` | the blood pressure panels; `sleep_session`, `workout`, `daily_summary`, `ecg_recording` and `nutrition_log` likewise |
 
@@ -91,6 +97,7 @@ for a filtered one: use `start` and `end` where FHIR has `date`, and `limit` whe
 |---|---|
 | `vital-signs` | the vital sign quantity samples and the blood pressure panels |
 | `laboratory` | blood glucose and blood alcohol samples, and the [lab results](#lab-results) |
+| any of them, and `social-history`, `exam`, `imaging`, `procedure`, `therapy` | also the [health record observations](#health-records) the health system filed there |
 | `activity` | the activity quantity samples, the workouts and the daily summaries |
 | `survey` | the [self reports](self-reports.md) |
 
@@ -217,8 +224,8 @@ next to `activity`.
 
 | Record | IG measure |
 |---|---|
-| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day |
-| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day |
+| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
+| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
 | workout | LOINC 55411-3 (exercise duration), with the activity (73985-4), mean heart rate (55425-3) and maximum heart rate (55426-1) as components |
 | daily summary | its `total_kcal` component is LOINC 41979-6 (calories burned in 24 hours), its `step_count` 41950-7 and its `resting_hr` 40443-4 |
 
@@ -226,8 +233,8 @@ These Observations pass the IG's activity measure profile
 (`pa-observation-activity-measure`) in CI (see [Validation](#validation)), but `meta.profile`
 does not claim it: the IG derives from US Core 3.1.1 and requires a US Core Patient (a name and
 a gender), which the [Patient](#patient) does not carry. The moderate and vigorous minutes are
-each provider's own classes (Oura's medium and high activity, Withings' moderate and intense),
-kept apart, not summed.
+each provider's own classes (Oura's medium and high activity, Withings' moderate and intense,
+Health Connect's moderate and vigorous activity intensity), kept apart, not summed.
 
 ### Glucose from a CGM
 
@@ -464,10 +471,47 @@ The normalized value of [labs.md](labs.md#unit-normalization) has no element and
 | `effectiveDateTime`, `issued`, `performer` | the report's collection time, issued time and lab |
 | `result` | a reference to the Observation of each of its results |
 
-`GET .../fhir/DiagnosticReport` lists the reports by their earliest collection time, paged like
-the Observation search, and takes `category` (`LAB` or `laboratory`; another code of those
-systems finds nothing), `start`, `end`, `limit` and `cursor`. Results sent without a report have
-no DiagnosticReport.
+This is the report of results your app uploaded. A lab result pulled from an EHR is the same
+Observation, and its report is a [health record](#health-records).
+
+`GET .../fhir/DiagnosticReport` lists the uploaded reports by their earliest collection time, then
+those of the health records in the order they were first stored, paged like the Observation
+search. It takes `category`, `start`, `end`, `limit` and `cursor`. `LAB` or `laboratory` finds the
+laboratory reports of both kinds; any other token, `code` or `system|code`, finds the health
+record reports that carry it. Results sent without a report have no DiagnosticReport.
+
+### Health records
+
+The record an EHR holds, pulled by the [SMART on FHIR connector](connectors/smart-fhir.md), is
+FHIR already. Its vital signs are quantity samples and its lab results are lab results, mapped as
+above. Any other Observation with a value (a smoking status, the answers of a questionnaire) is an
+Observation with an `ehrobs-` id: its code, categories, value, interpretation and reference range
+as the health system gave them.
+
+The other resources (`Condition`, `AllergyIntolerance`, `MedicationRequest`, `Immunization`,
+`Procedure`, `DiagnosticReport`) are served as the health system wrote them, every element
+included, except:
+
+| Element | What is served |
+|---|---|
+| `id` | `ehr-` and the row id |
+| `identifier` | the health system's identifiers, then its resource id, system `.../provider/smart_fhir/external-id` |
+| `meta` | the `profile`, `security` and `tag` of the source; `source` and `lastUpdated` (the last change here) are this server's |
+| `subject`, `patient` | `Patient/{user id}`, without the name or the record number the source writes there |
+| any other reference | the resource itself when it is stored here (the results of a report, the condition a medication is for); else a logical reference: the display, the `type`, and the source's own reference as an `identifier` of system `.../provider/smart_fhir/reference` |
+| `text` | left out: HTML another system wrote is not safe to show as it is. The raw record keeps it |
+| `presentedForm.url` | left out when it is relative: only the source's server answers it |
+| a contained copy of the patient | left out |
+
+A search lists them in the order they were first stored, which no update changes, so a client that
+pages through a chart misses none. It takes `limit` and `cursor`. An immunization, a procedure and
+a report are events: `start` and `end` select them by their own time (a partial date is its first
+instant in UTC, and one without a time is listed only without them). A condition, an allergy and
+a medication are states: their search takes neither.
+
+A resource the health system amends is replaced, and one it marks `entered-in-error` is removed.
+One that disappears without a mark is kept: a search that fails or a scope that is withdrawn looks
+the same.
 
 ### Units
 
@@ -567,14 +611,18 @@ all their resources, paged like the Observation search: follow `next` until ther
 |---|---|---|
 | the Patient | `match` | the first (no `cursor`) |
 | the Observations | `match` | the page of the [Observation search](#one-list-for-every-kind-of-record) with the same `start`, `end`, `limit`, `cursor` and `view` (merged by default) |
-| the DiagnosticReports of the page's lab results | `match` | the page of their first result |
+| the DiagnosticReports of the page's uploaded lab results | `match` | each page that holds one of their results |
 | the Devices those Observations reference | `include` | each page that references it, once per page |
 | the Provenance of each Observation | `include` | the Observation's page |
+| the [health records](#health-records) | `match` | after the last Observation, on its page and the ones that follow |
 
-The entries come in that order. `limit` counts the Observations, and the cursor in the `next`
-link is the Observation search's, so no Observation is skipped or repeated and every reference
+The entries come in that order. `limit` counts the Observations and the health records. The cursor
+in the `next` link is the Observation search's until the last Observation, then that of the health
+records, so none is skipped or repeated and every reference of an Observation
 of a page resolves to an entry of the same page, except `Patient/{user id}` on the later
-pages, which the first page holds. `start` and `end` bound the Observations only. The Devices and the Provenance are made
+pages, which the first page holds. A health record may refer to one of another page. `start` and
+`end` bound the Observations and the health records that are events; a condition, an allergy and a
+medication are always there. The Devices and the Provenance are made
 from the rows of the page: `$everything` costs the Observation search's two queries and a read
 of the user. `type`, `code` and `category` are not taken (`type` is a 400); the FHIR `_since`,
 `_type` and `_count` parameters are not supported.
@@ -583,7 +631,8 @@ of the user. `type`, `code` and `category` are not taken (`type` is a 400); the 
 
 `GET /v1/users/{id}/fhir/metadata` describes these routes as a `CapabilityStatement` of kind
 `instance`, for the user's FHIR base (`implementation.url`): `read` and `search-type` on
-Observation, DiagnosticReport, Device and Provenance with their parameters, `read` and the `everything` operation
+Observation, DiagnosticReport, the five types of the [health records](#health-records), Device and
+Provenance with their parameters, `read` and the `everything` operation
 on Patient. It needs a tenant key like every route.
 
 ## Identifiers Open Health Sync defines
@@ -605,6 +654,7 @@ are identifiers, documented here; nothing is served at them.
 | `.../provider/{provider}` | `meta.source`: the provider the record came through |
 | `.../provider/{provider}/external-id` | `identifier.system`: the provider's own record ids |
 | `.../provider/labs/report-id` | `DiagnosticReport.identifier.system`: the source's lab report ids |
+| `.../provider/{provider}/reference` | `identifier.system` of a logical reference: a health record's reference to a resource this server does not hold |
 | `.../provider/{provider}/device-id` | `Device.identifier.system`: the provider's own device names or ids |
 | `.../provider` | `Provenance.agent.who.identifier.system`: the provider integrations (`apple_health`, `withings`...) |
 | `.../tenant/{tenant id}/external-ref` | `Patient.identifier.system`: the tenant's own references to its users |
@@ -618,7 +668,8 @@ profiled vital sign of each kind, resting heart rate, an unpaired systolic sampl
 pressure panel, an interval, a laboratory value, a type without LOINC code, a type and unit
 outside the catalog, a NaN value, moderate and vigorous activity minutes, a sleep session, a
 workout, a daily summary on a daylight saving day, an ECG recording with its waveform, a
-nutrition log, searchset Bundles (vital signs, every kind of record, empty), a Patient with and
+nutrition log, a condition, an imaging report and a smoking status of a health record,
+searchset Bundles (vital signs, every kind of record, health records, empty), a Patient with and
 without identifier, a Device with every field and one with a model only, the Provenance of a
 sample, of a blood pressure panel and of a daily summary (no device), the Device and Provenance
 searchsets, a first and a last `$everything` page, and the CapabilityStatement. `go test

@@ -25,7 +25,7 @@ var wantTables = map[string][]string{
 	"ohs_data": {"quantity_samples", "category_samples", "sleep_sessions", "workouts", "route_points",
 		"nutrition_logs", "ecg_recordings", "ecg_samples", "heartbeat_samples", "daily_summaries",
 		"observations", "sleep_phases", "workout_tracks", "quantity_codes", "device_aliases", "failed_records",
-		"deleted_records", "time_tags", "quantity_hourly_sealed", "app_records", "app_record_collections"},
+		"deleted_records", "time_tags", "quantity_hourly_sealed", "app_records", "app_record_collections", "clinical_records"},
 }
 
 var wantHypertables = []string{
@@ -601,6 +601,57 @@ func TestVaultMigrationBackfill(t *testing.T) {
 
 // vault_keys: a user key needs kem_public, a tenant key must not carry one,
 // versions are unique per owner, and removing the user removes its keys.
+// Every instance older than 30 days holds compressed chunks, and TimescaleDB
+// refuses a statement that decompresses more than
+// timescaledb.max_tuples_decompressed_per_dml_transaction rows (100,000 by
+// default): the backfill of 0050 lifts that limit for its own transaction.
+func TestVaultMigrationBackfillsCompressedChunks(t *testing.T) {
+	ctx := context.Background()
+	url := TestDB(t)
+	m, err := newMigrator(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Migrate(49); err != nil {
+		t.Fatalf("down to 49: %v", err)
+	}
+	_, _ = m.Close()
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for _, q := range []string{
+		`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, start_date, content_hash, product_type)
+		 SELECT '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 'p', 'steps', 1,
+			now() - interval '60 days' + n * interval '1 minute', 'c' || n, 'Watch6,1' FROM generate_series(1, 50) n`,
+		`SELECT compress_chunk(c) FROM show_chunks('ohs_data.quantity_samples') c`,
+		// A limit of one row stands for a table past the default one.
+		`DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET timescaledb.max_tuples_decompressed_per_dml_transaction = 1',
+			current_database()); END $$`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	// A new connection, so the migration runs under the limit.
+	m, err = newMigrator(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.Migrate(50); err != nil {
+		t.Fatalf("up to 50 over compressed chunks: %v", err)
+	}
+	var worn int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ohs_data.quantity_samples WHERE worn`).Scan(&worn); err != nil {
+		t.Fatal(err)
+	}
+	if worn != 50 {
+		t.Errorf("backfilled rows = %d, want 50", worn)
+	}
+}
+
 func TestVaultKeysConstraints(t *testing.T) {
 	ctx := context.Background()
 	url := TestDB(t)

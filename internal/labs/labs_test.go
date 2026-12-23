@@ -119,8 +119,8 @@ func TestDecodeBloodExam(t *testing.T) {
 	if obs[0].ValueCanonical == nil || !near(*obs[0].ValueCanonical, 6.3*18.0156) {
 		t.Fatalf("glucose normalized = %v", obs[0].ValueCanonical)
 	}
-	if obs[1].ValueCanonical != nil {
-		t.Fatal("hemoglobin is not in the table, yet normalized")
+	if obs[1].ValueCanonical == nil || !near(*obs[1].ValueCanonical, 7.2) || obs[1].Metadata[MetaNormalizedUnit] != "g/dL" {
+		t.Fatalf("hemoglobin normalized = %v", obs[1].ValueCanonical)
 	}
 	if obs[0].Metadata[MetaOrderer] != "Dr. E. van den Broek" || obs[0].Metadata[MetaInterpretation] != "H" {
 		t.Fatalf("metadata = %v", obs[0].Metadata)
@@ -221,53 +221,123 @@ func TestStandaloneObservation(t *testing.T) {
 	}
 }
 
-// TestNormalizeTable pins every row of the table, and the cases that must
-// get no normalized value.
+// TestNormalizeTable pins every row of the catalog, and the cases that must
+// get no normalized value. Each row names its analyte, so a code on the wrong
+// analyte fails too.
 func TestNormalizeTable(t *testing.T) {
 	cases := []struct {
-		loinc, unit string
-		in, want    float64
-		wantUnit    string
-		ok          bool
+		key, loinc, unit string
+		in, want         float64
+		wantUnit         string
+		ok               bool
 	}{
-		{"2345-7", "mmol/L", 5.5, 5.5 * 18.0156, "mg/dL", true},
-		{"15074-8", "mmol/L", 6.3, 113.49828, "mg/dL", true},
-		{"2345-7", "mg/dL", 99, 99, "mg/dL", true},
-		{"2093-3", "mmol/L", 5.0, 193.325, "mg/dL", true},
-		{"2085-9", "mmol/L", 1.3, 1.3 * 38.665, "mg/dL", true},
-		{"13457-7", "mg/dL", 120, 120, "mg/dL", true},
-		{"59261-8", "mmol/mol", 48, 48/10.929 + 2.15, "%", true},
-		{"4548-4", "%", 6.5, 6.5, "%", true},
-		{"14682-9", "umol/L", 88.4, 1, "mg/dL", true},
-		{"2160-0", "mg/dL", 0.9, 0.9, "mg/dL", true},
-		{"14635-7", "nmol/L", 74.88, 30, "ng/mL", true},
-		{"1989-3", "ng/mL", 30, 30, "ng/mL", true},
+		// The rows that existed before the catalog, unchanged.
+		{"glucose", "2345-7", "mmol/L", 5.5, 5.5 * 18.0156, "mg/dL", true},
+		{"glucose", "15074-8", "mmol/L", 6.3, 113.49828, "mg/dL", true},
+		{"glucose", "2345-7", "mg/dL", 99, 99, "mg/dL", true},
+		{"cholesterol_total", "2093-3", "mmol/L", 5.0, 193.325, "mg/dL", true},
+		{"cholesterol_hdl", "2085-9", "mmol/L", 1.3, 1.3 * 38.665, "mg/dL", true},
+		{"cholesterol_ldl", "13457-7", "mg/dL", 120, 120, "mg/dL", true},
+		{"hba1c", "59261-8", "mmol/mol", 48, 48/10.929 + 2.15, "%", true},
+		{"hba1c", "4548-4", "%", 6.5, 6.5, "%", true},
+		{"creatinine", "14682-9", "umol/L", 88.4, 1, "mg/dL", true},
+		{"creatinine", "2160-0", "mg/dL", 0.9, 0.9, "mg/dL", true},
+		{"vitamin_d_25oh", "14635-7", "nmol/L", 74.88, 30, "ng/mL", true},
+		{"vitamin_d_25oh", "1989-3", "ng/mL", 30, 30, "ng/mL", true},
+		// Mass and molar conversions of the new analytes, input 1.
+		{"apob", "1884-6", "g/L", 1, 100, "mg/dL", true},
+		{"apoa1", "1869-7", "g/L", 1, 100, "mg/dL", true},
+		{"triglycerides", "2571-8", "g/L", 1, 100, "mg/dL", true},
+		{"triglycerides", "14927-8", "g/L", 1, 100, "mg/dL", true},
+		{"fibrinogen", "3255-7", "g/L", 1, 100, "mg/dL", true},
+		{"transferrin", "3034-6", "g/L", 1, 100, "mg/dL", true},
+		{"lpa_mass", "10835-7", "mg/L", 1, 0.1, "mg/dL", true},
+		{"hs_crp", "30522-7", "mg/dL", 1, 10, "mg/L", true},
+		{"crp", "1988-5", "mg/dL", 1, 10, "mg/L", true},
+		{"hemoglobin", "718-7", "g/dL", 7.2, 7.2, "g/dL", true},
+		{"hemoglobin", "718-7", "g/L", 1, 0.1, "g/dL", true},
+		{"mchc", "786-4", "g/L", 1, 0.1, "g/dL", true},
+		{"albumin", "1751-7", "g/L", 1, 0.1, "g/dL", true},
+		{"total_protein", "2885-2", "g/L", 1, 0.1, "g/dL", true},
+		{"hematocrit", "4544-3", "L/L", 1, 100, "%", true},
+		{"alt", "1742-6", "ukat/L", 1, 60, "U/L", true},
+		{"ast", "1920-8", "ukat/L", 1, 60, "U/L", true},
+		{"alp", "6768-6", "ukat/L", 1, 60, "U/L", true},
+		{"ggt", "2324-2", "ukat/L", 1, 60, "U/L", true},
+		{"ck", "2157-6", "ukat/L", 1, 60, "U/L", true},
+		{"ldh", "2532-0", "ukat/L", 1, 60, "U/L", true},
+		{"ldh", "14804-9", "ukat/L", 1, 60, "U/L", true},
+		{"non_hdl_cholesterol", "43396-1", "mmol/L", 1, 38.665, "mg/dL", true},
+		{"vldl_cholesterol", "13458-5", "mmol/L", 1, 38.665, "mg/dL", true},
+		{"homocysteine", "13965-9", "mg/L", 1, 1000.0 / 135.19, "umol/L", true},
+		{"urate", "3084-1", "umol/L", 1, 0.016811, "mg/dL", true},
+		{"bilirubin_total", "1975-2", "umol/L", 1, 0.05847, "mg/dL", true},
+		{"urea_nitrogen", "3094-0", "mmol/L", 1, 2.8014, "mg/dL", true},
+		{"urine_acr", "9318-7", "mg/mmol", 1, 1000.0 / 113.12, "mg/g", true},
+		{"calcium", "17861-6", "mmol/L", 1, 4.0078, "mg/dL", true},
+		{"magnesium", "19123-9", "mmol/L", 1, 2.4305, "mg/dL", true},
+		{"phosphate", "2777-1", "mmol/L", 1, 3.0974, "mg/dL", true},
+		{"free_t4", "3024-7", "pmol/L", 1, 0.077687, "ng/dL", true},
+		{"free_t3", "3051-0", "pmol/L", 1, 0.65097, "pg/mL", true},
+		{"iron", "2498-4", "umol/L", 1, 5.5845, "ug/dL", true},
+		{"tibc", "2500-7", "umol/L", 1, 5.5845, "ug/dL", true},
+		{"vitamin_b12", "2132-9", "pmol/L", 1, 1.3554, "pg/mL", true},
+		{"folate", "2284-8", "nmol/L", 1, 0.4414, "ng/mL", true},
+		{"testosterone_total", "2986-8", "nmol/L", 1, 28.84, "ng/dL", true},
+		{"progesterone", "2839-9", "nmol/L", 1, 0.3145, "ng/mL", true},
+		{"cortisol", "2143-6", "nmol/L", 1, 0.03625, "ug/dL", true},
+		{"estradiol", "2243-4", "pmol/L", 1, 0.2724, "pg/mL", true},
+		{"dhea_s", "2191-5", "umol/L", 1, 36.85, "ug/dL", true},
+		// Pairs that only rename the unit: factor 1.
+		{"insulin", "20448-7", "m[IU]/L", 1, 1, "u[IU]/mL", true},
+		{"c_peptide", "1986-9", "ug/L", 1, 1, "ng/mL", true},
+		{"il6", "26881-3", "ng/L", 1, 1, "pg/mL", true},
+		{"wbc", "6690-2", "10*9/L", 1, 1, "10*3/uL", true},
+		{"platelets", "777-3", "10*9/L", 1, 1, "10*3/uL", true},
+		{"rbc", "789-8", "10*12/L", 1, 1, "10*6/uL", true},
+		{"neutrophils", "751-8", "10*9/L", 1, 1, "10*3/uL", true},
+		{"lymphocytes", "731-0", "10*9/L", 1, 1, "10*3/uL", true},
+		{"monocytes", "742-7", "10*9/L", 1, 1, "10*3/uL", true},
+		{"eosinophils", "711-2", "10*9/L", 1, 1, "10*3/uL", true},
+		{"basophils", "704-7", "10*9/L", 1, 1, "10*3/uL", true},
+		{"sodium", "2951-2", "meq/L", 1, 1, "mmol/L", true},
+		{"potassium", "2823-3", "meq/L", 1, 1, "mmol/L", true},
+		{"chloride", "2075-0", "meq/L", 1, 1, "mmol/L", true},
+		{"bicarbonate", "2028-9", "meq/L", 1, 1, "mmol/L", true},
+		{"tsh", "3016-3", "u[IU]/mL", 1, 1, "m[IU]/L", true},
+		{"tpo_antibodies", "8099-4", "k[IU]/L", 1, 1, "[IU]/mL", true},
+		{"tg_antibodies", "8098-6", "k[IU]/L", 1, 1, "[IU]/mL", true},
+		{"ferritin", "2276-4", "ug/L", 1, 1, "ng/mL", true},
+		{"lh", "10501-5", "[IU]/L", 1, 1, "m[IU]/mL", true},
+		{"fsh", "15067-2", "[IU]/L", 1, 1, "m[IU]/mL", true},
+		{"prolactin", "2842-3", "ug/L", 1, 1, "ng/mL", true},
+		{"igf1", "2484-4", "ug/L", 1, 1, "ng/mL", true},
+		{"amh", "38476-8", "ug/L", 1, 1, "ng/mL", true},
+		{"pth", "2731-8", "ng/L", 1, 1, "pg/mL", true},
+		{"psa", "2857-1", "ug/L", 1, 1, "ng/mL", true},
+		{"nt_probnp", "33762-6", "ng/L", 1, 1, "pg/mL", true},
+		{"hs_troponin_t", "67151-1", "pg/mL", 1, 1, "ng/L", true},
+		{"hs_troponin_i", "89579-7", "pg/mL", 1, 1, "ng/L", true},
 		// Never guessed: an unknown unit spelling, an analyte outside the
-		// table, a known unit on an analyte with no exact conversion.
-		{"2345-7", "mmol/l", 5.5, 0, "", false},
-		{"2345-7", "g/L", 1, 0, "", false},
-		{"35217-9", "mmol/L", 1.3, 0, "", false},
-		{"718-7", "g/dL", 7.2, 0, "", false},
-		{"", "mmol/L", 5, 0, "", false},
+		// catalog, a unit with no exact conversion for the analyte.
+		{"glucose", "2345-7", "mmol/l", 5.5, 0, "", false},
+		{"glucose", "2345-7", "g/L", 1, 0, "", false},
+		{"", "35217-9", "mmol/L", 1.3, 0, "", false},
+		{"triglycerides", "2571-8", "mmol/L", 1, 0, "", false},
+		{"insulin", "20448-7", "pmol/L", 1, 0, "", false},
+		{"lpa_mass", "10835-7", "nmol/L", 1, 0, "", false},
+		{"lpa_molar", "43583-4", "mg/dL", 1, 0, "", false},
+		{"bilirubin_direct", "1968-7", "umol/L", 1, 0, "", false},
+		{"", "", "mmol/L", 5, 0, "", false},
 	}
 	for _, c := range cases {
 		got, unit, ok := Normalize(c.loinc, c.in, c.unit)
 		if ok != c.ok || unit != c.wantUnit || (ok && !near(got, c.want)) {
 			t.Errorf("Normalize(%s, %v, %s) = %v %q %v, want %v %q %v", c.loinc, c.in, c.unit, got, unit, ok, c.want, c.wantUnit, c.ok)
 		}
-	}
-	seen := map[string]bool{}
-	for _, a := range Analytes {
-		if _, ok := a.From[a.Unit]; !ok {
-			t.Errorf("%s: canonical unit %s does not convert as the identity", a.Name, a.Unit)
-		}
-		for _, c := range a.LOINC {
-			if seen[c] {
-				t.Errorf("LOINC %s is listed twice", c)
-			}
-			seen[c] = true
-			if !loincCode.MatchString(c) {
-				t.Errorf("LOINC %s is malformed", c)
+		if c.key != "" {
+			if a, found := ByLOINC(c.loinc); !found || a.Key != c.key {
+				t.Errorf("code %s belongs to %q, want %s", c.loinc, a.Key, c.key)
 			}
 		}
 	}

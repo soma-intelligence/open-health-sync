@@ -262,7 +262,10 @@ func (s *Scheduler) subscribeOne(ctx context.Context, sub subRef) (bool, error) 
 	if !isSub {
 		return drop("provider does not take subscriptions")
 	}
-	conn, err := d.renewLocked(ctx, ctx, tx, c, "")
+	// A refreshed token is stored even when ctx ends right after: see refresh.
+	store, cancel := outlive(ctx, storeGrace)
+	defer cancel()
+	conn, err := d.renewLocked(store, ctx, tx, c, "")
 	if errors.Is(err, connector.ErrNeedsReauth) {
 		// renewLocked marked the connection needs_reauth in tx.
 		return drop("provider rejected the grant")
@@ -273,12 +276,12 @@ func (s *Scheduler) subscribeOne(ctx context.Context, sub subRef) (bool, error) 
 	// and step 3 must not take that new incarnation for this one.
 	var attempts int
 	var lease time.Time
-	if err := tx.QueryRow(ctx, `UPDATE ohs_sync.inbound_subscriptions
+	if err := tx.QueryRow(store, `UPDATE ohs_sync.inbound_subscriptions
 		SET attempts = attempts + 1, next_attempt_at = $2, updated_at = now() WHERE id = $1
 		RETURNING attempts, next_attempt_at`, sub.id, d.now().Add(subscribeTimeout+subscribeBackoff)).Scan(&attempts, &lease); err != nil {
 		return false, fmt.Errorf("start attempt: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(store); err != nil {
 		return false, fmt.Errorf("commit: %w", err)
 	}
 

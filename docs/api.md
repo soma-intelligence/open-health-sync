@@ -49,7 +49,7 @@ curl -s -X DELETE $OHS/v1/users/$USER_ID/tokens/3fa1c0d29b7e4a15 -H "Authorizati
 curl -s -X DELETE $OHS/v1/users/$USER_ID/tokens -H "Authorization: Bearer $KEY"
 ```
 
-Tokens minted before version 0.3.0 are tied to no key: they are revoked by these routes or by
+Tokens minted before version 0.4.0 are tied to no key: they are revoked by these routes or by
 their expiry, not by revoking a key.
 
 An API key lives until it is revoked, unless it was created with an expiry:
@@ -59,7 +59,7 @@ that time on, with the user tokens it minted. Key listings show `expires_at` (nu
 ### Key scopes
 
 An API key holds scopes: what it may do in its tenant. A key created without scopes holds `*`,
-everything, and so does every key created before version 0.3.0. Give a service only what it
+everything, and so does every key created before version 0.4.0. Give a service only what it
 needs:
 
 ```sh
@@ -109,7 +109,7 @@ The rules:
   `data:write` for the token scope `upload`, `connections:write` for `connect`, `data:read` for
   `read`. Each call made with the token is checked against that key's scopes as well: a `read`
   token downloads the user archive only if its key holds `exports:read`. A token tied to no key
-  (minted before version 0.3.0) has no such limit.
+  (minted before version 0.4.0) has no such limit.
 - `/mcp` needs `data:read`. Its tools `list_users` and `list_connections` answer under that
   scope too.
 - `GET /v1/tenant` shows the scopes of the key in use (`key.scopes`), and key listings show the
@@ -334,9 +334,10 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 | `menstrual-cycles` | `start`, `end` (compared as dates, on the cycle's start) | `start_date` |
 | `ecg` | `start`, `end`, `order` | `start_date`, metadata only ([ECG recordings](#ecg-recordings)) |
 | `ecg/{ecg_id}` | none | one recording with its samples, not paged |
-| `labs` | `code`, `report`, `start`, `end` | `collected_at` ([lab results](#lab-results)) |
+| `labs` | `code`, `analyte`, `report`, `start`, `end` | `collected_at` ([lab results](#lab-results)) |
 | `labs/reports/{report_id}` | none | one lab report with its results, not paged |
 | `coverage` | `provider`, `start`, `end` | not paged |
+| `twin/daily`, `twin/glucose`, `twin/accuracy` | `tz`; for glucose `meal_carbs`, `meal_in` | not paged: forecasts of the user's own figures and how right past ones were, when `OHS_TWIN` is on ([twin.md](twin.md)) |
 
 `view` is `merged` (the default) or `all`; see
 [the merged view](#several-sources-of-one-metric-the-merged-view).
@@ -645,7 +646,7 @@ curl -s "$OHS/v1/users/$USER_ID/samples?type=reported_feeling" -H "Authorization
 `upload`) takes lab results as FHIR R4 (a Bundle, a DiagnosticReport or an Observation of
 category laboratory) or as a simple JSON form, and answers 202. Each result is stored once per
 `id`: an amended copy replaces it, the latest upload wins. `GET /v1/users/{id}/labs` lists
-them (filters `code`, `report`, `start`, `end`), `GET /v1/users/{id}/labs/reports/{report_id}`
+them (filters `code`, `analyte`, `report`, `start`, `end`), `GET /v1/users/{id}/labs/reports/{report_id}`
 reads one report, and FHIR serves them as Observations of category `laboratory` and
 DiagnosticReports. Mapping, unit normalization and amendments: [labs.md](labs.md).
 
@@ -654,7 +655,17 @@ curl -s -X POST $OHS/v1/users/$USER_ID/labs -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' \
   -d '{"reports":[{"id":"r1","collected_at":"2026-03-04T07:30:00Z","results":[{"id":"r1-glu","loinc":"2345-7","value":5.4,"unit":"mmol/L"}]}]}'
 curl -s "$OHS/v1/users/$USER_ID/labs?code=2345-7" -H "Authorization: Bearer $KEY"
+curl -s "$OHS/v1/users/$USER_ID/labs?analyte=glucose" -H "Authorization: Bearer $KEY"
 ```
+
+## Health records
+
+The record a user's EHR holds, pulled by the [SMART on FHIR connector](connectors/smart-fhir.md), is
+read as FHIR: `GET /v1/users/{id}/fhir/Condition`, `/AllergyIntolerance`, `/MedicationRequest`,
+`/Immunization`, `/Procedure` and `/DiagnosticReport` (`data:read`), one resource with
+`/{resource_id}`, or everything with `$everything`. Its lab results are in
+`GET /v1/users/{id}/labs` and its vital signs in the samples, next to those of the user's devices.
+What is served and what is left out: [fhir.md](fhir.md#health-records).
 
 ## Share links
 

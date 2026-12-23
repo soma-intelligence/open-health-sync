@@ -37,6 +37,7 @@ func TestClassify(t *testing.T) {
 		{"POST", "POST /v1/admin/tenants/{tenant_id}/users/{id}/sync-runs/{run}/retry", ConnectionSync},
 		{"POST", "POST /v1/users/{id}/connect-sessions", ConnectionCreate},
 		{"GET", "GET /v1/users/{id}/menstrual-cycles", DataRead},
+		{"GET", "GET /v1/users/{id}/twin/daily", DataRead},
 		{"GET", "GET /v1/users/{id}/consents/history", ConsentRead},
 		{"PUT", "PUT /v1/users/{id}/consents/{provider}", ConsentWrite},
 		{"DELETE", "DELETE /v1/users/{id}/consents/{provider}", ConsentWrite},

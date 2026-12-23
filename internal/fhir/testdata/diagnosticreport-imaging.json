@@ -1,0 +1,73 @@
+{
+  "category": [
+    {
+      "coding": [
+        {
+          "code": "RAD",
+          "display": "Radiology",
+          "system": "http://terminology.hl7.org/CodeSystem/v2-0074"
+        }
+      ]
+    }
+  ],
+  "code": {
+    "coding": [
+      {
+        "code": "30745-4",
+        "system": "http://loinc.org"
+      }
+    ],
+    "text": "Chest X-ray"
+  },
+  "conclusion": "No finding",
+  "contained": [
+    {
+      "id": "rad",
+      "name": [
+        {
+          "family": "Invented"
+        }
+      ],
+      "resourceType": "Practitioner"
+    }
+  ],
+  "effectivePeriod": {
+    "start": "2026-10-01T10:00:00-07:00"
+  },
+  "id": "ehr-15",
+  "identifier": [
+    {
+      "system": "urn:oid:1.2.3.4",
+      "value": "ACC-1"
+    },
+    {
+      "system": "https://github.com/soma-intelligence/open-health-sync/fhir/provider/smart_fhir/external-id",
+      "value": "r-1"
+    }
+  ],
+  "meta": {
+    "lastUpdated": "2026-10-05T04:00:00Z",
+    "source": "https://github.com/soma-intelligence/open-health-sync/fhir/provider/smart_fhir"
+  },
+  "performer": [
+    {
+      "reference": "#rad"
+    }
+  ],
+  "presentedForm": [
+    {
+      "contentType": "text/html",
+      "title": "Report"
+    }
+  ],
+  "resourceType": "DiagnosticReport",
+  "result": [
+    {
+      "reference": "Observation/lab-72"
+    }
+  ],
+  "status": "final",
+  "subject": {
+    "reference": "Patient/3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11"
+  }
+}

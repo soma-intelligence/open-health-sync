@@ -37,6 +37,9 @@
    docker compose --env-file .env -f deploy/docker-compose.yml exec ohs /ohs seed --demo
    ```
 
+   The first start creates the database schema, which can take a minute. If it does not come up,
+   `docker compose --env-file .env -f deploy/docker-compose.yml logs ohs` says why.
+
    The seed prints an API key (shown once), a user ID and an `export` line for `OHS_URL` and `OHS_API_KEY`.
 
 3. **First result.** Paste that `export` line, then read one day back with your user ID:
@@ -64,7 +67,7 @@ Garmin, Oura, WHOOP, Fitbit, Withings, Polar, Strava, Dexcom and more) and serve
 data model through a REST API, FHIR R4, Open mHealth, signed webhooks, CSV and Parquet exports and
 a read-only MCP server. It is one Go binary plus Postgres, licensed AGPL-3.0, and runs on Linux
 and macOS, in Docker, on Kubernetes or on a Raspberry Pi 5. It is a free alternative to hosted
-wearable APIs such as Terra. The project is pre-1.0 (version 0.3.0): any release may change the
+wearable APIs such as Terra. The project is pre-1.0 (version 0.5.0): any release may change the
 API, the configuration or the database schema. It is not a medical device.
 
 | | |
@@ -73,8 +76,8 @@ API, the configuration or the database schema. It is not a medical device.
 | License | [AGPL-3.0-only](LICENSE) |
 | Language and stack | Go 1.26, PostgreSQL with TimescaleDB, `net/http` router |
 | Runs on | Docker images for `linux/amd64` and `linux/arm64`; release binaries for Linux and macOS (amd64, arm64); Helm chart; Render, Fly.io, Railway; Raspberry Pi 5 (4 GB) |
-| Version | 0.3.0 (see [CHANGELOG](CHANGELOG.md) and [releases](https://github.com/soma-intelligence/open-health-sync/releases)) |
-| Sources | 18 available: Apple Health, Health Connect, Withings, Oura, WHOOP, Strava, Polar, Fitbit, Suunto, Ultrahuman, intervals.icu, Dexcom, OMRON, Garmin, Eight Sleep, Xiaomi, FIT/GPX/TCX activity files, Bluetooth health devices ([list](docs/connectors/README.md)) |
+| Version | 0.5.0 (see [CHANGELOG](CHANGELOG.md) and [releases](https://github.com/soma-intelligence/open-health-sync/releases)) |
+| Sources | 19 available: Apple Health, Health Connect, Withings, Oura, WHOOP, Strava, Polar, Fitbit, Suunto, Ultrahuman, intervals.icu, Dexcom, OMRON, Garmin, Wahoo, Eight Sleep, Xiaomi, FIT/GPX/TCX activity files, Bluetooth health devices ([list](docs/connectors/README.md)). In preview: health records from an EHR over [SMART on FHIR](docs/connectors/smart-fhir.md) |
 | Outputs | REST API ([OpenAPI](api/openapi.yaml)), FHIR R4, Open mHealth, signed webhooks, CSV, Parquet, read-only MCP server, SQL on your own Postgres |
 | SDKs | Swift, Kotlin, React Native, Flutter (apps); TypeScript and Python (servers) |
 | Install | `docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait` |
@@ -98,8 +101,11 @@ gives it back in one clean format, through one API.
 
 - Cloud connectors with OAuth, scheduled pulls and provider webhooks: Oura, WHOOP, Withings,
   Fitbit (Google Health API), Garmin (Health API, with your own Garmin business app), Polar,
-  Strava, Suunto, Ultrahuman, intervals.icu, Dexcom, OMRON, Eight Sleep. Each provider has its own
-  [sync policy](docs/background-sync.md#sync-policy-per-provider).
+  Strava, Suunto, Ultrahuman, intervals.icu, Dexcom, OMRON, Wahoo, Eight Sleep. Each provider has its
+  own [sync policy](docs/background-sync.md#sync-policy-per-provider).
+- Health records (preview): a patient connects their health system's portal over
+  [SMART on FHIR](docs/connectors/smart-fhir.md), and their labs, vital signs, conditions, allergies,
+  medications, immunizations, procedures and reports come back on the FHIR endpoints.
 - On-device stores: your iOS app uploads HealthKit data to `POST /v1/ingest/apple-health`, your
   Android app uploads Health Connect data to `POST /v1/ingest/health-connect`.
 - File imports with history: `ohs import apple-health` (the Health app's `export.zip`),
@@ -135,6 +141,8 @@ gives it back in one clean format, through one API.
 - A read-only [MCP server](docs/mcp.md) over stdio (`ohs mcp`) or Streamable HTTP (`/mcp`), with
   tools such as `get_daily`, `get_sleep` and `get_samples`.
 - [Share links](docs/share-links.md) a person can send to their clinician.
+- A [digital twin](docs/twin.md) that forecasts a person's own figures with honest intervals, from neural
+  networks that run on your server, with its [measured accuracy](docs/twin/report.md).
 
 **Operate**
 
@@ -249,7 +257,7 @@ infrastructure, per-user fees do not fit, or you want standard formats and the s
 
 ### What is Open Health Sync?
 
-An open source health data aggregator you run yourself. It collects data from 18 sources
+An open source health data aggregator you run yourself. It collects data from 19 sources
 (wearables, health apps, files and Bluetooth devices) and serves it in one data model over REST,
 FHIR R4, Open mHealth, webhooks, CSV, Parquet and MCP.
 

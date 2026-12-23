@@ -170,8 +170,9 @@ except OhsError as err:
         raise
 ```
 
-The clients do not retry. Retry a 503 with `Retry-After`, or a network error, yourself; use an
-idempotency key when retrying `createUser`.
+The clients do not retry. Retry a 429, a 503 or a network error yourself, after
+`retryAfterSeconds` / `retry_after_seconds` when the error has it (the `Retry-After` header); use
+an idempotency key when retrying `createUser`.
 
 ## Verify a webhook
 

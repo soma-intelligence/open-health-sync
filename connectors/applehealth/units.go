@@ -90,6 +90,12 @@ var dimensionlessCountUnit = map[string]string{
 	"body_mass_index":     "kg/m2",
 	// Blood alcohol is a 0..1 ratio in HealthKit too.
 	"blood_alcohol_content": "fraction",
+	// The five percent quantities of the iOS SDK: 0..1 fractions as well.
+	"atrial_fibrillation_burden":        "fraction",
+	"peripheral_perfusion_index":        "fraction",
+	"apple_walking_steadiness":          "fraction",
+	"walking_asymmetry_percentage":      "fraction",
+	"walking_double_support_percentage": "fraction",
 }
 
 // NormalizeUnit returns the canonical unit name for a wire unit string.

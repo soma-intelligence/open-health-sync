@@ -9,10 +9,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -228,4 +231,93 @@ func TestSealedStatsFailOnARowThatDoesNotOpen(t *testing.T) {
 	q.Location = time.UTC
 	_, err = Samples(context.Background(), f.pool, f.tenant, f.sealed, Query{Type: "heart_rate"})
 	assert.ErrorIs(t, err, vault.ErrNoVault)
+}
+
+// sqlLog is a Querier that keeps the statements it ran.
+type sqlLog struct {
+	Querier
+	ran []string
+}
+
+func (l *sqlLog) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	l.ran = append(l.ran, sql)
+	return l.Querier.Query(ctx, sql, args...)
+}
+
+var (
+	joinsAggregate = regexp.MustCompile(`(?s)quantity_hourly\s.*quantity_hourly_sealed`)
+	readsAggregate = regexp.MustCompile(`total.*\s+FROM ohs_data\.quantity_hourly\s`)
+)
+
+// The statistics of a user whose samples are all sealed come from the sealed
+// buckets: the continuous aggregate only tells which hours exist. Its rows are
+// never joined with the buckets, a join that is quadratic when the planner has
+// no statistics (after a restore or a first import).
+func TestSealedStatsReadNoValueOfTheAggregate(t *testing.T) {
+	day := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
+	f := newStatsFixture(t, [2]time.Time{day, day.Add(6 * time.Hour)})
+	ctx := WithVault(context.Background(), f.v)
+	for _, provider := range []string{"", "oura"} {
+		q := StatsQuery{Type: "heart_rate", Interval: IntervalHour, Provider: provider, Start: day, End: day.AddDate(0, 0, 1)}
+		log := &sqlLog{Querier: f.pool}
+		got, err := SampleStats(ctx, log, f.tenant, f.sealed, q)
+		require.NoError(t, err)
+		require.NotEmpty(t, got.Buckets)
+		for _, sql := range log.ran {
+			assert.NotRegexp(t, readsAggregate, sql, "provider %q", provider)
+			assert.NotRegexp(t, joinsAggregate, sql, "provider %q", provider)
+		}
+
+		log = &sqlLog{Querier: f.pool}
+		_, err = SampleStats(ctx, log, f.tenant, f.clear, q)
+		require.NoError(t, err)
+		assert.True(t, slices.ContainsFunc(log.ran, readsAggregate.MatchString), "clear hours come from the aggregate")
+	}
+}
+
+// A user whose history is sealed in part (an upgrade under way) gets the
+// sealed hours from their buckets and the clear ones from the continuous
+// aggregate: the same answer as when every row was clear.
+func TestStatsOfAHistorySealedInPart(t *testing.T) {
+	day := time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)
+	windows := make([][2]time.Time, 4)
+	for i := range windows {
+		at := day.AddDate(0, 0, i).Add(5 * time.Hour)
+		windows[i] = [2]time.Time{at, at.Add(4 * time.Hour)}
+	}
+	f := newStatsFixture(t, windows...)
+	ctx := context.Background()
+	u, err := tenant.New(f.pool).WithVault(f.v).CreateUser(ctx, f.tenant, "stats-part")
+	require.NoError(t, err)
+	// Days one and three are sealed, two and four are clear.
+	for provider, mr := range statsSamples(windows...) {
+		clear, sealed := &model.MapResult{}, &model.MapResult{}
+		for _, q := range mr.QuantitySamples {
+			dst := clear
+			if (q.StartDate.Day()-day.Day())%2 == 0 {
+				dst = sealed
+			}
+			dst.QuantitySamples = append(dst.QuantitySamples, q)
+		}
+		_, err := etl.WriteSynthetic(ctx, f.pool, nil, f.tenant, u.ID, provider, clear)
+		require.NoError(t, err)
+		_, err = etl.WriteSynthetic(ctx, f.pool, f.v, f.tenant, u.ID, provider, sealed)
+		require.NoError(t, err)
+	}
+	_, err = f.pool.Exec(ctx, `CALL refresh_continuous_aggregate('ohs_data.quantity_hourly', NULL, NULL)`)
+	require.NoError(t, err)
+	for _, interval := range []string{IntervalHour, IntervalDay} {
+		for _, view := range []View{ViewMerged, ViewAll} {
+			for _, provider := range []string{"", "oura"} {
+				q := StatsQuery{Type: "heart_rate", Interval: interval, View: view, Provider: provider, Start: day, End: day.AddDate(0, 0, 4)}
+				name := fmt.Sprintf("%s %s provider=%q", interval, view, provider)
+				want, err := SampleStats(ctx, f.pool, f.tenant, f.clear, q)
+				require.NoError(t, err, name)
+				require.NotEmpty(t, want.Buckets, name)
+				got, err := SampleStats(WithVault(ctx, f.v), f.pool, f.tenant, u.ID, q)
+				require.NoError(t, err, name)
+				assert.Equal(t, asJSON(t, want), asJSON(t, got), name)
+			}
+		}
+	}
 }

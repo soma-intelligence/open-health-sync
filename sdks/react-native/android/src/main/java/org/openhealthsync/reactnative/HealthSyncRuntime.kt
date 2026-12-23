@@ -69,6 +69,7 @@ internal object HealthSyncRuntime {
         .put("skippedRecords", report.skippedRecords)
         .put("typesWithoutPermission", JSONArray(report.typesWithoutPermission.map { it.wireName }))
         .put("expiredTokenTypes", JSONArray(report.expiredTokenTypes.map { it.wireName }))
+        .put("unavailableTypes", JSONArray(report.typesUnavailable.map { it.wireName }))
         .put("uploadError", report.uploadError?.let(::uploadErrorJson) ?: JSONObject.NULL)
 
     private fun uploadErrorJson(error: Exception): JSONObject {

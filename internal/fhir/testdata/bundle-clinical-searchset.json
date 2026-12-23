@@ -1,0 +1,114 @@
+{
+  "resourceType": "Bundle",
+  "type": "searchset",
+  "link": [
+    {
+      "relation": "self",
+      "url": "http://localhost:8080/v1/users/3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11/fhir/Condition"
+    }
+  ],
+  "entry": [
+    {
+      "fullUrl": "http://localhost:8080/v1/users/3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11/fhir/Condition/ehr-12",
+      "resource": {
+        "asserter": {
+          "display": "Invented Doctor",
+          "identifier": {
+            "system": "https://github.com/soma-intelligence/open-health-sync/fhir/provider/smart_fhir/reference",
+            "value": "Practitioner/dr-1"
+          },
+          "type": "Practitioner"
+        },
+        "category": [
+          {
+            "coding": [
+              {
+                "code": "problem-list-item",
+                "display": "Problem List Item",
+                "system": "http://terminology.hl7.org/CodeSystem/condition-category"
+              }
+            ]
+          }
+        ],
+        "clinicalStatus": {
+          "coding": [
+            {
+              "code": "active",
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "code": "195967001",
+              "display": "Asthma",
+              "system": "http://snomed.info/sct"
+            }
+          ],
+          "text": "Asthma"
+        },
+        "encounter": {
+          "display": "Office Visit",
+          "identifier": {
+            "system": "https://github.com/soma-intelligence/open-health-sync/fhir/provider/smart_fhir/reference",
+            "value": "Encounter/e-1"
+          },
+          "type": "Encounter"
+        },
+        "evidence": [
+          {
+            "detail": [
+              {
+                "reference": "Observation/ehrobs-71"
+              },
+              {
+                "reference": "DiagnosticReport/ehr-15"
+              },
+              {
+                "identifier": {
+                  "system": "https://github.com/soma-intelligence/open-health-sync/fhir/provider/smart_fhir/reference",
+                  "value": "Observation/gone"
+                },
+                "type": "Observation"
+              }
+            ]
+          }
+        ],
+        "id": "ehr-12",
+        "identifier": [
+          {
+            "system": "https://github.com/soma-intelligence/open-health-sync/fhir/provider/smart_fhir/external-id",
+            "value": "c-1"
+          }
+        ],
+        "meta": {
+          "lastUpdated": "2026-10-05T04:00:00Z",
+          "profile": [
+            "http://hl7.org/fhir/StructureDefinition/Condition"
+          ],
+          "source": "https://github.com/soma-intelligence/open-health-sync/fhir/provider/smart_fhir"
+        },
+        "onsetDateTime": "2019-05",
+        "recorder": {
+          "reference": "Patient/3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11"
+        },
+        "resourceType": "Condition",
+        "subject": {
+          "reference": "Patient/3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11"
+        },
+        "verificationStatus": {
+          "coding": [
+            {
+              "code": "confirmed",
+              "system": "http://terminology.hl7.org/CodeSystem/condition-ver-status"
+            }
+          ]
+        }
+      },
+      "search": {
+        "mode": "match"
+      }
+    }
+  ]
+}

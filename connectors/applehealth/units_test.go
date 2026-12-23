@@ -219,3 +219,25 @@ func TestLargeCalorieKeepsItsValue(t *testing.T) {
 	require.NotNil(t, res.NutritionLogs[0].EnergyKcal)
 	assert.Equal(t, 640.0, *res.NutritionLogs[0].EnergyKcal)
 }
+
+// TestPercentSentAsCount: a 0 to 1 fraction that an upload client spells
+// "count" reaches the percent storage unit for the five new percent types.
+func TestPercentSentAsCount(t *testing.T) {
+	for _, hk := range []string{
+		"HKQuantityTypeIdentifierAtrialFibrillationBurden",
+		"HKQuantityTypeIdentifierPeripheralPerfusionIndex",
+		"HKQuantityTypeIdentifierAppleWalkingSteadiness",
+		"HKQuantityTypeIdentifierWalkingAsymmetryPercentage",
+		"HKQuantityTypeIdentifierWalkingDoubleSupportPercentage",
+	} {
+		t.Run(hk, func(t *testing.T) {
+			name, ok := quantityTypeCanonical[hk]
+			require.True(t, ok, "%s is not mapped", hk)
+			val, unit := ConvertValueForType(name, 0.97, "count")
+			stored, storedUnit, err := model.ToStorageUnit(name, val, unit)
+			require.NoError(t, err)
+			assert.Equal(t, "percent", storedUnit)
+			assert.InDelta(t, 97, stored, 1e-9)
+		})
+	}
+}

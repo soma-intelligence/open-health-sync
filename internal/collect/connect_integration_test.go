@@ -521,6 +521,37 @@ func TestRefreshKeepsRefreshTokenWhenNoneIssued(t *testing.T) {
 	assert.True(t, strings.HasPrefix(rotated, "refresh-secret-"))
 }
 
+// A provider that rotates refresh tokens spends the stored one when it
+// answers. A stop (a deploy) between that answer and the commit must not lose
+// the new token: the next refresh would be refused and the user sent to
+// connect again.
+func TestRefreshedTokenIsStoredWhenTheJobStops(t *testing.T) {
+	e := newConnEnv(t)
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	stored := func() string {
+		t.Helper()
+		var enc []byte
+		require.NoError(t, e.pool.QueryRow(context.Background(), `SELECT refresh_token_enc FROM ohs_sync.connections
+			WHERE tenant_id = $1 AND user_id = $2`, e.tenantA, e.userA).Scan(&enc))
+		plain, err := e.box.OpenFor(enc, []byte(e.tenantA.String()+"|"+e.userA.String()+"|"+fakeSlug))
+		require.NoError(t, err)
+		return string(plain)
+	}
+	original := stored()
+	_, err := e.pool.Exec(context.Background(), `UPDATE ohs_sync.connections SET token_expires_at = now() + interval '1 minute'
+		WHERE tenant_id = $1 AND user_id = $2`, e.tenantA, e.userA)
+	require.NoError(t, err)
+
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	hook := func() { stop() }
+	e.fake.afterRefresh.Store(&hook)
+	_, _ = e.sched.PullOnce(ctx, 1) // cut short on purpose
+	require.Equal(t, int64(1), e.fake.refreshN.Load())
+	assert.NotEqual(t, original, stored(), "the rotated token was granted, so it is stored")
+	assert.Equal(t, collect.StatusActive, e.connStatus(t, e.userA))
+}
+
 func TestRefreshNeedsReauth(t *testing.T) {
 	e := newConnEnv(t)
 	ctx := context.Background()

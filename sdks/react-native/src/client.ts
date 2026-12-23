@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { OhsApiError, parseRetryAfter } from "./errors.ts";
+import { OhsApiError, OhsTimeoutError, parseRetryAfter } from "./errors.ts";
 import {
   type CategorySample,
   type Connection,
@@ -62,6 +62,11 @@ export interface FetchRequestInit {
   method: string;
   headers: Record<string, string>;
   body?: string | Uint8Array;
+  /**
+   * An `AbortSignal` that ends the request at its timeout. Absent without a timeout, or
+   * where there is no `AbortController`. Not typed: the package builds without DOM types.
+   */
+  signal?: any;
 }
 
 /** A `fetch` compatible function. The global `fetch` of React Native, Node 18+ and browsers fits. */
@@ -81,6 +86,12 @@ export interface OhsClientOptions {
   fetch?: FetchLike;
   /** `User-Agent` header; default `open-health-sync-react-native/0.1.0`. Browsers may ignore it. */
   userAgent?: string;
+  /**
+   * How long one request may take, from sending it to reading its whole answer, in
+   * milliseconds. Past it the request fails with `OhsTimeoutError`, which an upload retries.
+   * Default 60 000. 0 waits for ever: React Native sets no timeout of its own on Android.
+   */
+  timeoutMs?: number;
   /** Waits between upload retries; defaults to `setTimeout`. Tests pass a fake. */
   sleep?: (ms: number) => Promise<void>;
   /** Attempts per upload part, retries included. Default 5. */
@@ -145,6 +156,9 @@ interface RequestSpec {
   accept?: string;
 }
 
+const DEFAULT_TIMEOUT_MS = 60_000;
+/** A longer `setTimeout` fires at once. */
+const MAX_TIMER_MS = 0x7fff_ffff;
 const RETRY_BASE_MS = 1000;
 const RETRY_CAP_MS = 30_000;
 
@@ -152,11 +166,38 @@ function seg(s: string | number): string {
   return encodeURIComponent(String(s));
 }
 
+/** The globals the client uses, which its build has no types for. */
+const timers = globalThis as unknown as {
+  setTimeout: (cb: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+  AbortController?: new () => { readonly signal: unknown; abort(): void };
+};
+
 function defaultSleep(ms: number): Promise<void> {
-  const st = (globalThis as unknown as { setTimeout: (cb: () => void, ms: number) => unknown }).setTimeout;
   return new Promise((resolve) => {
-    st(resolve, ms);
+    timers.setTimeout(resolve, ms);
   });
+}
+
+/**
+ * Runs `request`, or fails with `OhsTimeoutError` after `ms` (0: never). The request is
+ * aborted then, and given up on even when its `fetch` ignores the signal.
+ */
+async function withTimeout<T>(ms: number, request: (signal: unknown) => Promise<T>): Promise<T> {
+  if (ms === 0 || ms > MAX_TIMER_MS) return request(undefined);
+  const controller = timers.AbortController ? new timers.AbortController() : undefined;
+  let timer: unknown;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = timers.setTimeout(() => {
+      reject(new OhsTimeoutError(ms));
+      controller?.abort();
+    }, ms);
+  });
+  try {
+    return await Promise.race([request(controller?.signal), late]);
+  } finally {
+    timers.clearTimeout(timer);
+  }
 }
 
 function isAbort(err: unknown): boolean {
@@ -174,6 +215,7 @@ export class OhsClient {
   private readonly userAgent: string;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly maxUploadAttempts: number;
+  private readonly timeoutMs: number;
 
   constructor(options: OhsClientOptions) {
     if (!options || typeof options.baseUrl !== "string" || options.baseUrl === "") {
@@ -197,6 +239,10 @@ export class OhsClient {
     this.userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
     this.sleep = options.sleep ?? defaultSleep;
     this.maxUploadAttempts = Math.max(1, options.maxUploadAttempts ?? 5);
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    if (!(this.timeoutMs >= 0)) {
+      throw new RangeError("Open Health Sync: timeoutMs must be 0 or more");
+    }
   }
 
   // ---- providers and users (tenant key) ------------------------------------------------
@@ -373,7 +419,7 @@ export class OhsClient {
 
   /**
    * `POST /v1/ingest/apple-health`: uploads one part. Needs a user token with the `upload`
-   * scope. Retries 429, 5xx and network errors with exponential backoff (1 s doubling, at
+   * scope. Retries 429, 5xx, network errors and timeouts with exponential backoff (1 s doubling, at
    * most 30 s, or `Retry-After` when sent), up to `maxUploadAttempts` attempts in all. Any
    * other non-2xx answer throws at once.
    */
@@ -441,6 +487,7 @@ export class OhsClient {
     return url;
   }
 
+  /** Sends one request and reads its whole answer, within the timeout. */
   private async fetchRaw(spec: RequestSpec, rawBody?: Uint8Array): Promise<FetchResponse> {
     const token = await this.tokenProvider();
     const headers: Record<string, string> = {
@@ -456,7 +503,14 @@ export class OhsClient {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(spec.json);
     }
-    return this.fetchImpl(this.url(spec.path, spec.query), init);
+    return withTimeout(this.timeoutMs, async (signal) => {
+      if (signal !== undefined) init.signal = signal;
+      const res = await this.fetchImpl(this.url(spec.path, spec.query), init);
+      // An error answer whose body cannot be read still gives its status.
+      const text = res.status >= 200 && res.status < 300 ? await res.text() : await res.text().catch(() => "");
+      const { status, statusText, headers: answered } = res;
+      return { status, statusText, headers: answered, text: async () => text };
+    });
   }
 
   private async send(spec: RequestSpec): Promise<FetchResponse> {

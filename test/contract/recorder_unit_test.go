@@ -109,6 +109,9 @@ func TestRecorderFHIRGoldenFiles(t *testing.T) {
 		{"bundle-device-", fhirBase + "/Device", "searchFHIRDevices"},
 		{"provenance-", fhirBase + "/Provenance/prov-qs-1001", "readFHIRProvenance"},
 		{"bundle-provenance-", fhirBase + "/Provenance?target=Observation/qs-1001", "searchFHIRProvenance"},
+		{"bundle-clinical-", fhirBase + "/Condition", "searchFHIRConditions"},
+		{"condition", fhirBase + "/Condition/ehr-12", "readFHIRCondition"},
+		{"diagnosticreport-", fhirBase + "/DiagnosticReport/ehr-15", "readFHIRDiagnosticReport"},
 		{"capabilitystatement", fhirBase + "/metadata", "readFHIRCapabilityStatement"},
 	}
 	files, err := filepath.Glob("../../internal/fhir/testdata/*.json")
@@ -138,6 +141,18 @@ func TestRecorderFHIRGoldenFiles(t *testing.T) {
 			`"entry":[{"fullUrl":"http://h/Device/dev-0123456789abcdef","resource":{"resourceType":"Device","id":"dev-0123456789abcdef","serialNumber":"x"},"search":{"mode":"include"}}]}`
 	}, "GET", fhirBase+"/Patient/3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11/$everything", "k")
 	assert.Equal(t, []string{"response: undocumented field $.entry[].resource.serialNumber"}, c.Problems)
+
+	// A lab report and a report of the health records share a type: the id
+	// tells which schema holds. Only the second is open.
+	c = record(t, func(*http.Request) (int, string, string) {
+		return 200, "application/fhir+json", `{"resourceType":"Bundle","type":"searchset","link":[{"relation":"self","url":"http://h/x"}],"entry":[` +
+			`{"fullUrl":"http://h/DiagnosticReport/ehr-1","resource":{"resourceType":"DiagnosticReport","id":"ehr-1","conclusion":"x",` +
+			`"meta":{"source":"http://h","lastUpdated":"2026-01-10T07:00:00Z"},"identifier":[{"value":"x"}]}},` +
+			`{"fullUrl":"http://h/DiagnosticReport/labreport-0123456789012345678901234567890123456789","resource":{"resourceType":"DiagnosticReport",` +
+			`"id":"labreport-0123456789012345678901234567890123456789","status":"final","category":[{"text":"x"}],"code":{"text":"x"},` +
+			`"subject":{"reference":"Patient/x"},"presentedForm":[]}}]}`
+	}, "GET", fhirBase+"/DiagnosticReport", "k")
+	assert.Equal(t, []string{"response: undocumented field $.entry[].resource.presentedForm"}, c.Problems)
 
 	c = record(t, func(*http.Request) (int, string, string) {
 		return 200, "application/fhir+json", `{"resourceType":"Bundle","type":"searchset","link":[{"relation":"self","url":"http://h/x"}],"total":3}`

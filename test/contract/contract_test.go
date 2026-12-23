@@ -117,6 +117,7 @@ func startServer(t *testing.T) (string, string) {
 		PublicURL:     "http://" + addr,
 		Roles:         map[string]bool{"api": true, "collect": true, "etl": true},
 		Metrics:       true,
+		Twin:          true,
 		MetricsToken:  contractMetricsToken,
 		SetupToken:    contractSetupToken,
 		EncryptionKey: encKey,
@@ -409,6 +410,34 @@ func TestQuickstartMatchesOpenAPI(t *testing.T) {
 			(g % 8) * 2.5 - 5, 'contract-ecg-' || g::text
 		FROM ohs_core.end_users u, generate_series(0, 31) AS g WHERE u.id = $1`, user.ID, ecgID, ecgAt)
 	require.NoError(t, err)
+	// A person for the digital twin: 40 days of steps and resting heart rate,
+	// and two days of a glucose sensor, all invented.
+	r = c.json("POST", "/v1/users", key, `{"external_ref":"contract-twin"}`)
+	require.Equal(t, 201, r.status, "%s", r.body)
+	var twinUser struct {
+		ID string `json:"id"`
+	}
+	r.json(t, &twinUser)
+	tw := "/v1/users/" + twinUser.ID + "/twin"
+	empty := c.json("GET", tw+"/glucose", key, "")
+	assert.Equal(t, 200, empty.status, "%s", empty.body)
+	assert.Contains(t, string(empty.body), `"last_reading":null`)
+	_, err = pool.Exec(context.Background(), `INSERT INTO ohs_data.daily_summaries
+		(tenant_id, user_id, provider, summary_date, step_count, resting_hr, content_hash)
+		SELECT tenant_id, id, 'fitbit', current_date - g, 9000 + 100 * (g % 7), 58 + g % 3, 'contract-twin-' || g
+		FROM ohs_core.end_users, generate_series(0, 40) AS g WHERE id = $1`, twinUser.ID)
+	require.NoError(t, err)
+	_, err = pool.Exec(context.Background(), `INSERT INTO ohs_data.quantity_samples
+		(tenant_id, user_id, provider, quantity_type, value, unit, start_date, content_hash)
+		SELECT tenant_id, id, 'dexcom', 'blood_glucose', 100 + g % 12, 'mg/dL', now() - make_interval(mins => 5 * g), 'contract-cgm-' || g
+		FROM ohs_core.end_users, generate_series(0, 575) AS g WHERE id = $1`, twinUser.ID)
+	require.NoError(t, err)
+	for _, p := range []string{"/daily", "/daily?tz=Asia/Kolkata", "/glucose", "/glucose?meal_carbs=60&meal_in=15", "/glucose?meal_carbs=60&meal_in=120", "/accuracy"} {
+		r := c.json("GET", tw+p, key, "")
+		assert.Equal(t, 200, r.status, "%s: %s", p, r.body)
+	}
+	assert.Equal(t, 400, c.json("GET", tw+"/daily?tz=Mars", key, "").status)
+	assert.Equal(t, 400, c.json("GET", tw+"/glucose?meal_carbs=0", key, "").status)
 	pool.Close()
 	for _, p := range []string{u + "/rr-intervals?limit=5", u + "/hrv", u + "/hrv?series_id=contract-series&start=2026-01-10"} {
 		r := c.json("GET", p, key, "")
@@ -719,6 +748,16 @@ func TestQuickstartMatchesOpenAPI(t *testing.T) {
 	require.Len(t, reports.Entry, 1)
 	assert.Equal(t, 200, c.json("GET", u+"/fhir/DiagnosticReport/"+reports.Entry[0].Resource.ID, key, "").status)
 	assert.Equal(t, 200, c.json("GET", everything, key, "").status)
+
+	// The resources of a health record: no health system is connected here,
+	// so the searches are empty and no id exists.
+	for _, rt := range []string{"Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure"} {
+		r = c.json("GET", u+"/fhir/"+rt+"?limit=2", key, "")
+		require.Equal(t, 200, r.status, "%s: %s", rt, r.body)
+		assert.Equal(t, 400, c.json("GET", u+"/fhir/"+rt+"?limit=x", key, "").status, rt)
+		assert.Equal(t, 404, c.json("GET", u+"/fhir/"+rt+"/ehr-999999999", key, "").status, rt)
+	}
+	assert.Equal(t, 404, c.json("GET", u+"/fhir/DiagnosticReport/ehr-999999999", key, "").status)
 
 	// Share links: make two, list and read them, then open one as its reader
 	// would (a wrong passcode, the file at a location, the file), revoke it,

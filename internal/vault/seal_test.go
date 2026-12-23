@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The object that replaces a raw object must not have the old key as a
@@ -53,6 +54,26 @@ func TestClearRowsGauge(t *testing.T) {
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("metrics lack %q:\n%s", want, b.String())
+		}
+	}
+}
+
+// The pause after a batch keeps the run to its share of the time, and is
+// bounded.
+func TestSealPause(t *testing.T) {
+	for _, c := range []struct {
+		share      float64
+		took, want time.Duration
+	}{
+		{0, time.Second, 0},
+		{1, time.Second, 0},
+		{0.5, time.Second, time.Second},
+		{0.25, time.Second, 3 * time.Second},
+		{0.01, time.Second, maxSealPause},
+		{0.5, 0, 0},
+	} {
+		if got := sealPause(c.share, c.took); got != c.want {
+			t.Errorf("sealPause(%v, %s) = %s, want %s", c.share, c.took, got, c.want)
 		}
 	}
 }

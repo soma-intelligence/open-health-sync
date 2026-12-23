@@ -42,6 +42,7 @@ var tables = map[string]string{
 	"HeartbeatSample":  "heartbeat_samples",
 	"DailySummary":     "daily_summaries",
 	"Observation":      "observations",
+	"ClinicalRecord":   "clinical_records",
 }
 
 // seriesStored names the types stored as series blobs (migration 0053): the
@@ -57,7 +58,8 @@ var seriesStored = map[string]string{
 // tableNotes says, per stored type, what its table holds today and what
 // serves it, when that is not obvious.
 var tableNotes = map[string]string{
-	"Observation": "Lab results are its only rows today (canonical code `lab:...`, provider `labs`), served by `/labs` ([labs.md](labs.md)); no other connector writes it yet.",
+	"Observation":    "Lab results (canonical code `lab:...`), uploaded or read from a health system, served by `/labs` ([labs.md](labs.md)); and the other coded values a health system's record holds (canonical code `ehr:...`), served as FHIR Observations ([fhir.md](fhir.md#health-records)).",
+	"ClinicalRecord": "The chart a health system returned: conditions, allergies, medications, immunizations, procedures and reports, stored as FHIR and served by the FHIR endpoints ([specs/health-records.md](specs/health-records.md)).",
 }
 
 // notes explain the fields whose meaning is not obvious from the name. The key
@@ -76,6 +78,8 @@ var notes = map[string]string{
 	"QuantitySample.WasUserEntered":      "Null when the source does not say.",
 	"QuantitySample.Replaceable":         "Writer instruction, not a column: a later value for a still open window replaces the stored one.",
 	"QuantitySample.SupersedeMoved":      "Writer instruction, not a column: the external id names one figure of one record, so a stored copy under another start is deleted.",
+	"CategorySample.EndDate":             "Null when the source gives no end: an entry that is still running.",
+	"CategorySample.Replaceable":         "Writer instruction, not a column: a later copy of an interval replaces the stored one, but a copy without an end never replaces one that has it.",
 	"DailySummary.SummaryDate":           "The user's local calendar day.",
 	"SleepSession.HRVAvgMs":              "Average RMSSD of the night in ms, never SDNN. Exported to FHIR without a LOINC code (none is RMSSD).",
 	"DailySummary.HRVAvgMs":              "Average RMSSD of the day in ms, never SDNN. Exported to FHIR without a LOINC code (none is RMSSD).",
@@ -100,6 +104,12 @@ var notes = map[string]string{
 	"Observation.ExternalID":             "The source's id of the record. Clear: an id carries no value.",
 	"Observation.ReportID":               "The source's id of the report (panel) a lab result belongs to. Clear, like ExternalID.",
 	"Observation.Replaceable":            "Writer instruction, not a column: the latest copy of the source record (same provider and external id) replaces every stored copy whole, also under another time (an amended lab result).",
+	"Observation.KeepReport":             "Writer instruction, not a column: the copy was read without its report, so the stored copy keeps the report it names.",
+	"ClinicalRecord.ResourceType":        "FHIR R4 resource type (`Condition`).",
+	"ClinicalRecord.ExternalID":          "The resource's reference at the source, `<type>/<id>`. Clear: an id carries no value.",
+	"ClinicalRecord.Category":            "Consent category the resource is filed under: `clinical`, or `labs` for the report of laboratory results.",
+	"ClinicalRecord.Resource":            "The FHIR JSON of the resource, stored sealed.",
+	"ClinicalRecord.SourceModified":      "When the source last changed the resource. Not a column: it tells whether a copy is newer than a deletion.",
 	"MapResult.HighFrequency":            "The result holds high volume data and is written with COPY.",
 	"MapResult.SourceKey":                "Raw object the batch was mapped from. Child records use it to find a parent that arrived in another object.",
 	"MapResult.Deletions":                "Provider records the provider deleted: their stored rows are removed and a tombstone in `ohs_data.deleted_records` keeps older copies from being written again (a copy whose source modified it after the deletion is written).",
@@ -269,7 +279,7 @@ func writeType(w io.Writer, fset *token.FileSet, name string, doc *ast.CommentGr
 	}
 	if what, ok := seriesStored[name]; ok {
 		fmt.Fprintf(w, "Stored in `ohs_data.series_blobs`: one compressed blob per series, %s, sealed "+
-			"like any sealed row. Rows stored before 0.3.0 stay in `ohs_data.%s` until `ohs vault seal` moves them "+
+			"like any sealed row. Rows stored before 0.4.0 stay in `ohs_data.%s` until `ohs vault seal` moves them "+
 			"into their blob.\n\n", what, tables[name])
 	} else if t, ok := tables[name]; ok {
 		if note, noted := tableNotes[name]; noted {

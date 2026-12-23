@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -431,6 +432,109 @@ func TestSealRemovesARecordStoredTwice(t *testing.T) {
 	var id int64
 	require.NoError(t, e.pool.QueryRow(ctx, `SELECT id FROM ohs_data.quantity_samples WHERE content_hash = $1`, e.hash("older")).Scan(&id))
 	assert.Equal(t, clearID, id, "the older copy is the one that stays")
+}
+
+// The hours of the samples a batch sealed are written with them: a run
+// stopped right after leaves no hour whose rows are sealed without its bucket,
+// so the hourly statistics stay served from the buckets while a long run goes
+// on.
+func TestSealWritesTheHoursWithTheirRows(t *testing.T) {
+	e := newEnv(t)
+	at := time.Now().UTC().Add(-72 * time.Hour).Truncate(time.Hour)
+	e.legacyData(at)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	report, err := e.seal(ctx, vault.SealOptions{Batch: 10, Progress: func(vault.SealReport) { cancel() }})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 10, report.Rows[tQuantity], "stopped after one batch")
+	assert.Positive(t, report.Hours)
+	assert.Zero(t, e.stored(`SELECT count(*) FROM ohs_data.quantity_samples q WHERE q.user_id = $1 AND q.sealed IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM ohs_data.quantity_hourly_sealed b WHERE b.tenant_id = q.tenant_id AND b.user_id = q.user_id
+		    AND b.quantity_type = q.quantity_type AND b.bucket = date_trunc('hour', q.start_date, 'UTC'))`, e.user),
+		"sealed samples whose hour has no bucket")
+	expected := e.expectedBuckets()
+	for b, got := range e.storedBuckets("Apple Watch", "w1") {
+		assert.Equal(t, expected[b], got, "%+v", b)
+	}
+}
+
+// An hour that counted a record twice, before the seal command removed the
+// second copy, counts it once after.
+func TestSealRecountsTheHourOfADuplicate(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Hour)
+	e.write(WriterConfig{}, &model.MapResult{QuantitySamples: []model.QuantitySample{
+		{Provider: "dev", QuantityType: "step_count", Value: 100, Unit: "count", StartDate: at, EndDate: at, ContentHash: "twice"}}})
+	e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, unit, start_date, end_date, content_hash, metadata)
+		VALUES ($1, $2, 'dev', 'step_count', 100, 'count', $3, $3, 'twice', '{}')`, e.tenant, e.user, at)
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	require.NoError(t, RecomputeHours(ctx, tx, e.keys(e.tenant, e.user), e.tenant, e.user, []HourKey{{"step_count", at}}))
+	require.NoError(t, tx.Commit(ctx))
+	for _, s := range e.storedBuckets() {
+		require.EqualValues(t, 2, s.n, "both copies are counted")
+	}
+	report, err := e.seal(ctx, vault.SealOptions{})
+	require.NoError(t, err)
+	require.Equal(t, 1, report.Duplicates)
+	require.Equal(t, e.expectedBuckets(), e.storedBuckets())
+}
+
+// Rows in compressed chunks are sealed too, whatever the server's
+// per-transaction decompression limit.
+func TestSealConvertsCompressedChunks(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	at := time.Now().UTC().AddDate(0, -3, 0).Truncate(time.Hour)
+	e.exec(`INSERT INTO ohs_data.quantity_samples (tenant_id, user_id, provider, quantity_type, value, unit, start_date, end_date, content_hash, source_name, metadata)
+		SELECT $1, $2, 'dev', 'heart_rate', 60 + (i % 40), 'bpm', $3::timestamptz + i * interval '2 hours', $3::timestamptz + i * interval '2 hours',
+		    'h' || i, 'Apple Watch', '{}' FROM generate_series(1, 700) i`, e.tenant, e.user, at)
+	require.Positive(t, e.stored(`SELECT count(*) FROM (SELECT compress_chunk(c) FROM show_chunks('ohs_data.quantity_samples') c) x`))
+	e.exec(`DO $$ BEGIN EXECUTE format(
+		'ALTER DATABASE %I SET timescaledb.max_tuples_decompressed_per_dml_transaction = 1', current_database()); END $$`)
+	e.pool.Reset()
+	// The digest of the values, opened: the rows inserted by hand have none of
+	// the promoted columns the command fills.
+	values := func() (digest string) {
+		require.NoError(t, e.read().QueryRow(ctx, `SELECT md5(string_agg(concat_ws('|', start_date, value, unit, source_name), ',' ORDER BY start_date))
+			FROM ohs_data.quantity_samples WHERE user_id = $1`, e.user).Scan(&digest))
+		return digest
+	}
+	before := values()
+	report, err := e.seal(ctx, vault.SealOptions{Batch: 100})
+	require.NoError(t, err)
+	require.Equal(t, 700, report.Rows[tQuantity])
+	require.Empty(t, e.clearLeft())
+	require.Equal(t, before, values())
+	require.Equal(t, e.expectedBuckets(), e.storedBuckets("Apple Watch"))
+}
+
+// execLog records the statements it is given.
+type execLog struct {
+	TxLike
+	sql []string
+}
+
+func (l *execLog) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	l.sql = append(l.sql, sql)
+	return pgconn.CommandTag{}, nil
+}
+
+// A row is found by its time as well as its id: with the id alone every row
+// of a batch looks into every chunk of the hypertable.
+func TestConvertRowNamesTheTimeOfTheRow(t *testing.T) {
+	e := newEnv(t)
+	sc := scope{tenant: e.tenant, user: e.user, uv: e.keys(e.tenant, e.user)}
+	at := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	for _, table := range []string{tQuantity, tCategory, tNutrition, tObservation} {
+		log := &execLog{}
+		r := Row{"id": int64(7), "content_hash": "h", "provider": "dev", sealTime[table]: at}
+		require.NoError(t, convertRow(context.Background(), log, sc, table, r, sc.hash("h")), table)
+		require.NotEmpty(t, log.sql, table)
+		where := log.sql[0][strings.LastIndex(log.sql[0], "WHERE"):]
+		assert.Regexp(t, `"?`+sealTime[table]+`"? = \$`, where, table)
+	}
 }
 
 // oldVersionRows counts, by table, the rows of the env's user sealed under

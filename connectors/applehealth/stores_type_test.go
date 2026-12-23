@@ -19,7 +19,7 @@ func TestStoresType(t *testing.T) {
 		}
 	}
 	for _, id := range []string{
-		"HKQuantityTypeIdentifierAppleWalkingSteadiness",
+		"HKQuantityTypeIdentifierFutureMetric",
 		"HKDataTypeSleepDurationGoal",
 		"HKQuantityTypeIdentifierDietaryNotANutrient",
 		"",

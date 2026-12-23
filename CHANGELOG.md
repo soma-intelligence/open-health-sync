@@ -18,12 +18,75 @@ release may change the API, the configuration or the database schema.
   ([observability.md](docs/observability.md#hosted-metrics)). Off by default; nothing is sent. The schema
   `ohs_hosted` shows the final part of them to a process of the operator's own, under a database role that can read
   no other table of Open Health Sync, and takes its acknowledgement of each event
-  ([observability.md](docs/observability.md#read-them-from-another-process)). Migration `0062` adds
+  ([observability.md](docs/observability.md#read-them-from-another-process)). Migration `0066` adds
   `ohs_core.hosted_counters`, `hosted_events`, `hosted_live_syncs`, `hosted_live_sync_search`, `hosted_runs` and
   `hosted_gaps`, the column `imported` of `ohs_sync.raw_objects`, and that schema.
 - The upload routes take an optional header `X-OHS-Import: true`, which says that an operator imports data and not
   the project's app. `ohs import` sends it. It is stored with the part, which is processed as before, and only keeps
   the part from counting as a live sync.
+
+### Fixed
+
+- `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
+  anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
+
+## [0.5.0] - 2026-12-23
+
+A digital twin forecasts a user's own figures from their own history: daily figures for 14 days and glucose for two
+hours, computed on your server by two small neural models. It is off until you set `OHS_TWIN=true`. No migration and no
+change to the existing routes: see the [release notes](docs/release-notes/v0.5.0.md).
+
+### Added
+
+- Digital twin ([twin.md](docs/twin.md)), off by default (`OHS_TWIN=true`): forecasts of a user's own figures from
+  their own history, each a median with 50% and 90% intervals. `GET /v1/users/{id}/twin/daily` covers today and the
+  next 13 days, `GET /v1/users/{id}/twin/glucose` the two hours after the last CGM reading (with a planned meal, too:
+  `meal_carbs`, `meal_in`), and `GET /v1/users/{id}/twin/accuracy` replays the user's own past to show how right the
+  forecasts would have been. The MCP tools `get_twin_forecast` and `get_twin_accuracy` give the same answers. Two small
+  neural models, trained on open datasets (`ml/twin`), run inside the binary: nothing leaves the server, and nothing is
+  stored. A figure is served only when it passed its gates on people the models never saw; the
+  [report](docs/twin/report.md) lists the failures too. A user with insulin records, or a prescription for insulin,
+  gets no glucose forecast. A wellness feature, not a medical device.
+
+## [0.4.0] - 2026-12-22
+
+Health data is sealed at rest under keys of each user, and what an earlier version stored is sealed in
+the background after the upgrade. A patient can connect an EHR over SMART on FHIR (preview), lab results
+are stored and served, large reads and imports are many times faster, and the console is new. Migrations
+`0044` to `0065` apply on start. Back up `OHS_ENCRYPTION_KEY` and set `POSTGRES_PASSWORD` first: read the
+[release notes](docs/release-notes/v0.4.0.md) before you upgrade.
+
+### Added
+
+- What a version before 0.4.0 stored in clear is sealed without a command: the `etl` role converts it in the background
+  after an upgrade, one process at a time and at half speed, resumes after a restart and ends once nothing is left
+  (`OHS_VAULT_AUTO_SEAL`, on by default; `false` leaves it to `ohs vault seal`). Sealed data does not open without the
+  vault's root key: back up `OHS_ENCRYPTION_KEY`, or the root key when it has its own, before the upgrade.
+- `ohs doctor`, and the server when it starts, warn about a connection that may leave the host in clear: a database
+  without `sslmode=verify-full` (the message says whether it is clear, may fall back to clear, or does not check the
+  certificate), a HashiCorp Vault or S3 endpoint in http, a public URL in http.
+- `ohs vault compact [--dry-run] [--force] [--table <name>] [--lock-timeout <duration>]` rewrites every chunk of the
+  sealed hypertables, the hourly aggregate and the plain tables that held clear values (`VACUUM FULL`, a compressed
+  chunk compressed again), so the row versions sealing replaced leave the table files. It refuses while anything is
+  stored clear, and waits for the transactions older than itself, which would keep the old versions. WAL archives,
+  replicas and older backups keep what they held:
+  [self-hosting.md](docs/self-hosting.md#remove-the-clear-values-from-disk).
+- The response an `Idempotency-Key` request stores for 24 hours is sealed under a key derived from the tenant key, and a
+  share link's label under the user's data key. Values stored before are read clear until they are converted;
+  `ohs vault status` counts them.
+- SMART on FHIR connector (`smart_fhir`, preview): a patient connects their health system's
+  patient portal (Epic MyChart and any certified US EHR) with a standalone SMART launch and PKCE,
+  and the server pulls their record from its FHIR R4 API. Every resource is kept raw. Vital signs
+  become quantity samples and laboratory Observations lab results, with the report that names them.
+  An amended value replaces the stored one and one entered in error is removed. See
+  [docs/connectors/smart-fhir.md](docs/connectors/smart-fhir.md).
+- Health records on the FHIR endpoints ([fhir.md](docs/fhir.md#health-records)): the conditions, allergies,
+  medications, immunizations, procedures and reports of a user's EHR, as the health system wrote them
+  (`GET /v1/users/{id}/fhir/Condition`, `/AllergyIntolerance`, `/MedicationRequest`, `/Immunization`, `/Procedure`),
+  in the `DiagnosticReport` search, after the Observations of `$everything` and in the user's archive. Each resource is
+  sealed whole under the user's key and falls under the new consent category `clinical`. Smoking status and
+  questionnaire answers are Observations (`ehrobs-` ids), found by `category` and `code`. Migration `0065` adds
+  `ohs_data.clinical_records`.
 - App records ([app-records.md](docs/app-records.md)): the JSON documents an app keeps for a user (a journal page, a
   check-in), in collections the app names. `POST /v1/users/{id}/app-records/{collection}` writes changes on top of the
   revision a device last saw and answers each one `applied`, `conflict` or `rejected`; `GET` lists what changed after a
@@ -35,6 +98,75 @@ release may change the API, the configuration or the database schema.
   the data lists, `samples/stats`, `coverage`, `labs` and `tags`, and scope `upload` opens creating, changing and
   deleting time tags. Another user is a 404. These routes answered 403 to every user token before; a token minted with
   `read` for the MCP server can now call them too.
+- Lab results know 90 analytes ([labs.md](docs/labs.md#unit-normalization)): a catalog of keys, display names,
+  LOINC codes and canonical units. Each lab result gains `analyte` and `analyte_name` (null for a code outside the
+  catalog and for a source's own code), also in the `labs` CSV and Parquet exports and in the SDKs. Results stored
+  before the catalog have `normalized_value` and `normalized_unit` computed when they are read, from the value and
+  unit as sent; a stored value is returned as stored. `GET /v1/users/{id}/labs` and the MCP tool `get_lab_results`
+  take `analyte=<key>` (`analyte=cholesterol_total` finds every LOINC code of the analyte); an unknown key is a 400.
+  FHIR output does not change.
+- Device scores: Garmin stress level and Body Battery (`garmin_stress_level`, `garmin_body_battery`), Xiaomi stress
+  (`xiaomi_stress_level`), Ultrahuman recovery, movement and metabolic scores (`ultrahuman_recovery_index`,
+  `ultrahuman_movement_index`, `ultrahuman_metabolic_score`) and Oura's `breathing_disturbance_index` (a new
+  `count/h` unit) are stored as samples. Each score is the vendor's own figure, not to be compared with another
+  vendor's. Stress is filed under the `mental` consent category, the breathing index under `respiratory` and the
+  other scores under `other`. Migration `0064` seeds the new names. Days stored before this release are filled in
+  by the re-process recipe in [self-hosting.md](docs/self-hosting.md#operating-notes): the raw lines hold the
+  figures ([garmin.md](docs/connectors/garmin.md), [oura.md](docs/connectors/oura.md),
+  [ultrahuman.md](docs/connectors/ultrahuman.md), [xiaomi.md](docs/connectors/xiaomi.md)).
+- Activity files: FIT and TCX files now store cadence samples (`cycling_cadence` for rides, `step_cadence` for
+  runs, walks and hikes, doubled from the file's strides per minute). GPX files carry none. `ohs import files`
+  prints the cadence samples it found beside the heart rate and power samples. Files imported before
+  this release are filled in by the same re-process recipe
+  ([activity-files.md](docs/connectors/activity-files.md)).
+- Health Connect: 16 more record types are stored, beside the three masses below: VO2 max, basal body temperature,
+  floors climbed, wheelchair pushes, elevation gained, the cadence, power and speed series, skin temperature (a
+  nightly `body_temperature_deviation` and, with a baseline, `skin_temperature` points), activity intensity (as
+  `moderate_activity_time` and `vigorous_activity_time`), mindfulness sessions, menstruation periods, sexual
+  activity, ovulation tests and cervical mucus ([health-connect.md](docs/connectors/health-connect.md)). The
+  title and notes of a mindfulness session are not kept. A menstruation period or a mindfulness session that an
+  app extends under the same record id keeps its latest end. Menstruation periods do not feed the
+  [menstrual cycles](docs/menstrual-cycles.md). Migration `0063` seeds the new names. The Kotlin SDK reads 18
+  more types, the three masses included (40 in all; `ActivityIntensity` waits for a `connect-client` that has the record). An app that
+  passes `HealthConnectSync.allSupportedTypes` now asks the user for 15 more Health Connect permissions after the
+  update, and must declare them in its manifest; cadence and period records come with `READ_STEPS`, `READ_EXERCISE`
+  and `READ_MENSTRUATION`, so an app that already holds those starts sending them with no new prompt. Pass the new
+  `HealthConnectSync.typesBeforeBiomarkers` to keep the 22 earlier types and the same permissions. A type this
+  Health Connect does not offer (skin temperature, mindfulness) is skipped, not an error, and is listed in
+  `SyncReport.typesUnavailable` ([docs/sdks/kotlin.md](docs/sdks/kotlin.md#record-types)).
+  React Native and Flutter name the new types: `vo2Max`, `flightsClimbed`, `leanBodyMass`, `basalBodyTemperature`
+  and `mindfulSession` gain an Android side (Flutter gets these five as new names), and 13 names are new
+  (`boneMass`, `bodyWaterMass`, `wheelchairPushes`, `elevationGained`, `stepsCadence`, `cyclingCadence`,
+  `exercisePower`, `exerciseSpeed`, `skinTemperature`, `menstruationPeriod`, `sexualActivity`, `ovulationTest`,
+  `cervicalMucus`). An Android app that already passes one of the five existing names (for example `vo2Max`)
+  now asks for one more Health Connect permission after the update, and so does an app that reads every type.
+  The Expo plugin declares every Health Connect read permission by default, sexual activity included, each once;
+  list the types you use in its `types` option to declare fewer. The React Native report lists skipped Android types in
+  `unavailableTypes` and the Flutter report in `typesUnavailable`; an older native module that sends neither still
+  parses ([React Native](docs/sdks/react-native.md#data-types), [Flutter](docs/sdks/flutter.md#data-types)).
+- Apple Health: the 26 quantity types and 11 category types of the iOS 27 SDK that were skipped are stored, among
+  them `hrv_rmssd`, `apple_walking_steadiness`, the cycling, rowing and skiing speeds and distances, the workout
+  effort scores, `apple_sleeping_breathing_disturbances`, and the pregnancy, bleeding and menopause categories
+  ([apple-health.md](docs/connectors/apple-health.md#types-of-the-ios-27-sdk)). Their consent categories are
+  set (respiratory, reproductive, blood pressure, sleep, activity, heart). History loaded with
+  `ohs import apple-health` before this release has none of them: run the import again
+  ([self-hosting.md](docs/self-hosting.md)). Migration `0062` seeds the new names and adds the columns
+  `captured_at` and `content_mac` to `ohs_data.category_samples`. An entry of a type that can stay open (pregnancy,
+  lactation, contraceptive, menstrual flow and the three bleeding types) that is still running is stored with
+  `end_date` null and `ongoing` in its metadata. Once it is closed, the closed copy replaces it, whether it comes
+  from the app or from a later Health app export, and whatever the order they arrive in; an older export imported
+  afterwards does not open it again.
+- Swift SDK: `HealthKitSync.allSupportedTypes` reads the same 37 new types, and `HealthKitUnits` knows the
+  `appleEffortScore` unit. An app that passes `allSupportedTypes` to `requestAuthorization` shows its users a new
+  Health permission sheet after the update, since the list grew. To keep the list it had before, pass
+  `HealthKitSync.typesBeforeBiomarkers` (`AppleHealthTypes.identifiersBeforeBiomarkers` is the same list as
+  identifiers) to `requestAuthorization`, `sync` and `enableBackgroundDelivery`
+  ([sdks/swift.md](docs/sdks/swift.md#healthkit-sync)).
+- Swift SDK: `HealthKitSync.sync` and `enableBackgroundDelivery` skip a type the app never asked permission for
+  instead of stopping at it, so an app that syncs `allSupportedTypes` before it asks again keeps syncing the types it
+  already had. `SyncReport.typesWithoutPermission` lists the skipped types until the app asks, and
+  `enableBackgroundDelivery` returns them: turn background delivery on again after asking for more types. The React
+  Native and Flutter reports carry the list on iOS too, under the name they already had.
 - A tenant can be deleted: `ohs admin tenant delete --tenant <id> --confirm <name>` and
   `DELETE /v1/admin/tenants/{tenant_id}?confirm=<name>` ([admin-api.md](docs/admin-api.md#delete-a-tenant)). A tenant
   with users needs `--erase-users` (`erase_users=true`): its keys are revoked, its users are erased by the deletion
@@ -46,6 +178,11 @@ release may change the API, the configuration or the database schema.
 - `order=asc|desc` on the data lists (`samples`, `category-samples`, `sleep` and its phases, `workouts` and
   their route, `nutrition`, `daily`, `ecg`, and the admin reads of a tenant's user): `desc` lists newest first,
   and the cursor follows that order. `asc` stays the default. `menstrual-cycles` answers `order=desc` with a 400.
+- Health Connect body composition: `LeanBodyMass`, `BoneMass` and `BodyWaterMass` lines are
+  stored as `lean_body_mass`, `bone_mass` and `water_mass` instead of skipped. The Withings app
+  writes its muscle mass as `LeanBodyMass` (bone is not in it), so its lines are stored as
+  `muscle_mass`, the name the Withings connector uses. A line an earlier version skipped is stored
+  when the app uploads it again.
 - `GET /v1/pipeline` answers `data`: the records the tenant has stored, the users and the providers with
   records, and when the last one landed, whatever the way in (a connection, an app upload, a demo seed). Each
   source has `records`, and a provider with records but no connection is listed for them.
@@ -240,6 +377,13 @@ release may change the API, the configuration or the database schema.
 
 ### Changed
 
+- A large import is written two to three times faster: the hourly statistics and the daily sums look up each
+  hour and day of a job in the index instead of comparing it with every sample of the user. A year of demo
+  data from six sources (176,000 rows, sealed) went from 17 s to 5.4 s on a new database, and from 12.5 s to
+  5 s on one with planner statistics.
+- The statistics of samples (`GET /v1/users/{user_id}/samples/stats`) read only the sealed hours of a
+  history that is sealed, and no longer slow down 50 times while the database has no planner
+  statistics (after a restore or a first import).
 - The console signs in with a server session instead of keeping the key in the browser tab and sending it as a
   bearer header. The key is sent once and never stored; the cookie is `HttpOnly` and requests need the CSRF
   token. Plain http works only on `localhost`, `127.0.0.1` and `[::1]`; elsewhere sign in is refused until
@@ -318,13 +462,71 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- `ohs vault seal` is about 37 times faster on a history in many chunks (35,000 samples over two years in compressed
+  chunks: 404 seconds before, 11 after): each row looked into every chunk of the table instead of its own. It also no
+  longer stops with "tuple decompression limit exceeded by operation" on compressed chunks.
+- An hour that held a record stored twice kept counting it twice in the hourly statistics after `ohs vault seal` removed
+  the second copy. The hours of a batch are now computed in its transaction, which also keeps the statistics fast while
+  a long run goes on.
+- Upgrading an instance with more than 100,000 samples in compressed chunks (older than 30 days) no
+  longer stops at migration `0050` with "tuple decompression limit exceeded by operation", which left
+  the schema dirty. The migration lifts that TimescaleDB limit for its own transaction.
+- A wrong client id or secret for Withings, Garmin, Wahoo, Strava, Suunto, Dexcom or OMRON no longer
+  sends every connection of that provider to `needs_reauth`. The token endpoint answers it with the
+  same HTTP 401 as a refused grant; the pull now fails with a message about the keys and is retried,
+  and the users have nothing to do once the keys are fixed. WHOOP, Oura, Fitbit and Ultrahuman
+  already did this.
+- A provider token refreshed while `ohs` stops (a deploy) is stored. The stop could land between the
+  provider's answer and the commit: the old refresh token was spent, the new one lost, and the user
+  had to connect again.
+- `ohs doctor --quick`, the container healthcheck, fails until the migrations are done. The container
+  was reported healthy while `ohs up` still migrated and answered nothing. `ohs doctor` also reports
+  the schema version. The healthcheck of `deploy/docker-compose.yml` allows five minutes for it.
+- `ohs migrate up` and `ohs up` name each migration when it starts and when it is done, instead of
+  staying silent for the whole run.
+- The console's script and styles are sent gzipped to a browser that takes it: 197 kB instead of
+  549 kB on the first load.
+- Lab results are listed on a Postgres whose collation is a language's (`en_US.UTF-8`, the default of
+  many servers). They were stored, but `labs`, the FHIR reads and the exports answered none of them.
+  The database of the shipped compose files was not affected.
+- A page of `samples` in the merged view (the default) no longer looks up a better ranked record once
+  per record it lists. It reads the page as `view=all` does, with the few records around it, and
+  decides in memory with the code of the exports. On 120 days of demo data from six sources, a page of
+  1,000 step counts went from 1.9 s to 19 ms and one of heart rate from 209 ms to 12 ms (medians, on
+  a loaded laptop). The records and the cursors are the same, with one exception: a record longer than
+  its metric allows for (a night long average of a reading) is now compared with every record it
+  spans, as in the exports, not only with those near its page.
+- The FHIR Observation search, `$everything`, the Open mHealth data points, the archives and the health
+  links decide the merged view of the samples the same way. On 120 days of demo data from six sources, a
+  FHIR page of 1,000 step counts went from 1.1 s to 42 ms, one of heart rate from 349 to 23 ms and one of
+  every record from 294 to 36 ms (medians, on a loaded laptop), with the same bytes in the answers.
+- An outage of the raw store or of the key provider no longer parks processing jobs. Five failures in about
+  seven minutes parked every job due meanwhile, until someone retried them. A job that fails while either
+  does not answer is now put off for a minute, as often as it takes, without using up an attempt; it ends
+  as `deferred` in `ohs_job_duration_seconds`. An object that cannot be read from a store that answers
+  still parks its job after five attempts.
+- The ids of new samples follow the order of the upload. Next to a large stored history the database could hand
+  them out in another order, so the same upload gave another order of the samples that share a start time in
+  lists, exports and FHIR pages.
+- The TypeScript and Python server SDKs give the `Retry-After` of an error answer, which they dropped:
+  `retryAfterSeconds` and `retry_after_seconds` on `OhsError`.
+- React Native SDK: a request with no whole answer after 60 s fails with `OhsTimeoutError`, and an upload
+  tries again. React Native sets no timeout on Android, so a dead connection held a sync for ever.
+  `timeoutMs` changes the limit; 0 removes it.
+
+- Garmin: the day's average and maximum stress level are no longer copied into the metadata of the daily
+  summary and of the day's steps, distance, energy, floors and resting heart rate samples. A person who
+  refused the `mental` consent category still had those figures stored there. The stress readings are the
+  `garmin_stress_level` samples. Days stored before this release keep the two keys: a day pulled or
+  re-processed again writes nothing when its figures did not change, so the old metadata stays. To drop them,
+  delete the person's Garmin daily rows and re-process their Garmin raw files, with the SQL in
+  [garmin.md](docs/connectors/garmin.md). The day's heart rate range in the same metadata is
+  unchanged.
 - The build stage of `deploy/Dockerfile` moves to `golang:1.26.12-bookworm` (pinned by digest) and `go.mod` to
   `toolchain go1.26.12`, for GO-2026-7037 and GO-2026-7039 in `net/http` and `mime/multipart` and the other standard
   library advisories `govulncheck` reports for Go 1.26.11. `golang.org/x/net` moves to 0.64.0 for GO-2026-7052, with
   `x/crypto`, `x/sync`, `x/sys` and `x/text` updated along with it.
 
-- `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
-  anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
 - A Health Connect line whose time is Go's zero instant (`0001-01-01T00:00:00Z`) is refused by the
   mapper as a zero time instead of leaving it as a sample with no start date (#281).
 - A Health Connect record that its app deletes and inserts again is stored again. Health Connect gives
@@ -1492,7 +1694,9 @@ First public release, an early preview. See the
   `ghcr.io/soma-intelligence/open-health-sync`, and static binaries for Linux and macOS on
   amd64 and arm64 with SHA-256 checksums.
 
-[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.0.2...v0.1.0
