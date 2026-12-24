@@ -7,11 +7,17 @@ import android.os.Looper
 import io.flutter.plugin.common.EventChannel
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import org.openhealthsync.sdk.OhsApiException
 import org.openhealthsync.sdk.OhsClient
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectSync
 import org.openhealthsync.sdk.healthconnect.HealthConnectSyncFactory
+import org.openhealthsync.sdk.healthconnect.SignedOutException
 import org.openhealthsync.sdk.healthconnect.SyncReport
 import org.openhealthsync.sdk.healthconnect.UploadQueue
 
@@ -34,6 +40,15 @@ internal object HealthSyncBridge {
 
     private val main = Handler(Looper.getMainLooper())
 
+    /**
+     * Held while the credentials change, so that a `setCredentials` called during a
+     * `clearCredentials` waits for its end. It is fair: calls are served in their order.
+     */
+    val credentialsLock = Mutex()
+
+    /** Goes up at each sign out: a client or a result of an earlier session is of no use. */
+    private val session = AtomicInteger()
+
     // The two below are only touched on the main thread.
     private var sink: EventChannel.EventSink? = null
     private val buffered = ArrayDeque<Map<String, Any?>>()
@@ -52,17 +67,63 @@ internal object HealthSyncBridge {
 
     /** The sync of this device with the stored credentials; null when there are none or no Health Connect. */
     fun createSync(context: Context): HealthConnectSync? {
+        val mine = session.get()
         val store = CredentialStore(context)
         val baseUrl = store.baseUrl ?: return null
         if (store.token() == null) return null
         if (HealthConnectSync.availability(context) != HealthConnectAvailability.AVAILABLE) return null
-        // The token is read again before each request, so a token stored later is used at once.
+        // The token is read again before each request, so a renewed token is used at once. After
+        // a sign out it is never read: the one stored then belongs to somebody else.
         val client = OhsClient(
             baseUrl = baseUrl,
-            tokenProvider = { store.token() ?: throw MissingTokenException() },
+            tokenProvider = {
+                val token = store.token()
+                if (token == null || session.get() != mine) throw MissingTokenException()
+                token
+            },
             userAgent = USER_AGENT,
         )
-        return HealthConnectSync.create(context, client)
+        val sync = HealthConnectSync.create(context, client)
+        return if (session.get() == mine) sync else null
+    }
+
+    /** Stores the credentials. Call it with [credentialsLock] held. */
+    suspend fun saveCredentials(context: Context, baseUrl: String, token: String) {
+        val store = CredentialStore(context)
+        // Nobody is signed in, yet something may be left: a sign out that failed or was killed
+        // half way, or one made by a version that kept the queue.
+        if (store.baseUrl == null) forgetUser(context)
+        store.save(baseUrl, token)
+    }
+
+    /**
+     * Signs the user out: the credentials go first, so an upload in flight stops at its next
+     * part, then everything the SDK keeps, then the background results nobody has read. Call
+     * it with [credentialsLock] held. Throws when something could not be deleted.
+     */
+    suspend fun clearCredentials(context: Context) {
+        withContext(NonCancellable) {
+            session.incrementAndGet()
+            try {
+                CredentialStore(context).clear()
+            } catch (_: IOException) {
+                throw BridgeException("storage_error", "the credentials could not be deleted")
+            } finally {
+                try {
+                    forgetUser(context)
+                } finally {
+                    withContext(Dispatchers.Main) { buffered.clear() }
+                }
+            }
+        }
+    }
+
+    private suspend fun forgetUser(context: Context) {
+        try {
+            HealthConnectSync.forgetUser(context)
+        } catch (_: IOException) {
+            throw BridgeException("storage_error", "the health data kept for the last user could not be deleted")
+        }
     }
 
     /** [createSync], or the error that says what is missing. */
@@ -97,6 +158,7 @@ internal object HealthSyncBridge {
     fun errorMap(error: Throwable): Map<String, Any?> = when (error) {
         is BridgeException -> mapOf("code" to error.code, "message" to error.message)
         is MissingTokenException -> mapOf("code" to "not_configured", "message" to error.message)
+        is SignedOutException -> mapOf("code" to "not_configured", "message" to "the credentials were cleared")
         is OhsApiException -> mapOf(
             "code" to "api_error",
             "message" to error.message,
@@ -119,7 +181,9 @@ internal object HealthSyncBridge {
 
     /** Sends [event] to the Dart side, or keeps it until it listens. */
     private fun publish(event: Map<String, Any?>) {
+        val mine = session.get()
         main.post {
+            if (session.get() != mine) return@post
             val current = sink
             if (current != null) {
                 current.success(event)

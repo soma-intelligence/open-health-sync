@@ -88,8 +88,20 @@ class OpenHealthSyncHealth {
     });
   }
 
-  /// Forgets the credentials, for example when the user signs out. A
-  /// background sync then does nothing until [setCredentials] is called.
+  /// Signs the user out. Always call it, and wait for it, between two people
+  /// who use the same phone.
+  ///
+  /// It forgets the credentials, and a background sync then does nothing
+  /// until [setCredentials] is called. On Android it also ends the sync in
+  /// flight, which fails with `not_configured`, cancels the background job
+  /// (call [enableBackgroundSync] again for the next person) and deletes the
+  /// upload queue, the changes tokens and the background results nobody has
+  /// read: nothing read for one person goes up as another, and the next one
+  /// starts from a full read. On iOS there is no queue, and the sync
+  /// positions of HealthKit are kept.
+  ///
+  /// Throws a [HealthSyncException] when something could not be deleted
+  /// (`storage_error`): call it again before anybody signs in.
   Future<void> clearCredentials() => _invoke<void>('clearCredentials');
 
   /// Shows the system screen that asks the user for read access to [types].

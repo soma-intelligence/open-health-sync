@@ -26,11 +26,11 @@ public interface ChangesTokenStore {
  * Stores the tokens in one JSON file, rewritten atomically. The default of
  * [HealthConnectSync.create], in the app's private files directory. A file that cannot be read
  * counts as no token at all: the next sync reads the backfill window again.
+ *
+ * The file is read at each call and nothing is kept in memory, so a store made before
+ * [HealthConnectSync.forgetUser] cannot write the forgotten tokens back.
  */
 public class FileChangesTokenStore(private val file: File) : ChangesTokenStore {
-    private val lock = Any()
-    private var cache: MutableMap<String, String>? = null
-
     override fun token(typeName: String): String? = synchronized(lock) { load()[typeName] }
 
     override fun setToken(typeName: String, token: String?) {
@@ -45,19 +45,30 @@ public class FileChangesTokenStore(private val file: File) : ChangesTokenStore {
         }
     }
 
+    /** Forgets every token. Throws when the file cannot be deleted. */
+    @Throws(IOException::class)
+    internal fun clear() {
+        synchronized(lock) {
+            val files = listOf(file, tmp)
+            files.forEach { it.delete() }
+            if (files.any { it.exists() }) throw IOException("the changes tokens could not be deleted")
+        }
+    }
+
+    private val tmp get() = File(file.path + ".tmp")
+
     private fun load(): MutableMap<String, String> {
-        cache?.let { return it }
         val read = try {
             if (file.isFile) json.decodeFromString(serializer, file.readText(Charsets.UTF_8)) else emptyMap()
         } catch (_: Exception) {
             emptyMap()
         }
-        return LinkedHashMap(read).also { cache = it }
+        return LinkedHashMap(read)
     }
 
     private fun save(tokens: Map<String, String>) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.path + ".tmp")
+        val tmp = tmp
         tmp.writeText(json.encodeToString(serializer, tokens), Charsets.UTF_8)
         try {
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -68,6 +79,8 @@ public class FileChangesTokenStore(private val file: File) : ChangesTokenStore {
     }
 
     private companion object {
+        /** One for the process: two stores may be on the same file. */
+        val lock = Any()
         val json = Json { ignoreUnknownKeys = true }
         val serializer = MapSerializer(String.serializer(), String.serializer())
     }

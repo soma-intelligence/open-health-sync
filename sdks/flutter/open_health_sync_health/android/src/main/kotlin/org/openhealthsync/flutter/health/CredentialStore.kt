@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -43,8 +44,11 @@ internal class CredentialStore(context: Context) {
         prefs.edit().putString(KEY_BASE_URL, baseUrl).putString(KEY_TOKEN, encrypt(token)).apply()
     }
 
+    /** Deletes the credentials. They are off the disk when it returns, else it throws. */
     fun clear() {
-        prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).apply()
+        if (!prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).commit()) {
+            throw IOException("the credentials could not be deleted")
+        }
         try {
             keyStore().deleteEntry(KEY_ALIAS)
         } catch (_: Exception) {

@@ -465,9 +465,17 @@ answer 401: the report's `uploadError.code` is `unauthorized`, nothing is lost, 
 background run cannot ask your backend for a token, mint upload tokens that live long enough,
 and call `configure` each time the app opens.
 
-`clearCredentials()` is the sign-out: it removes the credentials, stops background sync, and
-forgets the queue (Android) and the sync positions (both), so the next user of the device
-starts from a full read and nothing read for one user is uploaded as another.
+`clearCredentials()` is the sign-out. Always call it, and wait for it, between two people who use
+the same phone: `configure` alone is taken for a renewed token of the same person. It removes the
+credentials, stops background sync, and forgets the queue (Android) and the sync positions
+(both), so the next user of the device starts from a full read.
+
+On Android the credentials go first and the sync in flight is ended (it rejects with
+`not_configured`), so nothing read for one user is uploaded as another. When something could not
+be deleted the call rejects with `storage`: call it again. `configure` waits for a
+`clearCredentials` that is still running, and when no credentials are kept it first deletes what
+a sign-out left behind, or rejects the same way. Call `enableBackgroundSync` again for the next
+user.
 
 **Authorization.** On Android the result lists the requested types the user granted, and
 whether background and history reads were granted when asked (`null` when not asked; `false`

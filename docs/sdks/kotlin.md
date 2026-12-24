@@ -269,7 +269,29 @@ Health Connect once, and nothing is lost if the app is killed.
 
 The queue holds gzip NDJSON of health data, protected by the app sandbox and the device's
 storage encryption, nothing more. `sync.pendingParts` and `sync.queue.sizeBytes` tell how much
-waits; `sync.queue.clear()` empties it, for example when the user signs out.
+waits; `sync.queue.clear()` empties it. When the user signs out, empty more than that:
+[sign out](#sign-out).
+
+### Sign out
+
+Call `HealthConnectSync.forgetUser(context)` between two people who use the same phone. Without
+it, what was read for the first and still waits in the queue goes up under the token of the
+second.
+
+```kotlin
+session.deleteUploadToken()           // 1. your own copy of the token first
+HealthConnectSync.forgetUser(context) // 2. then everything the SDK keeps
+// 3. only now store the token of the next person, and create a new HealthConnectSync
+```
+
+It cancels the background job, ends the `sync` or `flush` in flight (closing its connection
+rather than waiting for the network), then deletes the queue and every changes token, so the next
+person starts from the whole backfill window. When it returns, no part read before it can be
+queued or uploaded. It needs neither credentials nor Health Connect. It throws `IOException` when
+a file could not be deleted: call it again before anybody signs in.
+
+A `HealthConnectSync` belongs to the person it was made for. After `forgetUser`, the calls in
+flight and every later call on it throw `SignedOutException`: create another one.
 
 ### Background sync
 
@@ -290,7 +312,7 @@ class MyApp : Application() {
 
 // Once the permissions are granted:
 HealthConnectSync.enableBackgroundDelivery(context, types, repeatInterval = Duration.ofHours(1))
-// When the user signs out:
+// To turn it off:
 HealthConnectSync.stopObserving(context)
 ```
 
@@ -401,6 +423,7 @@ client upgrade that brings it.
 | `sync.pendingParts`, `sync.queue` | The queue on disk |
 | `HealthConnectSync.enableBackgroundDelivery(context, types, repeatInterval, requireUnmeteredNetwork)` | Schedules the periodic job |
 | `HealthConnectSync.stopObserving(context)` | Cancels it |
+| `HealthConnectSync.forgetUser(context)` | The [sign out](#sign-out): cancels it, ends the sync in flight, deletes the queue and the tokens |
 | `HealthConnectSync.backgroundFactory`, `HealthConnectSync.onBackgroundSync` | How a background run builds its sync, and where its result goes |
 | `HealthConnectLines.line(record)`, `HealthConnectLines.day(record, zone)` | One record as its upload line, and the local day of its part |
 
@@ -463,7 +486,7 @@ A non-2xx answer throws `OhsApiException` with `status`, `title`, `detail`, `typ
 (quote it in a bug report) and `retryAfterSeconds`. A network failure throws `IOException`.
 Uploads are retried on 429, 503, other 5xx answers and network errors, waiting `Retry-After` when
 the server sends it and 1, 2, 4, 8 seconds otherwise, up to 5 attempts (`maxUploadAttempts`).
-Other calls are not retried. Neither the token nor a health value appears in an exception message.
+Other calls are not retried. Cancelling the coroutine of a call ends its request. Neither the token nor a health value appears in an exception message.
 
 ## Run the tests
 

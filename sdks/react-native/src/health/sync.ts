@@ -92,7 +92,13 @@ export interface HealthSync {
   configure(credentials: HealthSyncCredentials): Promise<void>;
   /** Whether credentials are kept on the native side. */
   isConfigured(): Promise<boolean>;
-  /** Removes the kept credentials and turns background sync off. Call it at sign-out. */
+  /**
+   * Signs the user out: always call it, and wait for it, between two people who use the same
+   * phone. Removes the kept credentials, turns background sync off, and forgets the upload
+   * queue (Android) and the sync positions, so the next person starts from a full read. On
+   * Android a sync in flight ends with `not_configured`, and the call rejects with `storage`
+   * when something could not be deleted: call it again before anybody signs in.
+   */
   clearCredentials(): Promise<void>;
   /** Shows the system permission screen for `types` (every type when left out). */
   requestAuthorization(types?: readonly HealthDataType[], options?: AuthorizationOptions): Promise<AuthorizationResult>;

@@ -29,6 +29,10 @@ release may change the API, the configuration or the database schema.
 
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
   anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
+- Flutter, React Native and Kotlin SDKs, on Android: signing out leaves nothing of the previous person. Health
+  Connect data still waiting to upload could go up under the account of the next person to sign in. `clearCredentials`
+  now ends the sync in flight and deletes the upload queue, the changes tokens and the background job, and fails when
+  it cannot; call it between two people. A Kotlin app calls the new `HealthConnectSync.forgetUser(context)`.
 
 ## [0.6.0] - 2026-12-23
 

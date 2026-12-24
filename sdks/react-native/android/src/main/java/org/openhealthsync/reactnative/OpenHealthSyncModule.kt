@@ -13,10 +13,13 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
@@ -61,25 +64,17 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
             promise.reject("invalid_argument", "baseUrl must be an http or https URL and userToken must not be empty")
             return
         }
-        try {
-            store.save(baseUrl, userToken)
-            promise.resolve(null)
-        } catch (e: Exception) {
-            promise.reject("storage", "the Android Keystore could not keep the credentials (${e.javaClass.simpleName})")
+        runInOrder(promise) {
+            HealthSyncRuntime.saveCredentials(reactApplicationContext, baseUrl, userToken)
+            null
         }
     }
 
     override fun clearCredentials(promise: Promise) {
-        run(promise) {
-            HealthConnectSync.stopObserving(reactApplicationContext)
-            // What was read for this user must not go up under the next one's token, and the
-            // next user starts from a full backfill.
-            HealthSyncRuntime.createSync(reactApplicationContext)?.let { sync ->
-                sync.queue.clear()
-                HealthConnectSync.allSupportedTypes.forEach(sync::resetAnchor)
-            }
-            store.clear()
-            store.clearLastBackgroundSync()
+        // What was read for this user must not go up under the next one's token, and the next
+        // user starts from a full backfill.
+        runInOrder(promise) {
+            HealthSyncRuntime.clearCredentials(reactApplicationContext)
             null
         }
     }
@@ -150,7 +145,7 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
     ) {
         // `frequency` is the iOS setting; Health Connect has no push, so the job polls.
         val recordTypes = recordTypes(types, promise) ?: return
-        run(promise) {
+        runInOrder(promise) {
             sync() // rejects when not configured or unavailable
             HealthConnectSync.enableBackgroundDelivery(
                 reactApplicationContext,
@@ -190,17 +185,31 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
 
     /** Runs [block] off the main thread and settles [promise] with its result or its failure. */
     private fun run(promise: Promise, block: suspend () -> Any?) {
-        scope.launch {
-            try {
-                promise.resolve(block())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Rejection) {
-                promise.reject(e.code, e.message)
-            } catch (e: Exception) {
-                val (code, message) = HealthSyncRuntime.failure(e)
-                promise.reject(code, message)
+        scope.launch { settle(promise, block) }
+    }
+
+    /**
+     * [run], one call at a time and in the order of the calls: the lock is asked for on the
+     * calling thread, before anything is dispatched.
+     */
+    private fun runInOrder(promise: Promise, block: suspend () -> Any?) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            settle(promise) {
+                HealthSyncRuntime.credentialsLock.withLock { withContext(Dispatchers.Default) { block() } }
             }
+        }
+    }
+
+    private suspend fun settle(promise: Promise, block: suspend () -> Any?) {
+        try {
+            promise.resolve(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Rejection) {
+            promise.reject(e.code, e.message)
+        } catch (e: Exception) {
+            val (code, message) = HealthSyncRuntime.failure(e)
+            promise.reject(code, message)
         }
     }
 

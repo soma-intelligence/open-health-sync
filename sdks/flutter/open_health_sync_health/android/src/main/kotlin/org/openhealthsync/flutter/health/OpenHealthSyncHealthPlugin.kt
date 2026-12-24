@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectRecordType
@@ -98,17 +99,17 @@ public class OpenHealthSyncHealthPlugin :
         }
         when (call.method) {
             "availability" -> result.success(HealthSyncBridge.availabilityName(app))
-            "setCredentials" -> reply(result) {
+            "setCredentials" -> replyInOrder(result) {
                 val baseUrl = call.argument<String>("baseUrl").orEmpty()
                 val token = call.argument<String>("userToken").orEmpty()
                 if (!(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) || token.isEmpty()) {
                     throw BridgeException("invalid_argument", "baseUrl must be an http or https URL and userToken not empty")
                 }
-                CredentialStore(app).save(baseUrl, token)
+                HealthSyncBridge.saveCredentials(app, baseUrl, token)
                 null
             }
-            "clearCredentials" -> reply(result) {
-                CredentialStore(app).clear()
+            "clearCredentials" -> replyInOrder(result) {
+                HealthSyncBridge.clearCredentials(app)
                 null
             }
             "requestAuthorization" -> requestAuthorization(app, call, result)
@@ -121,7 +122,7 @@ public class OpenHealthSyncHealthPlugin :
                 HealthSyncBridge.reportMap(HealthSyncBridge.requireSync(app).flush(force))
             }
             "pendingParts" -> reply(result) { HealthSyncBridge.pendingParts(app) }
-            "enableBackgroundSync" -> reply(result) {
+            "enableBackgroundSync" -> replyInOrder(result) {
                 val types = types(call)
                 val seconds = call.argument<Number>("intervalSeconds")?.toLong() ?: 3600L
                 val unmetered = call.argument<Boolean>("requireUnmeteredNetwork") ?: false
@@ -140,9 +141,23 @@ public class OpenHealthSyncHealthPlugin :
 
     /** Runs [block] off the main thread and answers [result] on it. */
     private fun reply(result: MethodChannel.Result, block: suspend () -> Any?) {
+        answer(result) { withContext(Dispatchers.Default) { block() } }
+    }
+
+    /**
+     * [reply], one call at a time and in the order of the calls: the lock is asked for here,
+     * on the main thread, before anything is dispatched.
+     */
+    private fun replyInOrder(result: MethodChannel.Result, block: suspend () -> Any?) {
+        answer(result) {
+            HealthSyncBridge.credentialsLock.withLock { withContext(Dispatchers.Default) { block() } }
+        }
+    }
+
+    private fun answer(result: MethodChannel.Result, block: suspend () -> Any?) {
         scope.launch {
             try {
-                result.success(withContext(Dispatchers.Default) { block() })
+                result.success(block())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -5,6 +5,10 @@ import android.content.Context
 import android.os.RemoteException
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.openhealthsync.sdk.OhsApiException
@@ -12,10 +16,14 @@ import org.openhealthsync.sdk.OhsClient
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectSync
 import org.openhealthsync.sdk.healthconnect.HealthConnectSyncFactory
+import org.openhealthsync.sdk.healthconnect.SignedOutException
 import org.openhealthsync.sdk.healthconnect.SyncReport
 
 /** No user token is kept: the app has not called `configure`, or cleared its credentials. */
 internal class MissingCredentialsException : IOException("no user token is configured")
+
+/** The app's files could not be written or deleted. */
+internal class StorageException(override val message: String) : Exception(message)
 
 /**
  * What the module and the background job share: how to build the Kotlin SDK's
@@ -26,6 +34,15 @@ internal object HealthSyncRuntime {
     /** Receives each background result as JSON while a React Native instance is alive. */
     @Volatile
     var listener: ((String) -> Unit)? = null
+
+    /**
+     * Held while the credentials change, so that a `configure` called during a
+     * `clearCredentials` waits for its end. It is fair: calls are served in their order.
+     */
+    val credentialsLock = Mutex()
+
+    /** Goes up at each sign-out: a client of an earlier session must not read the next token. */
+    private val session = AtomicInteger()
 
     /**
      * Tells the Kotlin SDK how to build the sync of a background run and where its result
@@ -47,13 +64,64 @@ internal object HealthSyncRuntime {
     /** The sync over the kept credentials; null when there are none or Health Connect is unusable. */
     fun createSync(context: Context): HealthConnectSync? {
         val app = context.applicationContext
+        val mine = session.get()
         if (HealthConnectSync.availability(app) != HealthConnectAvailability.AVAILABLE) return null
         val store = CredentialStore(app)
         val baseUrl = store.baseUrl ?: return null
         if (store.token() == null) return null
         // The token is read at each request, so a token renewed by `configure` is used at once.
-        val client = OhsClient(baseUrl, tokenProvider = { store.token() ?: throw MissingCredentialsException() })
-        return HealthConnectSync.create(app, client)
+        // After a sign-out it is never read: the one kept then belongs to somebody else.
+        val client = OhsClient(baseUrl, tokenProvider = {
+            val token = store.token()
+            if (token == null || session.get() != mine) throw MissingCredentialsException()
+            token
+        })
+        val sync = HealthConnectSync.create(app, client)
+        return if (session.get() == mine) sync else null
+    }
+
+    /** Keeps the credentials. Call it with [credentialsLock] held. */
+    suspend fun saveCredentials(context: Context, baseUrl: String, token: String) {
+        val store = CredentialStore(context)
+        // Nobody is signed in, yet something may be left: a sign-out that failed or was killed
+        // half way, or one made by a version that did not empty the queue every time.
+        if (store.baseUrl == null) forgetUser(context)
+        try {
+            store.save(baseUrl, token)
+        } catch (e: Exception) {
+            throw StorageException("the Android Keystore could not keep the credentials (${e.javaClass.simpleName})")
+        }
+    }
+
+    /**
+     * Signs the user out: the credentials go first, so an upload in flight stops at its next
+     * part, then everything the SDK keeps, then the last background result. Call it with
+     * [credentialsLock] held. Throws when something could not be deleted.
+     */
+    suspend fun clearCredentials(context: Context) {
+        withContext(NonCancellable) {
+            session.incrementAndGet()
+            val store = CredentialStore(context)
+            try {
+                store.clear()
+            } catch (_: IOException) {
+                throw StorageException("the credentials could not be deleted")
+            } finally {
+                try {
+                    forgetUser(context)
+                } finally {
+                    store.clearLastBackgroundSync()
+                }
+            }
+        }
+    }
+
+    private suspend fun forgetUser(context: Context) {
+        try {
+            HealthConnectSync.forgetUser(context)
+        } catch (_: IOException) {
+            throw StorageException("the health data kept for the last user could not be deleted")
+        }
     }
 
     // JSON
@@ -97,6 +165,8 @@ internal object HealthSyncRuntime {
 
     /** The code and message a failed call rejects with. The message never quotes the exception's own. */
     fun failure(error: Throwable): Pair<String, String> = when (error) {
+        is StorageException -> "storage" to error.message
+        is SignedOutException -> "not_configured" to "the credentials were cleared"
         is SecurityException -> "permission_denied" to "Health Connect refused the read: a permission is missing"
         is IOException, is RemoteException -> "health_store" to "Health Connect could not be read (${error.javaClass.simpleName})"
         is IllegalArgumentException -> "invalid_argument" to "invalid argument"

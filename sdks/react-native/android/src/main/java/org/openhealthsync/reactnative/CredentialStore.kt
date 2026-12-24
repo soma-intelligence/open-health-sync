@@ -5,6 +5,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -23,9 +24,6 @@ import javax.crypto.spec.GCMParameterSpec
 internal class CredentialStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    @Volatile
-    private var cachedToken: String? = null
-
     val baseUrl: String? get() = prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotEmpty() }
 
     val isConfigured: Boolean get() = baseUrl != null && token() != null
@@ -39,28 +37,31 @@ internal class CredentialStore(context: Context) {
             .putString(KEY_BASE_URL, baseUrl)
             .putString(KEY_TOKEN, Base64.encodeToString(sealed, Base64.NO_WRAP))
             .apply()
-        cachedToken = token
     }
 
-    /** The user token, or null when none is kept or it can no longer be decrypted. */
+    /**
+     * The user token, or null when none is kept or it can no longer be decrypted. Read from the
+     * preferences each time: another instance may have changed or cleared it.
+     */
     @Synchronized
     fun token(): String? {
-        cachedToken?.let { return it }
         val sealed = prefs.getString(KEY_TOKEN, null) ?: return null
         return try {
             val bytes = Base64.decode(sealed, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-            String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8).also { cachedToken = it }
+            String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
         } catch (_: Exception) {
             null
         }
     }
 
+    /** Deletes the credentials. They are off the disk when it returns, else it throws. */
     @Synchronized
     fun clear() {
-        cachedToken = null
-        prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).apply()
+        if (!prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).commit()) {
+            throw IOException("the credentials could not be deleted")
+        }
         try {
             keyStore().deleteEntry(KEY_ALIAS)
         } catch (_: Exception) {

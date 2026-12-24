@@ -12,6 +12,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -41,13 +42,23 @@ public class HealthConnectSyncWorker(context: Context, params: WorkerParameters)
         }
         // Nothing to run with: the next period tries again.
         if (sync == null) return Result.success()
+        if (sync.isSignedOut) {
+            // The factory gave an instance made before forgetUser: it can never run again.
+            notify(kotlin.Result.failure(SignedOutException()))
+            return Result.failure()
+        }
         return try {
             val canRead = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in sync.grantedPermissions()
             val report = if (canRead) sync.sync(typesOf(inputData.getString(KEY_TYPES))) else sync.flush()
+            // A result of the person before is not for the next one.
+            if (sync.isSignedOut) return Result.success()
             notify(kotlin.Result.success(report))
             if (shouldRetry(report)) Result.retry() else Result.success()
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SignedOutException) {
+            // Signed out during the run: nothing is left to do or to report.
+            Result.success()
         } catch (e: SecurityException) {
             // A permission was taken back: retrying sooner than the next period cannot help.
             notify(kotlin.Result.failure(e))
@@ -110,6 +121,17 @@ public class HealthConnectSyncWorker(context: Context, params: WorkerParameters)
 
         internal fun cancel(context: Context) {
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_NAME)
+        }
+
+        /** [cancel], returning once WorkManager has recorded it. */
+        internal suspend fun cancelAndWait(context: Context) {
+            val manager = try {
+                WorkManager.getInstance(context.applicationContext)
+            } catch (_: IllegalStateException) {
+                // The app took WorkManager's initializer out: no job can run in this process.
+                return
+            }
+            manager.cancelUniqueWork(WORK_NAME).await()
         }
     }
 }
