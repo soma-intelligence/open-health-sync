@@ -466,6 +466,7 @@ await health.setCredentials(baseUrl: baseUrl, userToken: tokenOfTheNextPerson);
   next person. If something cannot be deleted, `clearCredentials()` throws `storage_error`: call
   it again. `setCredentials` waits for a `clearCredentials` that is still running, and when no
   credentials are stored it first deletes what a sign out left behind, or throws the same error.
+  If the app was closed before `clearCredentials()` completed, call it again at the next start.
 - **iOS**: the credentials are forgotten and the observers stop. There is no upload queue. The
   sync positions of HealthKit and the background sync request are kept, so the next person's sync
   goes on from where the last one stopped, not from a full read.

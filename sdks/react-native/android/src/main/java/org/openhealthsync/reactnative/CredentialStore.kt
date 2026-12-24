@@ -11,6 +11,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.openhealthsync.sdk.healthconnect.SignInStore
 
 /**
  * Keeps the base URL and the user token between runs, so a background job can upload in a
@@ -21,15 +22,15 @@ import javax.crypto.spec.GCMParameterSpec
  * A device backup restores the preferences but not the key: the token then cannot be read,
  * and the store answers as if it held none.
  */
-internal class CredentialStore(context: Context) {
+internal class CredentialStore(context: Context) : SignInStore {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    val baseUrl: String? get() = prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotEmpty() }
+    override val baseUrl: String? get() = prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotEmpty() }
 
     val isConfigured: Boolean get() = baseUrl != null && token() != null
 
     @Synchronized
-    fun save(baseUrl: String, token: String) {
+    override fun save(baseUrl: String, token: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val sealed = cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8))
@@ -44,7 +45,7 @@ internal class CredentialStore(context: Context) {
      * preferences each time: another instance may have changed or cleared it.
      */
     @Synchronized
-    fun token(): String? {
+    override fun token(): String? {
         val sealed = prefs.getString(KEY_TOKEN, null) ?: return null
         return try {
             val bytes = Base64.decode(sealed, Base64.NO_WRAP)
@@ -56,10 +57,13 @@ internal class CredentialStore(context: Context) {
         }
     }
 
-    /** Deletes the credentials. They are off the disk when it returns, else it throws. */
+    /**
+     * Deletes the credentials and the last background result, together. They are off the disk
+     * when it returns, else it throws.
+     */
     @Synchronized
-    fun clear() {
-        if (!prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).commit()) {
+    override fun clear() {
+        if (!prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).remove(KEY_LAST_BACKGROUND).commit()) {
             throw IOException("the credentials could not be deleted")
         }
         try {
@@ -74,10 +78,6 @@ internal class CredentialStore(context: Context) {
         set(value) {
             prefs.edit().putString(KEY_LAST_BACKGROUND, value).apply()
         }
-
-    fun clearLastBackgroundSync() {
-        prefs.edit().remove(KEY_LAST_BACKGROUND).apply()
-    }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 

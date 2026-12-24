@@ -18,13 +18,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectRecordType
 import org.openhealthsync.sdk.healthconnect.HealthConnectSync
+import org.openhealthsync.sdk.healthconnect.SignOutFailedException
 
 /**
  * The Turbo Native Module `OpenHealthSync` on Android. Every call goes to the Kotlin SDK's
@@ -65,7 +64,15 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
             return
         }
         runInOrder(promise) {
-            HealthSyncRuntime.saveCredentials(reactApplicationContext, baseUrl, userToken)
+            try {
+                HealthSyncRuntime.gate(reactApplicationContext).signIn(baseUrl, userToken)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SignOutFailedException) {
+                throw e
+            } catch (e: Exception) {
+                throw Rejection("storage", "the Android Keystore could not keep the credentials (${e.javaClass.simpleName})")
+            }
             null
         }
     }
@@ -74,7 +81,7 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
         // What was read for this user must not go up under the next one's token, and the next
         // user starts from a full backfill.
         runInOrder(promise) {
-            HealthSyncRuntime.clearCredentials(reactApplicationContext)
+            HealthSyncRuntime.gate(reactApplicationContext).signOut()
             null
         }
     }
@@ -146,13 +153,15 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
         // `frequency` is the iOS setting; Health Connect has no push, so the job polls.
         val recordTypes = recordTypes(types, promise) ?: return
         runInOrder(promise) {
-            sync() // rejects when not configured or unavailable
-            HealthConnectSync.enableBackgroundDelivery(
-                reactApplicationContext,
-                recordTypes,
-                Duration.ofMinutes(intervalMinutes.toLong().coerceAtLeast(1)),
-                requireUnmeteredNetwork,
-            )
+            HealthSyncRuntime.gate(reactApplicationContext).inOrder {
+                sync() // rejects when not configured or unavailable
+                HealthConnectSync.enableBackgroundDelivery(
+                    reactApplicationContext,
+                    recordTypes,
+                    Duration.ofMinutes(intervalMinutes.toLong().coerceAtLeast(1)),
+                    requireUnmeteredNetwork,
+                )
+            }
             null
         }
     }
@@ -189,15 +198,12 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
     }
 
     /**
-     * [run], one call at a time and in the order of the calls: the lock is asked for on the
-     * calling thread, before anything is dispatched.
+     * [run], started at once on the calling thread, up to where [block] first waits. The gate
+     * gives turns in that order, and finishes a sign-out even when this module is invalidated
+     * meanwhile.
      */
     private fun runInOrder(promise: Promise, block: suspend () -> Any?) {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            settle(promise) {
-                HealthSyncRuntime.credentialsLock.withLock { withContext(Dispatchers.Default) { block() } }
-            }
-        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { settle(promise, block) }
     }
 
     private suspend fun settle(promise: Promise, block: suspend () -> Any?) {

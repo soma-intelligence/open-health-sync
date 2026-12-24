@@ -265,6 +265,20 @@ class ForgetUserTest {
         assertNull(phone.tokens.token("Steps"))
     }
 
+    @Test
+    fun forgettingFromInsideASyncFailsInsteadOfWaitingForItself() = phoneTest { phone ->
+        phone.queue.enqueue(part(0))
+        var refused: Throwable? = null
+        val client = OhsClient("https://ohs.example.org", {
+            refused = runCatching { phone.forget() }.exceptionOrNull()
+            "ohs_ut_first"
+        }, HttpTransport { HttpResponse(200, emptyMap(), """{"key":"k","duplicate":false}""".toByteArray()) })
+        val report = phone.sync(uploader = client::uploadHealthConnectPart).flush()
+        assertTrue(refused is IllegalStateException)
+        assertEquals(1, report.partsUploaded, "the refused call changed nothing")
+        phone.forget()
+    }
+
     private suspend fun assertSignedOut(run: Deferred<SyncReport>) {
         assertFailsWith<SignedOutException> { run.await() }
     }

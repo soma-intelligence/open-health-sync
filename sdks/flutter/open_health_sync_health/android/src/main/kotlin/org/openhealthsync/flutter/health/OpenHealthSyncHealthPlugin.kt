@@ -18,11 +18,12 @@ import io.flutter.plugin.common.PluginRegistry
 import java.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectRecordType
@@ -63,7 +64,7 @@ public class OpenHealthSyncHealthPlugin :
         context = binding.applicationContext
         // Already done at process start by BackgroundInitializer, unless the app removed
         // the androidx.startup provider from its manifest.
-        if (HealthConnectSync.backgroundFactory == null) HealthSyncBridge.install()
+        if (HealthConnectSync.backgroundFactory == null) HealthSyncBridge.install(binding.applicationContext)
         methods = MethodChannel(binding.binaryMessenger, METHOD_CHANNEL).also { it.setMethodCallHandler(this) }
         events = EventChannel(binding.binaryMessenger, EVENT_CHANNEL).also { it.setStreamHandler(this) }
     }
@@ -99,17 +100,17 @@ public class OpenHealthSyncHealthPlugin :
         }
         when (call.method) {
             "availability" -> result.success(HealthSyncBridge.availabilityName(app))
-            "setCredentials" -> replyInOrder(result) {
+            "setCredentials" -> answer(result) {
                 val baseUrl = call.argument<String>("baseUrl").orEmpty()
                 val token = call.argument<String>("userToken").orEmpty()
                 if (!(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) || token.isEmpty()) {
                     throw BridgeException("invalid_argument", "baseUrl must be an http or https URL and userToken not empty")
                 }
-                HealthSyncBridge.saveCredentials(app, baseUrl, token)
+                HealthSyncBridge.gate(app).signIn(baseUrl, token)
                 null
             }
-            "clearCredentials" -> replyInOrder(result) {
-                HealthSyncBridge.clearCredentials(app)
+            "clearCredentials" -> answer(result) {
+                HealthSyncBridge.gate(app).signOut()
                 null
             }
             "requestAuthorization" -> requestAuthorization(app, call, result)
@@ -122,13 +123,15 @@ public class OpenHealthSyncHealthPlugin :
                 HealthSyncBridge.reportMap(HealthSyncBridge.requireSync(app).flush(force))
             }
             "pendingParts" -> reply(result) { HealthSyncBridge.pendingParts(app) }
-            "enableBackgroundSync" -> replyInOrder(result) {
+            "enableBackgroundSync" -> answer(result) {
                 val types = types(call)
                 val seconds = call.argument<Number>("intervalSeconds")?.toLong() ?: 3600L
                 val unmetered = call.argument<Boolean>("requireUnmeteredNetwork") ?: false
-                // Checked now, so a schedule that could never upload is refused.
-                HealthSyncBridge.requireSync(app)
-                HealthConnectSync.enableBackgroundDelivery(app, types, Duration.ofSeconds(seconds), unmetered)
+                HealthSyncBridge.gate(app).inOrder {
+                    // Checked now, so a schedule that could never upload is refused.
+                    HealthSyncBridge.requireSync(app)
+                    HealthConnectSync.enableBackgroundDelivery(app, types, Duration.ofSeconds(seconds), unmetered)
+                }
                 null
             }
             "disableBackgroundSync" -> reply(result) {
@@ -145,19 +148,16 @@ public class OpenHealthSyncHealthPlugin :
     }
 
     /**
-     * [reply], one call at a time and in the order of the calls: the lock is asked for here,
-     * on the main thread, before anything is dispatched.
+     * Runs [block] at once on the main thread, up to where it first waits, and answers
+     * [result]. The gate gives turns in that order, and finishes a sign out even when the
+     * engine is detached meanwhile.
      */
-    private fun replyInOrder(result: MethodChannel.Result, block: suspend () -> Any?) {
-        answer(result) {
-            HealthSyncBridge.credentialsLock.withLock { withContext(Dispatchers.Default) { block() } }
-        }
-    }
-
     private fun answer(result: MethodChannel.Result, block: suspend () -> Any?) {
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                result.success(block())
+                val value = block()
+                ensureActive() // no engine, nobody to answer
+                result.success(value)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

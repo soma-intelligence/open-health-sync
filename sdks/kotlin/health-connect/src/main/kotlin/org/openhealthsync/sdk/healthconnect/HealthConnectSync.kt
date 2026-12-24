@@ -12,6 +12,8 @@ import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -257,7 +259,7 @@ public class HealthConnectSync(
                 val run = coroutineContext.job
                 if (!Sessions.enter(session, run)) throw SignedOutException()
                 try {
-                    mutex.withLock { block() }
+                    mutex.withLock { withContext(InSync) { block() } }
                 } finally {
                     Sessions.leave(run)
                 }
@@ -268,6 +270,11 @@ public class HealthConnectSync(
             throw if (isSignedOut) SignedOutException() else e
         }
     }
+
+    /** In the context of everything a sync or a flush calls, under the lock. */
+    private object InSync : AbstractCoroutineContextElement(InSyncKey)
+
+    private object InSyncKey : CoroutineContext.Key<InSync>
 
     /**
      * Which user the runs of this process belong to. A sync keeps the number it was made
@@ -564,6 +571,14 @@ public class HealthConnectSync(
         public var onBackgroundSync: ((Result<SyncReport>) -> Unit)? = null
 
         /**
+         * Like [onBackgroundSync], with the run the result belongs to: a listener that keeps
+         * results looks at [BackgroundRun.isSignedOut] when it writes ([SignInGate.deliver]).
+         */
+        @Volatile
+        @JvmStatic
+        public var onBackgroundRun: ((BackgroundRun, Result<SyncReport>) -> Unit)? = null
+
+        /**
          * Schedules a periodic WorkManager job that syncs [types] every [repeatInterval] (at
          * least 15 minutes, WorkManager's floor), when the network is up, across restarts of
          * the app and the phone. Call it once the permissions are granted; calling it again
@@ -610,6 +625,15 @@ public class HealthConnectSync(
          * Throws an `IOException` when something could not be deleted: the data of the user is
          * then still on the device, so call it again before anybody signs in. Once started it
          * runs to its end, even when the calling coroutine is cancelled.
+         *
+         * Do not call it from inside a sync, such as from the token provider of the client: it
+         * waits for that sync to end. It throws an `IllegalStateException` there. Launch it in
+         * a scope of your app, and do not wait for it in the token provider.
+         *
+         * WorkManager must be initialised before the call: an app that initialises it by hand
+         * and has not done so yet keeps its scheduled job. It covers what [create] keeps
+         * ([defaultDirectory]): an app that gave the constructor its own [ChangesTokenStore] or
+         * [UploadQueue] clears them itself, after this has returned.
          */
         public suspend fun forgetUser(context: Context) {
             val app = context.applicationContext
@@ -618,6 +642,7 @@ public class HealthConnectSync(
 
         /** [forgetUser] on the files of [directory], as [create] lays them out. */
         internal suspend fun forgetUser(directory: File, cancelJob: suspend () -> Unit) {
+            check(currentCoroutineContext()[InSyncKey] == null) { "forgetUser was called from inside a sync, which it waits for" }
             // Never left half done: a sign-out often closes the screen whose scope called this.
             withContext(NonCancellable + Dispatchers.IO) {
                 Sessions.begin()
@@ -634,6 +659,10 @@ public class HealthConnectSync(
                 }
             }
         }
+
+        internal fun currentSession(): Long = Sessions.current()
+
+        internal fun isCurrentSession(session: Long): Boolean = Sessions.isCurrent(session)
 
         private inline fun failureOf(step: () -> Unit): Exception? = try {
             step()

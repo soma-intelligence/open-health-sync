@@ -101,7 +101,8 @@ class OpenHealthSyncHealth {
   /// positions of HealthKit are kept.
   ///
   /// Throws a [HealthSyncException] when something could not be deleted
-  /// (`storage_error`): call it again before anybody signs in.
+  /// (`storage_error`): call it again before anybody signs in. An app that
+  /// was closed before this completed calls it again at its next start.
   Future<void> clearCredentials() => _invoke<void>('clearCredentials');
 
   /// Shows the system screen that asks the user for read access to [types].

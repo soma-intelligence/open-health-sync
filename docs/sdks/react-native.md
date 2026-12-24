@@ -474,8 +474,8 @@ On Android the credentials go first and the sync in flight is ended (it rejects 
 `not_configured`), so nothing read for one user is uploaded as another. When something could not
 be deleted the call rejects with `storage`: call it again. `configure` waits for a
 `clearCredentials` that is still running, and when no credentials are kept it first deletes what
-a sign-out left behind, or rejects the same way. Call `enableBackgroundSync` again for the next
-user.
+a sign-out left behind, or rejects the same way. If the app was closed before `clearCredentials()`
+completed, call it again at the next start. Call `enableBackgroundSync` again for the next user.
 
 **Authorization.** On Android the result lists the requested types the user granted, and
 whether background and history reads were granted when asked (`null` when not asked; `false`

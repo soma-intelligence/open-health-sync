@@ -10,7 +10,7 @@ import androidx.startup.Initializer
  */
 public class BackgroundInitializer : Initializer<Unit> {
     override fun create(context: Context) {
-        HealthSyncBridge.install()
+        HealthSyncBridge.install(context.applicationContext)
     }
 
     override fun dependencies(): List<Class<out Initializer<*>>> = emptyList()

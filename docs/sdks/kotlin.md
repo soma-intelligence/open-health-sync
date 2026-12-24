@@ -290,6 +290,21 @@ person starts from the whole backfill window. When it returns, no part read befo
 queued or uploaded. It needs neither credentials nor Health Connect. It throws `IOException` when
 a file could not be deleted: call it again before anybody signs in.
 
+Three things to know:
+
+- Do not call it from inside a sync, for example from the `tokenProvider` of the client. It waits
+  for that sync to end, so it throws `IllegalStateException` there.
+- WorkManager must be initialised first. An app that initialises it by hand and calls `forgetUser`
+  before that keeps its scheduled job.
+- It covers the files of `HealthConnectSync.create`. If you gave the constructor your own
+  `ChangesTokenStore` or `UploadQueue`, clear them yourself once `forgetUser` has returned.
+
+An app that keeps the credentials itself can leave the order to `SignInGate`, which the Flutter and
+React Native modules use: give it a `SignInStore`, then call `signIn` and `signOut`. A sign-in waits
+for a sign-out still running, and deletes what an unfinished one left. When you keep the results of
+background runs, set `HealthConnectSync.onBackgroundRun` and write them with `gate.deliver(run)`: a
+result of the person before is then dropped.
+
 A `HealthConnectSync` belongs to the person it was made for. After `forgetUser`, the calls in
 flight and every later call on it throw `SignedOutException`: create another one.
 
@@ -425,6 +440,8 @@ client upgrade that brings it.
 | `HealthConnectSync.stopObserving(context)` | Cancels it |
 | `HealthConnectSync.forgetUser(context)` | The [sign out](#sign-out): cancels it, ends the sync in flight, deletes the queue and the tokens |
 | `HealthConnectSync.backgroundFactory`, `HealthConnectSync.onBackgroundSync` | How a background run builds its sync, and where its result goes |
+| `HealthConnectSync.onBackgroundRun` | The same result, with the run it belongs to (`run.isSignedOut`) |
+| `SignInGate(context, store)` | `signIn`, `signOut` and `deliver` in the order that keeps two people apart |
 | `HealthConnectLines.line(record)`, `HealthConnectLines.day(record, zone)` | One record as its upload line, and the local day of its part |
 
 To test your own code without a device, build `HealthConnectSync` from its parts: a

@@ -97,7 +97,8 @@ export interface HealthSync {
    * phone. Removes the kept credentials, turns background sync off, and forgets the upload
    * queue (Android) and the sync positions, so the next person starts from a full read. On
    * Android a sync in flight ends with `not_configured`, and the call rejects with `storage`
-   * when something could not be deleted: call it again before anybody signs in.
+   * when something could not be deleted: call it again before anybody signs in. An app that
+   * was closed before this resolved calls it again at its next start.
    */
   clearCredentials(): Promise<void>;
   /** Shows the system permission screen for `types` (every type when left out). */
