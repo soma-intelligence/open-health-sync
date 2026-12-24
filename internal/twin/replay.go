@@ -47,9 +47,11 @@ func means(scores []Score) []Score {
 	return out
 }
 
-// Replay forecasts from each of the last origins days that has a day after
-// it, reading only what came before, and scores the days ahead (from 1).
-func (m *DailyModel) Replay(ctx context.Context, days []Day, last time.Weekday, origins int, ahead []int) ([]Score, error) {
+// Replay makes the forecast of the morning of each of the last origins days
+// before today, reading only what was known then, and scores the steps ahead
+// (from 1: the first day of the forecast). The last day is today, as in
+// Forecast; its activity is unfinished and compared with nothing.
+func (m *DailyModel) Replay(ctx context.Context, days []Day, today time.Weekday, origins int, ahead []int) ([]Score, error) {
 	scores := make([]Score, 0, NumDaily*len(ahead))
 	at := map[string]int{}
 	for i := max(len(days)-1-origins, 0); i < len(days)-1; i++ {
@@ -57,7 +59,7 @@ func (m *DailyModel) Replay(ctx context.Context, days []Day, last time.Weekday, 
 			return nil, err
 		}
 		back := len(days) - 1 - i
-		got, err := m.Forecast(days[:i+1], time.Weekday(((int(last)-back)%7+7)%7))
+		got, err := m.Forecast(days[:i+1], time.Weekday(((int(today)-back)%7+7)%7))
 		if err != nil {
 			return nil, err
 		}
@@ -72,15 +74,21 @@ func (m *DailyModel) Replay(ctx context.Context, days []Day, last time.Weekday, 
 					scores = append(scores, Score{Metric: g.Metric, Unit: g.Unit, Ahead: a})
 				}
 			}
+			// What was known that morning: the night, and the activity up to the day before.
+			newest, end := i, len(days)
+			if !dailyChannels[c].Night {
+				newest, end = i-1, len(days)-1
+			}
 			known := math.NaN()
-			for j := i; j >= 0 && math.IsNaN(known); j-- {
+			for j := newest; j >= 0 && math.IsNaN(known); j-- {
 				known = dailyValue(&days[j], c)
 			}
 			for k, a := range ahead {
-				if i+a >= len(days) {
+				day := i + g.From + a - 1
+				if day >= end {
 					continue
 				}
-				if v := dailyValue(&days[i+a], c); !math.IsNaN(v) {
+				if v := dailyValue(&days[day], c); !math.IsNaN(v) {
 					low, high := g.Interval(a-1, 0.9)
 					scores[from+k].add(v, known, g.Median(a-1), low, high)
 				}
@@ -139,15 +147,4 @@ func (m *GlucoseModel) Replay(ctx context.Context, steps []GlucoseStep, slot, sp
 		i += every - 1
 	}
 	return means(scores), nil
-}
-
-// DaysSeen is how many of the days a forecast reads hold channel c.
-func DaysSeen(days []Day, c int) int {
-	n := 0
-	for i := max(len(days)-dailyHistory, 0); i < len(days); i++ {
-		if !math.IsNaN(dailyValue(&days[i], c)) {
-			n++
-		}
-	}
-	return n
 }

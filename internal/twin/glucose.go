@@ -51,7 +51,7 @@ var (
 	glucoseGrams = [...]float64{50, 30, 20}
 )
 
-const glucoseFeatures = len(glucoseLags) + len(glucoseMeans) + len(glucoseMeals) + 3
+const glucoseFeatures = len(glucoseLags) + len(glucoseMeans) + len(glucoseMeals) + 3 + 2
 
 // ErrNotEnough says the history is too short or too sparse for a forecast.
 var ErrNotEnough = errors.New("twin: not enough data")
@@ -70,6 +70,11 @@ type glucoseConstants struct {
 	Habit      int       `json:"habit"`
 	HabitPrior float64   `json:"habit_prior"`
 	Fill       int       `json:"fill"`
+	// The person's own regression.
+	OwnLags  []int   `json:"own_lags"`
+	OwnUnit  float64 `json:"own_unit"`
+	OwnLevel float64 `json:"own_level"`
+	OwnWait  int     `json:"own_wait"`
 }
 
 // glucosePopulation holds the mean level, its spread between people and the
@@ -92,6 +97,7 @@ type GlucoseModel struct {
 	nets         []*network
 	pops         []glucosePopulation
 	widening     []float64
+	personal     personalPrior
 	meal         mealResponse
 	metric       Metric
 	mealScenario Metric
@@ -111,15 +117,19 @@ func parseGlucose(b []byte) (*GlucoseModel, error) {
 		return nil, err
 	}
 	want := glucoseConstants{glucoseHistory, GlucoseHorizon, glucoseMinSeen, glucosePrior, clip,
-		glucoseLags[:], glucoseMeans[:], glucoseMeals[:], glucoseGrams[:], glucoseYesterday, glucoseHabit, glucoseHabitPrior, glucoseFill}
+		glucoseLags[:], glucoseMeans[:], glucoseMeals[:], glucoseGrams[:], glucoseYesterday, glucoseHabit, glucoseHabitPrior, glucoseFill,
+		personalLags[:], personalUnit, personalLevel, personalWait}
 	var got glucoseConstants
 	if err := json.Unmarshal(h.Constants, &got); err != nil || !reflect.DeepEqual(got, want) {
 		return nil, errors.New("twin: the glucose model was trained with other windows than this package")
 	}
-	if len(h.Widening) != GlucoseHorizon*2 || len(h.Metrics) != 2 || h.Meal == nil || len(h.Meal.Rise) != GlucoseHorizon {
+	if len(h.Widening) != GlucoseHorizon*2 || len(h.Metrics) != 2 || h.Meal == nil || len(h.Meal.Rise) != GlucoseHorizon || h.Personal == nil {
 		return nil, errors.New("twin: the glucose calibration has the wrong size")
 	}
-	m := &GlucoseModel{version: h.Version, nets: nets, widening: h.Widening, meal: *h.Meal,
+	if err := h.Personal.check(); err != nil {
+		return nil, err
+	}
+	m := &GlucoseModel{version: h.Version, nets: nets, widening: h.Widening, personal: *h.Personal, meal: *h.Meal,
 		metric: h.Metrics[0], mealScenario: h.Metrics[1]}
 	for i, n := range nets {
 		if n.History != glucoseHistory || n.Horizon != GlucoseHorizon || n.Channels != glucoseChannels ||
@@ -148,14 +158,15 @@ func (m *GlucoseModel) MealScenario() Metric { return m.mealScenario }
 // GlucoseHorizon steps after the last one. slot is the last step's place in
 // its local day, 0 to 287. The last step has to hold a glucose reading, and half
 // of the six hours up to it, where a gap of 20 minutes or less counts as read:
-// a sensor that reads every 15 minutes is enough.
+// a sensor that reads every 15 minutes is enough. The more days the steps go
+// back, the better the forecast fits the person: two weeks are plenty.
 //
 // The model saw nobody who takes insulin: the caller refuses them.
 func (m *GlucoseModel) Forecast(steps []GlucoseStep, slot int) (*Forecast, error) {
 	if slot < 0 || slot >= GlucoseDay {
 		return nil, fmt.Errorf("twin: slot %d is not in a day", slot)
 	}
-	w, err := newGlucoseWindow(steps)
+	w, err := newGlucoseWindow(steps, &m.personal)
 	if err != nil {
 		return nil, err
 	}
@@ -225,11 +236,13 @@ type glucoseWindow struct {
 	// The mean around the time of each step from now (0) on: yesterday, and on
 	// every day of the habit, added up.
 	yesterday, habit [GlucoseHorizon + 1]moments
+	// The person's own regression, in mg/dL, and the log of its error over everybody's.
+	mine, doubt [GlucoseHorizon]float64
 }
 
 func plausibleGlucose(v float64) bool { return v >= 35 && v <= 450 }
 
-func newGlucoseWindow(steps []GlucoseStep) (*glucoseWindow, error) {
+func newGlucoseWindow(steps []GlucoseStep, prior *personalPrior) (*glucoseWindow, error) {
 	n := len(steps)
 	if n <= glucoseHistory || !plausibleGlucose(steps[n-1].Glucose) {
 		return nil, ErrNotEnough
@@ -248,6 +261,7 @@ func newGlucoseWindow(steps []GlucoseStep) (*glucoseWindow, error) {
 	if seen < glucoseMinSeen {
 		return nil, ErrNotEnough
 	}
+	w.mine, w.doubt = prior.own(newRecord(steps, level))
 	for h := range w.habit {
 		for day := 1; day <= glucoseHabit; day++ {
 			var around moments
@@ -316,7 +330,7 @@ func (w *glucoseWindow) input(p *glucosePopulation, slot int) (in *input, loc, s
 		if d := w.yesterday[h]; d.n > 0 {
 			y = clamp((d.s1/d.n - loc) / scale)
 		}
-		in.features = append(append(in.features, simple...), y, habit(h), habit(0))
+		in.features = append(append(in.features, simple...), y, habit(h), habit(0), clamp((w.mine[h-1]-loc)/scale), clamp(w.doubt[h-1]))
 	}
 	return in, loc, scale
 }

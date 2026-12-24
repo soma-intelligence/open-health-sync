@@ -101,7 +101,7 @@ const strings: Record<string, string> = {
   title: "Not found",
   detail: "No user with this id.",
   host: "ohs.example.com",
-  version: "0.5.0",
+  version: "0.6.0",
   method: "GET",
   route: "/v1/users/{id}/samples",
   action: "user.create",

@@ -39,6 +39,7 @@ type twinDailyJSON struct {
 		Metric   string      `json:"metric"`
 		Unit     string      `json:"unit"`
 		DaysSeen int         `json:"days_seen"`
+		SoFar    *struct{}   `json:"so_far"`
 		Days     []twinValue `json:"days"`
 	} `json:"metrics"`
 	LeftOut []twinLeftOut `json:"left_out"`
@@ -67,7 +68,7 @@ type twinScoreJSON struct {
 func twinOn(d *api.Deps) { d.Twin = true }
 
 // twinDays gives the user n days of steps, resting heart rate and sleep that
-// ended yesterday in loc, and a wild today.
+// ended yesterday in loc, and a today with a night like the others and wild steps.
 func (e *env) twinDays(tn, u uuid.UUID, n int, loc *time.Location) {
 	e.t.Helper()
 	now := time.Now().In(loc)
@@ -76,7 +77,7 @@ func (e *env) twinDays(tn, u uuid.UUID, n int, loc *time.Location) {
 		wave := math.Sin(float64(back))
 		steps, resting := int(9000+2500*wave), 58+2*wave
 		if back == 0 {
-			steps, resting = 70000, 125
+			steps = 70000
 		}
 		e.exec(`INSERT INTO ohs_data.daily_summaries
 			(tenant_id, user_id, provider, summary_date, step_count, resting_hr, content_hash)
@@ -121,7 +122,7 @@ func TestTwinDaily(t *testing.T) {
 	assert.Equal(t, now.AddDate(0, 0, -1).Format(time.DateOnly), got.LastDay)
 
 	names, _ := served(t)
-	require.Contains(t, names, "resting_heart_rate")
+	require.Contains(t, names, "step_count")
 	require.Contains(t, names, "sleep_minutes")
 	seeded := map[string]bool{"resting_heart_rate": true, "sleep_minutes": true, "awake_minutes": true, "sleep_midpoint": true, "step_count": true}
 	var want []string
@@ -135,11 +136,16 @@ func TestTwinDaily(t *testing.T) {
 		have = append(have, m.Metric)
 		assert.Equal(t, 56, m.DaysSeen, m.Metric)
 		require.Len(t, m.Days, twin.DailyHorizon)
-		assert.Equal(t, now.Format(time.DateOnly), m.Days[0].Date, "today is the first day ahead")
+		first := now.AddDate(0, 0, 1) // last night is on record
+		if m.Metric == "step_count" {
+			first = now
+			assert.Nil(t, m.SoFar, "the hours are not on record")
+		}
+		assert.Equal(t, first.Format(time.DateOnly), m.Days[0].Date, m.Metric)
 		for _, d := range m.Days {
 			assert.True(t, d.Low90 <= d.Low50 && d.Low50 <= d.Median && d.Median <= d.High50 && d.High50 <= d.High90, "%s %+v", m.Metric, d)
 		}
-		switch m.Metric { // today's wild figures are not read
+		switch m.Metric { // today's wild steps are not read
 		case "resting_heart_rate":
 			assert.InDelta(t, 58, m.Days[0].Median, 4)
 		case "sleep_minutes":
@@ -173,7 +179,7 @@ func TestTwinDaily(t *testing.T) {
 	e.exec(`DELETE FROM ohs_data.daily_summaries WHERE user_id = $1`, u)
 	r = e.do("GET", path, e.keyA, nil)
 	require.Equal(t, http.StatusOK, r.code)
-	assert.NotContains(t, string(r.body), `"metric":"resting_heart_rate","unit"`)
+	assert.NotContains(t, string(r.body), `"metric":"step_count","unit"`)
 	assert.Contains(t, string(r.body), `"metric":"sleep_minutes","unit"`)
 }
 
@@ -235,6 +241,11 @@ func TestTwinGlucose(t *testing.T) {
 		assert.Nil(t, late.Meal)
 		assert.Equal(t, []twinLeftOut{{"meal_scenario", "too_late"}}, late.LeftOut)
 		assert.Len(t, late.Steps, twin.GlucoseHorizon)
+	} else {
+		with := get("?meal_carbs=60&meal_in=30")
+		assert.Nil(t, with.Meal)
+		assert.Equal(t, []twinLeftOut{{"meal_scenario", "not_accurate_enough"}}, with.LeftOut)
+		assert.Len(t, with.Steps, twin.GlucoseHorizon, "the forecast without the meal stays")
 	}
 	for _, bad := range []string{"meal_carbs=0", "meal_carbs=151", "meal_carbs=NaN", "meal_carbs=x", "meal_in=5", "meal_carbs=50&meal_in=121", "meal_carbs=50&meal_in=1.5"} {
 		assert.Equal(t, http.StatusBadRequest, e.do("GET", path+"?"+bad, e.keyA, nil).code, bad)
@@ -249,7 +260,9 @@ func TestTwinGlucose(t *testing.T) {
 	assert.Empty(t, get().LeftOut, "metformin is no insulin")
 
 	// Two hours after the last reading, the whole forecast would be over.
-	e.exec(`UPDATE ohs_data.quantity_samples SET start_date = start_date - interval '2 hours' WHERE user_id = $1`, u)
+	// Written again and not moved: a row cannot leave its weekly chunk.
+	e.exec(`DELETE FROM ohs_data.quantity_samples WHERE user_id = $1`, u)
+	e.glucose(e.tenantA, u, last.Add(-2*time.Hour), 600)
 	got = get()
 	assert.Empty(t, got.Steps)
 	assert.Equal(t, []twinLeftOut{{"blood_glucose", "stale"}}, got.LeftOut)

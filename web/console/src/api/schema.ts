@@ -927,10 +927,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Forecast of the daily figures for today and the next 13 days
+         * Forecast of the daily figures, 14 days from the first one not known yet
          * @description What the user's own history says comes next: a median and the intervals that hold the
          *     value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
-         *     forecast reads up to a year of days that ended yesterday, in the merged view, and is
+         *     forecast reads up to a year of days that ended yesterday and the night that just ended, in
+         *     the merged view. A figure of the night (sleep and its stages) is forecast from tomorrow
+         *     once last night is on record, and from today until then; a figure of the day (steps, mean
+         *     heart rate) from today, starting from the hours so far when the user's records tell them
+         *     (`so_far`). Ask again as the day goes: the forecast of today narrows. It is
          *     computed for this request: it is never stored, and it is not a sample. `left_out` names
          *     every other figure and why it has no forecast. An estimate from wellness data, not a
          *     measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
@@ -966,7 +970,9 @@ export interface paths {
          *
          *     With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
          *     minutes from now: how the glucose of the people in the training data moved after such a
-         *     meal, not this user's own response. Never a basis for a dose.
+         *     meal, not this user's own response. Never a basis for a dose. A model that did not pass its
+         *     gate for it leaves `meal` null and names `meal_scenario` in `left_out`
+         *     (`not_accurate_enough`); docs/twin.md says which model does.
          *
          */
         get: operations["getTwinGlucose"];
@@ -989,8 +995,8 @@ export interface paths {
         };
         /**
          * How far past forecasts were from what this user's devices recorded
-         * @description Makes the forecasts the user would have had on each of the last 60 days, and every two hours
-         *     of the last 7 days for glucose, each from what was recorded before it, and compares them with
+         * @description Makes the forecasts the user would have had on the morning of each of the last 60 days, and
+         *     every two hours of the last 7 days for glucose, each from what was recorded before it, and compares them with
          *     what came after. `last_value_error` is the error of repeating the last known value: a
          *     forecast is worth showing where `mean_error` is the smaller of the two. Served when
          *     `OHS_TWIN` is on.
@@ -6124,17 +6130,34 @@ export interface components {
             tz: string;
             /**
              * Format: date
-             * @description The last day read: yesterday in tz.
+             * @description The last whole day read: yesterday in tz.
              */
             last_day: string;
             metrics: {
-                /** @example resting_heart_rate */
+                /** @example sleep_minutes */
                 metric: string;
-                /** @example bpm */
+                /** @example min */
                 unit: string;
                 /** @description How many of the last 56 days hold the figure. */
                 days_seen: number;
-                /** @description The 14 days after last_day. */
+                /** @description What today's hours already hold, when the forecast of today reads them; null
+                 *     otherwise. That needs a record of the hours on at least 5 of the last 28 days.
+                 *      */
+                so_far: {
+                    /**
+                     * @description The steps so far, or the mean heart rate so far.
+                     * @example 5230
+                     */
+                    value: number;
+                    /**
+                     * Format: date-time
+                     * @description The last record the value comes from.
+                     */
+                    as_of: string;
+                } | null;
+                /** @description 14 days, from the first one not known yet: today, or tomorrow for a figure of
+                 *     the night that is on record already.
+                 *      */
                 days: (components["schemas"]["TwinInterval"] & {
                     /** Format: date */
                     date: string;
@@ -6160,7 +6183,7 @@ export interface components {
             last_reading: string | null;
             /** @description The 24 five minute steps after last_reading, or none. */
             steps: components["schemas"]["TwinStep"][];
-            /** @description The forecast with the planned meal eaten; null without `meal_carbs`. */
+            /** @description The forecast with the planned meal eaten; null without `meal_carbs`, and when `left_out` names `meal_scenario`. */
             meal: {
                 /** Format: date-time */
                 at: string;
@@ -6175,7 +6198,7 @@ export interface components {
             metric: string;
             unit: string;
             /**
-             * @description How far ahead, an ISO 8601 duration.
+             * @description How far ahead, an ISO 8601 duration: P1D is the first day of a daily forecast.
              * @example P7D
              */
             ahead: string;

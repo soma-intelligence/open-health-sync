@@ -30,6 +30,32 @@ release may change the API, the configuration or the database schema.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
   anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
 
+## [0.6.0] - 2026-12-23
+
+A new model of the digital twin (`OHS_TWIN=true`): it knows last night, follows today's steps, and forecasts steps and
+sleep midpoint for 14 days. Five figures of 0.5.0 are no longer forecast. No migration: see the
+[release notes](docs/release-notes/v0.6.0.md).
+
+### Added
+
+- Digital twin: the forecast of today's steps starts from the steps so far, and its interval narrows as the day goes
+  (`so_far` in `GET /v1/users/{id}/twin/daily` and in the MCP tool `get_twin_forecast`). It needs steps by the hour.
+- Digital twin: steps and sleep midpoint now pass their gates, so they are forecast for 14 days.
+
+### Changed
+
+- Digital twin, model 3 ([report](docs/twin/report.md)). A forecast made in the morning now reads the night that just
+  ended, so the figures of the night begin tomorrow once last night is on record, and today until then. Glucose learns
+  from the person's own last two weeks: on sensors read live, its score is 4% better at 30 minutes and 1% at 60 than with
+  model 2's recipe, and its 90% interval holds 90% of the values instead of 88%.
+- The first date of a figure in `twin/daily` is the first day not known yet, no longer always today.
+
+### Removed
+
+- Digital twin: resting heart rate, deep sleep, breathing rate, skin temperature and the planned meal (`meal_carbs`) are
+  no longer forecast. Model 3 is no less accurate at them than model 2 was, but it missed a gate for each on the people
+  who tested it, most by a little or for lack of people. They answer `not_accurate_enough` in `left_out`.
+
 ## [0.5.0] - 2026-12-23
 
 A digital twin forecasts a user's own figures from their own history: daily figures for 14 days and glucose for two
@@ -1694,7 +1720,8 @@ First public release, an early preview. See the
   `ghcr.io/soma-intelligence/open-health-sync`, and static binaries for Linux and macOS on
   amd64 and arm64 with SHA-256 checksums.
 
-[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.2.0...v0.3.0

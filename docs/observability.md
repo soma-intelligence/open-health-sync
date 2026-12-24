@@ -158,7 +158,7 @@ when the records were stored, or when their pull succeeded if that came later. T
 - the sandbox provider, and the demo users of `ohs seed --demo` and the console (by their usual
   `external_ref`);
 - what `ohs import` sends. It says so with the header `X-OHS-Import: true`; an app that sends it
-  only withholds the first live sync of its own project. An `ohs import` of version 0.5.0 or older
+  only withholds the first live sync of its own project. An `ohs import` of version 0.6.0 or older
   sends no such header: what it uploads counts as a sync, so import with the version you run;
 - a sync that is empty or only deletes, and a pull that fails, whatever it stored before. One that
   succeeds when it is tried again counts.

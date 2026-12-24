@@ -1536,7 +1536,7 @@ class TwinDaily(TypedDict):
     model: str
     # Time zone of the days.
     tz: str
-    # The last day read: yesterday in tz.
+    # The last whole day read: yesterday in tz.
     last_day: str
     metrics: List[TwinDailyMetric]
     left_out: List[TwinLeftOut]
@@ -1547,8 +1547,23 @@ class TwinDailyMetric(TypedDict):
     unit: str
     # How many of the last 56 days hold the figure.
     days_seen: int
-    # The 14 days after last_day.
+    # What today's hours already hold, when the forecast of today reads them; null
+    # otherwise. That needs a record of the hours on at least 5 of the last 28 days.
+    so_far: Optional[TwinDailyMetricSoFar]
+    # 14 days, from the first one not known yet: today, or tomorrow for a figure of
+    # the night that is on record already.
     days: List[TwinDailyMetricDay]
+
+
+class TwinDailyMetricSoFar(TypedDict):
+    """What today's hours already hold, when the forecast of today reads them; null
+    otherwise. That needs a record of the hours on at least 5 of the last 28 days.
+    """
+
+    # The steps so far, or the mean heart rate so far.
+    value: float
+    # The last record the value comes from.
+    as_of: str
 
 
 class TwinDailyMetricDay(TypedDict):
@@ -1582,13 +1597,13 @@ class TwinGlucose(TypedDict):
     last_reading: Optional[str]
     # The 24 five minute steps after last_reading, or none.
     steps: List[TwinStep]
-    # The forecast with the planned meal eaten; null without `meal_carbs`.
+    # The forecast with the planned meal eaten; null without `meal_carbs`, and when `left_out` names `meal_scenario`.
     meal: Optional[TwinGlucoseMeal]
     left_out: List[TwinLeftOut]
 
 
 class TwinGlucoseMeal(TypedDict):
-    """The forecast with the planned meal eaten; null without `meal_carbs`."""
+    """The forecast with the planned meal eaten; null without `meal_carbs`, and when `left_out` names `meal_scenario`."""
 
     at: str
     carbs_g: float
@@ -1599,7 +1614,7 @@ class TwinGlucoseMeal(TypedDict):
 class TwinScore(TypedDict):
     metric: str
     unit: str
-    # How far ahead, an ISO 8601 duration.
+    # How far ahead, an ISO 8601 duration: P1D is the first day of a daily forecast.
     ahead: str
     # How many forecasts were compared.
     forecasts: int
@@ -3156,6 +3171,7 @@ __all__ = [
     "TwinDaily",
     "TwinDailyMetric",
     "TwinDailyMetricDay",
+    "TwinDailyMetricSoFar",
     "TwinGlucose",
     "TwinGlucoseMeal",
     "TwinInterval",

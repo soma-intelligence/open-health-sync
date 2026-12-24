@@ -2002,13 +2002,17 @@ export class OpenHealthSync {
   }
 
   /**
-   * Forecast of the daily figures for today and the next 13 days.
+   * Forecast of the daily figures, 14 days from the first one not known yet.
    *
    * `GET /v1/users/{id}/twin/daily`
    *
    * What the user's own history says comes next: a median and the intervals that hold the
    * value in 50% and in 90% of cases, for each daily figure the model is good enough at. The
-   * forecast reads up to a year of days that ended yesterday, in the merged view, and is
+   * forecast reads up to a year of days that ended yesterday and the night that just ended, in
+   * the merged view. A figure of the night (sleep and its stages) is forecast from tomorrow
+   * once last night is on record, and from today until then; a figure of the day (steps, mean
+   * heart rate) from today, starting from the hours so far when the user's records tell them
+   * (`so_far`). Ask again as the day goes: the forecast of today narrows. It is
    * computed for this request: it is never stored, and it is not a sample. `left_out` names
    * every other figure and why it has no forecast. An estimate from wellness data, not a
    * measurement and not medical advice. Served when `OHS_TWIN` is on. See docs/twin.md for the
@@ -2044,7 +2048,9 @@ export class OpenHealthSync {
    *
    * With `meal_carbs`, `meal` holds the same two hours with a meal of that size eaten `meal_in`
    * minutes from now: how the glucose of the people in the training data moved after such a
-   * meal, not this user's own response. Never a basis for a dose.
+   * meal, not this user's own response. Never a basis for a dose. A model that did not pass its
+   * gate for it leaves `meal` null and names `meal_scenario` in `left_out`
+   * (`not_accurate_enough`); docs/twin.md says which model does.
    */
   getTwinGlucose(
     userId: string,
@@ -2069,8 +2075,8 @@ export class OpenHealthSync {
    *
    * `GET /v1/users/{id}/twin/accuracy`
    *
-   * Makes the forecasts the user would have had on each of the last 60 days, and every two hours
-   * of the last 7 days for glucose, each from what was recorded before it, and compares them with
+   * Makes the forecasts the user would have had on the morning of each of the last 60 days, and
+   * every two hours of the last 7 days for glucose, each from what was recorded before it, and compares them with
    * what came after. `last_value_error` is the error of repeating the last known value: a
    * forecast is worth showing where `mean_error` is the smaller of the two. Served when
    * `OHS_TWIN` is on.
