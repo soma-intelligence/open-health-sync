@@ -1540,7 +1540,7 @@ export interface TwinDaily {
   model: string;
   /** Time zone of the days. */
   tz: string;
-  /** The last day read: yesterday in tz. */
+  /** The last whole day read: yesterday in tz. */
   last_day: string;
   metrics: TwinDailyMetric[];
   left_out: TwinLeftOut[];
@@ -1551,8 +1551,27 @@ export interface TwinDailyMetric {
   unit: string;
   /** How many of the last 56 days hold the figure. */
   days_seen: number;
-  /** The 14 days after last_day. */
+  /**
+   * What today's hours already hold, when the forecast of today reads them; null
+   * otherwise. That needs a record of the hours on at least 5 of the last 28 days.
+   */
+  so_far: TwinDailyMetricSoFar | null;
+  /**
+   * 14 days, from the first one not known yet: today, or tomorrow for a figure of
+   * the night that is on record already.
+   */
   days: TwinDailyMetricDay[];
+}
+
+/**
+ * What today's hours already hold, when the forecast of today reads them; null
+ * otherwise. That needs a record of the hours on at least 5 of the last 28 days.
+ */
+export interface TwinDailyMetricSoFar {
+  /** The steps so far, or the mean heart rate so far. */
+  value: number;
+  /** The last record the value comes from. */
+  as_of: string;
 }
 
 export interface TwinDailyMetricDay {
@@ -1586,12 +1605,12 @@ export interface TwinGlucose {
   last_reading: string | null;
   /** The 24 five minute steps after last_reading, or none. */
   steps: TwinStep[];
-  /** The forecast with the planned meal eaten; null without `meal_carbs`. */
+  /** The forecast with the planned meal eaten; null without `meal_carbs`, and when `left_out` names `meal_scenario`. */
   meal: TwinGlucoseMeal | null;
   left_out: TwinLeftOut[];
 }
 
-/** The forecast with the planned meal eaten; null without `meal_carbs`. */
+/** The forecast with the planned meal eaten; null without `meal_carbs`, and when `left_out` names `meal_scenario`. */
 export interface TwinGlucoseMeal {
   at: string;
   carbs_g: number;
@@ -1602,7 +1621,7 @@ export interface TwinGlucoseMeal {
 export interface TwinScore {
   metric: string;
   unit: string;
-  /** How far ahead, an ISO 8601 duration. */
+  /** How far ahead, an ISO 8601 duration: P1D is the first day of a daily forecast. */
   ahead: string;
   /** How many forecasts were compared. */
   forecasts: number;

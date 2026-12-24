@@ -275,7 +275,8 @@ func addTools(s *sdk.Server, t *tools) {
 	add(s, "list_connections", "The user's provider connections with their status, last sync time and health (whether each syncs, why not, and whether the user must reconnect).", t.connections)
 	if t.d.Twin {
 		add(s, "get_twin_forecast", "Forecast from the user's own history, as a median with 50% and 90% intervals: model daily "+
-			"(the default) gives resting heart rate, sleep, steps and more for today and the next 13 days, model glucose the two hours "+
+			"(the default) gives 14 days of sleep, steps, mean heart rate and more, from the first day not known yet (so_far is what today "+
+			"already holds, when the forecast of today reads it), model glucose the two hours "+
 			"after the last CGM reading, and with meal_carbs the same two hours with that meal eaten (how other people's glucose moved after "+
 			"such a meal, not this user's own response). left_out names the figures without a forecast and why. An estimate with its uncertainty, "+
 			"not a measurement and not medical advice: always give the interval, and never use it for a treatment decision.", t.twinForecast)

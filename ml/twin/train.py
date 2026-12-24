@@ -16,7 +16,7 @@ import baselines
 import data
 from channels import INDEX, NAMES
 from model import LEVELS, Twin, level_weights, pinball
-from windows import C, HISTORY, SHAPE, Days, plans, population, to_device
+from windows import C, HISTORY, SHAPE, SPEEDS, Days, follow, plans, population, to_device
 
 FOLDS = 5
 PARTS = (0.0, 0.25, 0.5, 0.75, 1.0)
@@ -53,14 +53,26 @@ def skill(model_scores, base_scores):
         return 1 - np.nanmean(model_scores, 0) / np.nanmean(base_scores, 0)
 
 
+def speeds(D, pop, device):
+    """The mean squared error a day ahead of a level that follows at each speed."""
+    pop = to_device({**pop, "speeds": np.ones((C, len(SPEEDS)), np.float32)}, device)
+    total = n = 0
+    for w in batches(D, D.origins(stride=9, first=40), pop):
+        _, sq, days = follow(w.z, w.m)
+        enough = (days >= 20).float()
+        total, n = total + (sq / days.clamp(min=1) * enough).sum(0), n + enough.sum(0)
+    return (total / n.clamp(min=1)).cpu().numpy()
+
+
 def train(dev, fold, seed, a, device, log=print):
     torch.manual_seed(seed + fold), np.random.seed(seed + fold)
     rng = np.random.default_rng(seed + fold)
     tr = [p for p in dev if fold_of(p) != fold]
     va = [p for p in dev if fold_of(p) == fold]
     pop_np = population(tr)
-    pop = to_device(pop_np, device)
     D, V = Days(tr, device), Days(va, device)
+    pop_np["speeds"] = speeds(D, pop_np, device)
+    pop = to_device(pop_np, device)
     levels, weights = torch.tensor(LEVELS, device=device), level_weights().to(device)
     fitted = baselines.fit(batches(D, D.origins(stride=5), pop), device)
     vo = V.origins(stride=5)
@@ -94,13 +106,14 @@ def train(dev, fold, seed, a, device, log=print):
             g["lr"] = lr
         pick = o[np.minimum(np.searchsorted(cum, rng.random(a.batch)), len(o) - 1)]
         keep = torch.tensor(np.where(rng.random(a.batch) < 0.3, rng.integers(10, HISTORY + 1, a.batch), HISTORY), device=device)
-        w = D.window(pick, pop, keep=keep)
+        hide = torch.tensor(rng.random(a.batch) < a.hide, device=device)
+        w = D.window(pick, pop, keep=keep, hide=hide)
         if a.noise:
             w.z = w.z + a.noise * torch.randn_like(w.z) * w.m
         if a.drop_channel:  # a server rarely holds every channel
             gone = torch.rand(a.batch, 1, C, device=device) < a.drop_channel
             w.z, w.m = w.z.masked_fill(gone, 0), w.m.masked_fill(gone, 0)
-        plan, given = plans(w, a.plan)
+        plan, given = plans(w, a.plan, a.eve)
         net.train()
         q = net(w, plan, given)
         m = (w.ym & (given == 0)).float()
@@ -175,7 +188,7 @@ def options(argv=None):
     p.add_argument("--folds", default="0,1,2,3,4")
     for k, v in dict(d=64, layers=2, heads=4, batch=512, steps=1500, every=150, seed=1, seeds=2).items():
         p.add_argument(f"--{k}", type=int, default=v)
-    for k, v in dict(lr=1e-3, decay=0.1, dropout=0.2, noise=0.1, plan=0.3, drop_channel=0.1, small=0.25, rare=0.1).items():
+    for k, v in dict(lr=1e-3, decay=0.1, dropout=0.2, noise=0.1, plan=0.3, eve=0.1, hide=0.1, drop_channel=0.1, small=0.25, rare=0.1).items():
         p.add_argument(f"--{k}", type=float, default=v)
     p.add_argument("--verbose", action="store_true")
     return p.parse_args(argv)

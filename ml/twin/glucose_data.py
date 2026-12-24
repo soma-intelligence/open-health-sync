@@ -156,16 +156,22 @@ DATASETS = {f.__name__: f for f in (but, bigideas, hall, colas, klick, stratify,
 # it easier to forecast than a sensor read live.
 SMOOTHED = ("colas", "stratify")
 MODEL_1 = ("but", "bigideas", "hall", "colas")
+MODEL_2 = MODEL_1 + ("klick", "stratify", "dime")
 
 
 def _share(salt, dataset, person):
     return int(hashlib.sha256(f"{salt}/{dataset}/{person}".encode()).hexdigest()[:8], 16) % 100
 
 
+def opened(dataset, person):
+    """The locked people of models 1 and 2 (see data.py)."""
+    return (dataset in MODEL_1 and _share("ohs-twin-glucose-1", dataset, person) < 30
+            or dataset in MODEL_2 and _share("ohs-twin-glucose-2", dataset, person) < 35)
+
+
 def split_of(dataset, person):
-    """The locked people are 35% of those who were not locked people of model 1 (see data.py)."""
-    opened = dataset in MODEL_1 and _share("ohs-twin-glucose-1", dataset, person) < 30
-    return "test" if not opened and _share("ohs-twin-glucose-2", dataset, person) < 35 else "train"
+    """The locked people of model 3 are 35% of those who were never a test before."""
+    return "test" if not opened(dataset, person) and _share("ohs-twin-glucose-3", dataset, person) < 35 else "train"
 
 
 def build(root):

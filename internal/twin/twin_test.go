@@ -44,6 +44,7 @@ type dailyGolden struct {
 	Cases []struct {
 		Days         [][]*float64
 		WeekdayFirst int `json:"weekday_first"`
+		From         []int
 		Seen         []int
 		Quantiles    [NumDaily][][]float64
 	}
@@ -57,8 +58,8 @@ func TestDailyMatchesPython(t *testing.T) {
 	g := load[dailyGolden](t, "testdata/daily_golden.json")
 	require.NotEmpty(t, g.Cases)
 	for i, c := range g.Cases {
-		last := time.Weekday((c.WeekdayFirst + len(c.Days)) % 7) // Python counts from Monday
-		got, err := m.forecast(toDays(c.Days), last, true)
+		today := time.Weekday((c.WeekdayFirst + len(c.Days)) % 7) // Python counts from Monday
+		got, err := m.forecast(toDays(c.Days), today, true)
 		require.NoError(t, err)
 		byName := map[string]Forecast{}
 		for _, f := range got {
@@ -70,11 +71,52 @@ func TestDailyMatchesPython(t *testing.T) {
 			if !ok {
 				continue
 			}
+			assert.Equal(t, c.From[ch], f.From, "case %d %s", i, f.Metric)
+			assert.Equal(t, c.Seen[ch], f.Seen, "case %d %s", i, f.Metric)
 			for j, h := range g.Ahead {
 				for l, want := range c.Quantiles[ch][j] {
 					assert.InDelta(t, want, f.Ahead[h][l], 2e-4*math.Max(1, math.Abs(want)), "case %d %s day %d level %d", i, f.Metric, h, l)
 				}
 			}
+		}
+	}
+}
+
+type todayGolden struct {
+	Cases []struct {
+		Metric      string
+		At          float64
+		First       Quantiles // of the morning's forecast, in the network's space
+		Day         []*float64
+		Past        [][]*float64
+		SameWeekday []bool `json:"same_weekday"`
+		Quantiles   Quantiles
+	}
+}
+
+func toHours(row []*float64) (h Hours) {
+	for i, v := range row {
+		h[i] = value(v)
+	}
+	return h
+}
+
+func TestTodayMatchesPython(t *testing.T) {
+	m, err := Today()
+	require.NoError(t, err)
+	g := load[todayGolden](t, "testdata/today_golden.json")
+	require.NotEmpty(t, g.Cases)
+	for i, c := range g.Cases {
+		s := SoFar{At: c.At, Day: toHours(c.Day)}
+		for j, row := range c.Past {
+			s.Past = append(s.Past, PastDay{toHours(row), c.SameWeekday[j]})
+		}
+		f := &Forecast{Metric: c.Metric, Ahead: make([]Quantiles, DailyHorizon), first: c.First}
+		got, ok, err := m.forecast(f, s, true)
+		require.NoError(t, err)
+		require.True(t, ok)
+		for l, want := range c.Quantiles {
+			assert.InDelta(t, want, got.Ahead[0][l], 2e-4*math.Max(1, math.Abs(want)), "case %d %s level %d", i, c.Metric, l)
 		}
 	}
 }
@@ -146,8 +188,8 @@ func TestDailyForecastsWhatItSaw(t *testing.T) {
 	require.NoError(t, err)
 	days := someDays(60)
 	for i := range days {
-		if i >= 54 {
-			days[i][HeartRateMean] = 70 // six days: one too few
+		if i >= 53 {
+			days[i][HeartRateMean] = 70 // six days and an unfinished one: one too few
 		}
 	}
 	got, err := m.forecast(days, time.Monday, true)
@@ -166,9 +208,156 @@ func TestDailyForecastsWhatItSaw(t *testing.T) {
 	}
 	assert.Equal(t, []string{"resting_heart_rate", "sleep_minutes", "step_count"}, names)
 
-	got, err = m.forecast(nil, time.Monday, true)
+	for n := range 2 {
+		got, err = m.forecast(days[:n], time.Monday, true)
+		require.NoError(t, err)
+		assert.Empty(t, got, "no history, no forecast")
+	}
+}
+
+func TestDailyReadsOnlyTheNightOfToday(t *testing.T) {
+	m, err := Daily()
 	require.NoError(t, err)
-	assert.Empty(t, got, "no history, no forecast")
+	days := someDays(60)
+	want, err := m.forecast(days, time.Monday, true)
+	require.NoError(t, err)
+	require.Len(t, want, 3)
+	assert.Equal(t, []int{1, 1, 0}, []int{want[0].From, want[1].From, want[2].From}, "last night is known, today is not over")
+
+	days[59][StepCount] = 40000
+	got, err := m.forecast(days, time.Monday, true)
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "the steps of a day in progress say nothing of the day")
+
+	days[59][RestingHeartRate] += 15
+	got, err = m.forecast(days, time.Monday, true)
+	require.NoError(t, err)
+	assert.Greater(t, got[0].Median(0), want[0].Median(0)+1)
+
+	days[59][RestingHeartRate] = math.NaN()
+	got, err = m.forecast(days, time.Monday, true)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0, 1, 0}, []int{got[0].From, got[1].From, got[2].From}, "a night not on record is forecast")
+}
+
+// aDay is 500 steps an hour from 8 to 20, or a heart rate of 60 and 80 bpm.
+func aDay(figure int) (h Hours) {
+	for i := range h {
+		awake := i >= 8 && i < 20
+		switch {
+		case figure == StepCount && awake:
+			h[i] = 500
+		case figure == HeartRateMean && awake:
+			h[i] = 80
+		case figure == HeartRateMean:
+			h[i] = 60
+		}
+	}
+	return h
+}
+
+func TestTodayNarrowsAsTheDayGoes(t *testing.T) {
+	daily := everythingServed(t)
+	m, err := Today()
+	require.NoError(t, err)
+	days := someDays(60)
+	for i := range days {
+		days[i][StepCount], days[i][HeartRateMean] = 6000+500*math.Sin(float64(i)), 70+math.Sin(float64(i))
+	}
+	all, err := daily.Forecast(days, time.Monday)
+	require.NoError(t, err)
+	for _, figure := range []int{StepCount, HeartRateMean} {
+		var f *Forecast
+		for i := range all {
+			if all[i].Metric == dailyChannels[figure].Name {
+				f = &all[i]
+			}
+		}
+		require.NotNil(t, f)
+		s := SoFar{Day: aDay(figure)}
+		for i := range TodayBack {
+			s.Past = append(s.Past, PastDay{aDay(figure), i%7 == 0})
+		}
+		low, high := f.Interval(0, 0.9)
+		width := high - low
+		for _, at := range []float64{13, 17.5, 22} {
+			s.At = at
+			got, ok, err := m.forecast(f, s, true)
+			require.NoError(t, err)
+			require.True(t, ok)
+			low, high := got.Interval(0, 0.9)
+			assert.Less(t, high-low, width, "%s at %g", f.Metric, at)
+			width = high - low
+			for l := 1; l < numLevels; l++ {
+				assert.GreaterOrEqual(t, got.Ahead[0][l], got.Ahead[0][l-1])
+			}
+			assert.Equal(t, f.Ahead[1:], got.Ahead[1:], "the days after are left alone")
+			if figure == StepCount {
+				assert.GreaterOrEqual(t, got.Ahead[0][0], s.Day.until(at), "steps taken stay taken")
+			}
+		}
+		assert.InDelta(t, map[int]float64{StepCount: 6000, HeartRateMean: 70}[figure], f.Median(0), 400, "the forecast given is left alone")
+
+		later := s
+		later.Day[23] = 5000
+		want, _, err := m.forecast(f, s, true)
+		require.NoError(t, err)
+		got, _, err := m.forecast(f, later, true)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "an hour to come is not read")
+	}
+}
+
+func TestTodayAbstains(t *testing.T) {
+	m, err := Today()
+	require.NoError(t, err)
+	past := func(figure, n int) []PastDay {
+		out := make([]PastDay, n)
+		for i := range out {
+			out[i].Hours = aDay(figure)
+		}
+		return out
+	}
+	forecast := func(figure, from int) *Forecast {
+		f := &Forecast{Metric: dailyChannels[figure].Name, From: from, Ahead: make([]Quantiles, DailyHorizon)}
+		for l := range f.first {
+			f.first[l] = 70 + float64(l-mid)
+		}
+		return f
+	}
+	gone := aDay(HeartRateMean)
+	for h := range 8 {
+		gone[h] = math.NaN()
+	}
+	for name, c := range map[string]struct {
+		f *Forecast
+		s SoFar
+	}{
+		"before one":        {forecast(StepCount, 0), SoFar{0.5, aDay(StepCount), past(StepCount, 28)}},
+		"few days":          {forecast(StepCount, 0), SoFar{12, aDay(StepCount), past(StepCount, TodayFew-1)}},
+		"tomorrow":          {forecast(StepCount, 1), SoFar{12, aDay(StepCount), past(StepCount, 28)}},
+		"another figure":    {forecast(SleepMinutes, 0), SoFar{12, aDay(StepCount), past(StepCount, 28)}},
+		"most hours silent": {forecast(HeartRateMean, 0), SoFar{12, gone, past(HeartRateMean, 28)}},
+	} {
+		got, ok, err := m.forecast(c.f, c.s, true)
+		require.NoError(t, err, name)
+		assert.False(t, ok, name)
+		assert.Same(t, c.f, got, name)
+	}
+	for _, at := range []float64{-1, 25, math.NaN()} {
+		_, _, err := m.Forecast(forecast(StepCount, 0), SoFar{At: at})
+		assert.Error(t, err)
+	}
+
+	strict := *m
+	strict.metrics = append([]Metric(nil), m.metrics...)
+	strict.metrics[0].Served, strict.metrics[1].Served = false, true
+	_, ok, err := strict.Forecast(forecast(StepCount, 0), SoFar{12, aDay(StepCount), past(StepCount, 28)})
+	require.NoError(t, err)
+	assert.False(t, ok, "a figure that failed its test is not served")
+	_, ok, err = strict.Forecast(forecast(HeartRateMean, 0), SoFar{12, aDay(HeartRateMean), past(HeartRateMean, 28)})
+	require.NoError(t, err)
+	assert.True(t, ok)
 }
 
 func TestDailyServesOnlyWhatPassed(t *testing.T) {
@@ -280,6 +469,10 @@ func TestModelFileErrors(t *testing.T) {
 	}
 	_, err := parseGlucose(dailyFile)
 	assert.Error(t, err)
+	for name, b := range map[string][]byte{"empty": nil, "daily": dailyFile, "cut short": todayFile[:len(todayFile)-2]} {
+		_, err := parseToday(b)
+		assert.Error(t, err, name)
+	}
 }
 
 func TestHalf(t *testing.T) {
@@ -320,11 +513,11 @@ func everythingServed(t *testing.T) *DailyModel {
 	return &open
 }
 
-// A replayed forecast is the forecast that day would have had: nothing
+// A replayed forecast is the forecast that morning would have had: nothing
 // recorded later changes it.
 func TestDailyReplay(t *testing.T) {
 	m := everythingServed(t)
-	days := someDays(60) // the last one is a Thursday
+	days := someDays(60) // the last one is a Thursday, and not over
 	got, err := m.Replay(t.Context(), days, time.Thursday, 1, []int{1})
 	require.NoError(t, err)
 	require.Len(t, got, 3)
@@ -333,10 +526,15 @@ func TestDailyReplay(t *testing.T) {
 	require.NoError(t, err)
 	for i, f := range then {
 		c := channelIndex(f.Metric)
+		// Wednesday morning knew its night, and forecast Thursday's and its own steps.
+		is, was := 59, 58
+		if c == StepCount {
+			is, was = 58, 57
+		}
 		assert.Equal(t, f.Metric, got[i].Metric)
 		assert.Equal(t, 1, got[i].N)
-		assert.InDelta(t, math.Abs(days[59][c]-f.Median(0)), got[i].MAE, 1e-9)
-		assert.InDelta(t, math.Abs(days[59][c]-days[58][c]), got[i].LastValueMAE, 1e-9)
+		assert.InDelta(t, math.Abs(days[is][c]-f.Median(0)), got[i].MAE, 1e-9)
+		assert.InDelta(t, math.Abs(days[is][c]-days[was][c]), got[i].LastValueMAE, 1e-9)
 	}
 
 	got, err = m.Replay(t.Context(), days, time.Thursday, 20, []int{1, 14})
@@ -347,6 +545,11 @@ func TestDailyReplay(t *testing.T) {
 	for _, s := range got {
 		assert.True(t, s.Within90 >= 0 && s.Within90 <= 1)
 	}
+
+	days[59][StepCount] = 70000
+	again, err := m.Replay(t.Context(), days, time.Thursday, 20, []int{1, 14})
+	require.NoError(t, err)
+	assert.Equal(t, got, again, "a day in progress is compared with nothing")
 
 	got, err = m.Replay(t.Context(), nil, time.Thursday, 20, []int{1})
 	require.NoError(t, err)

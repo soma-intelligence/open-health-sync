@@ -235,6 +235,7 @@ def dime(root):
 DATASETS = {f.__name__: f for f in (nethealth, lifesnaps, pulse, fatigue, barkams, mturk, nof1, affect, ssaqs, dime)}
 RARE = ("lifesnaps", "affect", "ssaqs")  # heart rate variability, breathing rate, skin temperature
 MODEL_1 = ("nethealth", "lifesnaps", "pulse", "fatigue", "barkams", "mturk", "nof1")
+MODEL_2 = MODEL_1 + ("affect", "ssaqs", "dime")
 
 
 def _share(salt, dataset, person):
@@ -242,18 +243,20 @@ def _share(salt, dataset, person):
 
 
 def opened(dataset, person):
-    """The locked people of model 1: their results are known, so they can never be a test again."""
-    return dataset == "nof1" or dataset in MODEL_1 and _share("ohs-twin-1", dataset, person) < 30
+    """The locked people of models 1 and 2: their results are known, so they can never be a test again."""
+    if dataset == "nof1" or dataset in MODEL_1 and _share("ohs-twin-1", dataset, person) < 30:
+        return True
+    return dataset in MODEL_2 and _share("ohs-twin-2", dataset, person) < (45 if dataset in RARE else 35)
 
 
 def split_of(dataset, person):
     """test, val (10%, for rehearsals) or train, fixed by a hash of the person.
 
-    The locked people of model 2 are 35% of those who were never a test before, and
+    The locked people of model 3 are 35% of those who were never a test before, and
     45% in the datasets that hold what few people have: enough of them to judge it."""
-    if not opened(dataset, person) and _share("ohs-twin-2", dataset, person) < (45 if dataset in RARE else 35):
+    if not opened(dataset, person) and _share("ohs-twin-3", dataset, person) < (45 if dataset in RARE else 35):
         return "test"
-    return "val" if _share("ohs-twin-2/val", dataset, person) < 15 else "train"
+    return "val" if _share("ohs-twin-3/val", dataset, person) < 15 else "train"
 
 
 def build(root):
@@ -275,7 +278,7 @@ def build(root):
                 continue
             x, first = x[seen[0] : seen[-1] + 1], first + pd.Timedelta(days=int(seen[0]))
             people.append({"id": f"{name}/{person}", "dataset": name, "split": split_of(name, person),
-                           "weekday": first.weekday() if dated else -1, "x": x})
+                           "weekday": first.weekday() if dated else -1, "first": first.toordinal(), "x": x})
     return people
 
 
@@ -285,7 +288,7 @@ def load(path):
     out, at = [], 0
     for i, n in enumerate(f["length"]):
         out.append({"id": str(f["id"][i]), "dataset": str(f["dataset"][i]), "split": str(f["split"][i]),
-                    "weekday": int(f["weekday"][i]), "x": f["x"][at : at + n]})
+                    "weekday": int(f["weekday"][i]), "first": int(f["first"][i]), "x": f["x"][at : at + n]})
         at += n
     return out
 
@@ -294,6 +297,7 @@ if __name__ == "__main__":
     people = build(Path(sys.argv[1]))
     np.savez_compressed(sys.argv[2], x=np.concatenate([p["x"] for p in people]),
                         length=np.array([len(p["x"]) for p in people]), weekday=np.array([p["weekday"] for p in people]),
+                        first=np.array([p["first"] for p in people]),
                         **{k: np.array([p[k] for p in people]) for k in ("id", "dataset", "split")})
     t = pd.DataFrame([{"dataset": p["dataset"], "split": p["split"], "people": 1, "days": int(np.isfinite(p["x"]).any(1).sum()),
                        **{n: int(np.isfinite(p["x"][:, INDEX[n]]).sum()) for n in NAMES}} for p in people])

@@ -17,7 +17,7 @@ from model import LEVELS, Twin, level_weights, pinball
 from train import by_person
 
 FOLDS = 5
-AT = {30: 5, 60: 11, 90: 17, 120: 23}  # minutes ahead: step
+AT = {15: 2, 30: 5, 60: 11, 90: 17, 120: 23}  # minutes ahead: step
 
 
 def fold_of(p):
@@ -82,7 +82,7 @@ def train(dev, fold, seed, a, device, log=print):
         gone = torch.rand(a.batch, 1, 1, device=device) < a.drop_meals  # a server may hold no meals
         for t in (w.z, w.m, w.future_z, w.future_m):
             t[..., 1:] = t[..., 1:].masked_fill(gone, 0)
-        w.features = g.features(w.z, w.m, w.past_days)
+        w.features = g.features(w.z, w.m, w.simple)
         nothing = torch.zeros_like(w.future_z)  # the networks know of no meal to come: meal.py adds it
         net.train()
         q = net(w, nothing, nothing)
@@ -133,13 +133,15 @@ def main():
     device = a.device or ("mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu")
     dev = [s for s in glucose_data.load(a.data) if s["split"] != "test"]
     t = time.time()
+    known = g.prior(dev)
+    g.acquaint(dev, known)
     # As in train.py: run i held out fold i % FOLDS.
     runs = [train(dev, int(f), a.seed + 100 * s, a, device) for s in range(a.seeds) for f in a.folds.split(",")]
     print(json.dumps({"options": {k: v for k, v in vars(a).items() if k not in ("data", "out")}, "seconds": round(time.time() - t),
                       **{k: round(float(np.mean([r["skill"][k] for r in runs])), 4) for k in runs[0]["skill"]},
                       **{f"{m}min": round(float(np.mean([r["skill"]["all"][i] for r in runs])), 4) for m, i in AT.items()}}))
     if a.out:
-        torch.save(runs, a.out)
+        torch.save([{**r, "personal": known} for r in runs], a.out)
 
 
 if __name__ == "__main__":

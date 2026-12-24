@@ -20,7 +20,7 @@ from glucose_train import AT, FOLDS, batches, fold_of
 from model import LEVELS, Twin, level_weights
 from stats import (COVERAGE_ALL, COVERAGE_GROUP, GROUP, HI90, LO90, MID, apply_widening, people_mean, skill_ci, widening)
 
-BUCKETS = [(0, 3), (3, 6), (6, 12), (12, 24)]
+BUCKETS = [(0, 1), (1, 2), (2, 3), (3, 6), (6, 12), (12, 24)]
 GOAL = 0.15
 
 
@@ -65,6 +65,7 @@ def main():
     if "rehearse" in sys.argv:  # see evaluate.py
         test = [p for p in dev if fold_of(p) == 0]
     nets, pops = [network(r, device) for r in runs], [r["pop"] for r in runs]
+    g.acquaint(dev, runs[0]["personal"]), g.acquaint(test, runs[0]["personal"])
 
     qs, ys, ms, foods, who = [], [], [], [], []
     for f in range(FOLDS):
@@ -75,10 +76,15 @@ def main():
             q, y, m, food = predict(nets[f::FOLDS], pops[f::FOLDS], S, o, device)
             qs.append(q), ys.append(y), ms.append(m), foods.append(food), who.append(names[o[:, 0]])
     q, y, m, food = [np.concatenate(v) for v in (qs, ys, ms, foods)]
-    who = np.unique(np.concatenate(who), return_inverse=True)[1]
+    who = np.concatenate(who)
+    # A server reads live sensors: their people set the width. With the smooth curves of
+    # the others among them, the first steps of a live sensor get intervals too narrow.
+    smooth = {p["id"] for p in dev if p["dataset"] in glucose_data.SMOOTHED}
+    live = np.array([i not in smooth for i in who])
+    who = np.unique(who, return_inverse=True)[1]
     k = np.ones((g.HORIZON, 2), np.float32)
     for a, b in BUCKETS:
-        r, h = np.nonzero(m[:, a:b])
+        r, h = np.nonzero(m[:, a:b] & live[:, None])
         k[a:b] = widening(q[r, h + a], y[r, h + a], who[r])
     np.save(out / "glucose_widening.npy", k)
     dish = meal.fit(apply_widening(q, k), y, m, food, who)
