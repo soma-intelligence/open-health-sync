@@ -260,7 +260,9 @@ func TestTwinGlucose(t *testing.T) {
 	assert.Empty(t, get().LeftOut, "metformin is no insulin")
 
 	// Two hours after the last reading, the whole forecast would be over.
-	e.exec(`UPDATE ohs_data.quantity_samples SET start_date = start_date - interval '2 hours' WHERE user_id = $1`, u)
+	// Written again and not moved: a row cannot leave its weekly chunk.
+	e.exec(`DELETE FROM ohs_data.quantity_samples WHERE user_id = $1`, u)
+	e.glucose(e.tenantA, u, last.Add(-2*time.Hour), 600)
 	got = get()
 	assert.Empty(t, got.Steps)
 	assert.Equal(t, []twinLeftOut{{"blood_glucose", "stale"}}, got.LeftOut)
