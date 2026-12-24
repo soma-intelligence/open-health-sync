@@ -37,6 +37,8 @@ type rawObject struct {
 	// the pull's fetch). Zero for an upload or a notification body, which
 	// count from when the row is created.
 	captured time.Time
+	// imported says that an operator imports the data (HeaderImport).
+	imported bool
 }
 
 // rawMatch is a registered raw object found by key or by content hash.
@@ -137,11 +139,11 @@ func registerRaw(ctx context.Context, pool *pgxpool.Pool, o rawObject) (bool, er
 	var id int64
 	err = tx.QueryRow(ctx, `
 		INSERT INTO ohs_sync.raw_objects
-			(tenant_id, user_id, provider, key, content_hash, size_bytes, batch, part, data_type, captured_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			(tenant_id, user_id, provider, key, content_hash, size_bytes, batch, part, data_type, captured_at, imported)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT DO NOTHING
 		RETURNING id`,
-		o.tenant, o.user, o.provider, o.key, o.hash, o.size, o.batch, o.part, o.dataType, captured).Scan(&id)
+		o.tenant, o.user, o.provider, o.key, o.hash, o.size, o.batch, o.part, o.dataType, captured, o.imported).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

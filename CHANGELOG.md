@@ -7,6 +7,29 @@ release may change the API, the configuration or the database schema.
 
 ## [Unreleased]
 
+### Added
+
+- `OHS_HOSTED_METRICS=true`, for an instance run as a hosted service, counts in its own database how projects read
+  samples, with an API key or a user token: answers by class, empty and nonempty reads, and the first complete read,
+  per project and UTC day. It also notes the first live sync of each project: the first time a real source, not the
+  sandbox, a demo user or an import, stored records for it, in a pull that succeeded or an upload. That is read from
+  the sync log, so no write of health data and no start depends on it. A restart, an outage or a killed process is
+  accounted for, `ohs_hosted_reads_dropped_total` says what was lost, and rows go after 7 days
+  ([observability.md](docs/observability.md#hosted-metrics)). Off by default; nothing is sent. The schema
+  `ohs_hosted` shows the final part of them to a process of the operator's own, under a database role that can read
+  no other table of Open Health Sync, and takes its acknowledgement of each event
+  ([observability.md](docs/observability.md#read-them-from-another-process)). Migration `0066` adds
+  `ohs_core.hosted_counters`, `hosted_events`, `hosted_live_syncs`, `hosted_live_sync_search`, `hosted_runs` and
+  `hosted_gaps`, the column `imported` of `ohs_sync.raw_objects`, and that schema.
+- The upload routes take an optional header `X-OHS-Import: true`, which says that an operator imports data and not
+  the project's app. `ohs import` sends it. It is stored with the part, which is processed as before, and only keeps
+  the part from counting as a live sync.
+
+### Fixed
+
+- `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
+  anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
+
 ## [0.6.0] - 2026-12-23
 
 A new model of the digital twin (`OHS_TWIN=true`): it knows last night, follows today's steps, and forecasts steps and

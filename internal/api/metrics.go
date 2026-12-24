@@ -27,6 +27,9 @@ type httpMetrics struct {
 	// auditDropped reads the events the buffered audit writer dropped: the
 	// database did not take them after every attempt. Nil without a writer.
 	auditDropped func() int64
+	// hostedDropped reads the samples reads Deps.HostedReads dropped. Nil
+	// without a recorder: the metric is then left out.
+	hostedDropped func() int64
 
 	// rateLimited counts the requests refused with 429, by route group.
 	rateLimited map[string]*atomic.Int64
@@ -64,7 +67,8 @@ func (m *httpMetrics) count(route string, code int) {
 // working for the handlers behind it.
 type statusWriter struct {
 	http.ResponseWriter
-	code int
+	code        int
+	writeFailed bool
 }
 
 func (s *statusWriter) WriteHeader(code int) {
@@ -78,7 +82,11 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 	if s.code == 0 {
 		s.code = http.StatusOK
 	}
-	return s.ResponseWriter.Write(b)
+	n, err := s.ResponseWriter.Write(b)
+	if err != nil || n != len(b) {
+		s.writeFailed = true
+	}
+	return n, err
 }
 
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
@@ -125,6 +133,11 @@ func renderMetrics(w io.Writer, m *httpMetrics, etl map[string]int64) {
 	fmt.Fprint(w, "# HELP ohs_audit_dropped_total Audit events the buffered writer dropped: the database did not take their batch after every attempt.\n")
 	fmt.Fprint(w, "# TYPE ohs_audit_dropped_total counter\n")
 	fmt.Fprintf(w, "ohs_audit_dropped_total %d\n", dropped)
+	if m.hostedDropped != nil {
+		fmt.Fprint(w, "# HELP ohs_hosted_reads_dropped_total Samples reads the hosted read counts lost, each inside a recorded gap.\n")
+		fmt.Fprint(w, "# TYPE ohs_hosted_reads_dropped_total counter\n")
+		fmt.Fprintf(w, "ohs_hosted_reads_dropped_total %d\n", m.hostedDropped())
+	}
 	fmt.Fprint(w, "# HELP ohs_auth_failures_total Well formed API keys and user tokens refused with 401.\n")
 	fmt.Fprint(w, "# TYPE ohs_auth_failures_total counter\n")
 	fmt.Fprintf(w, "ohs_auth_failures_total %d\n", m.authFailures.Load())

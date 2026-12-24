@@ -51,9 +51,13 @@ func internalError(w http.ResponseWriter, r *http.Request, msg string, err error
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	_ = writeJSONChecked(w, status, v)
+}
+
+func writeJSONChecked(w http.ResponseWriter, status int, v any) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	return json.NewEncoder(w).Encode(v)
 }
 
 // decodeJSON reads a JSON object body into v. An empty body leaves v as is

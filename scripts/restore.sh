@@ -7,8 +7,9 @@
 #   1. checks the archive (manifest, SHA-256 of each file, the dump's table of
 #      contents)
 #   2. starts the database service, checks that the archive's schema version is
-#      not newer than the ohs image (`ohs migrate latest`) and that the
-#      archive's TimescaleDB version can be installed
+#      not newer than the ohs image (`ohs migrate latest`), that the archive's
+#      TimescaleDB version can be installed and that the database roles it
+#      names exist
 #   3. stops ohs, drops and recreates the database, creates the extension at
 #      the archive's version, runs timescaledb_pre_restore(), pg_restore and
 #      timescaledb_post_restore()
@@ -134,6 +135,20 @@ elif [ "${OHS_RESTORE_SKIP_VERSION_CHECK:-0}" = 1 ]; then
 else
   die "cannot read the schema version of the ohs image (\`ohs migrate latest\` came after 0.0.2). Use a newer image, or set OHS_RESTORE_SKIP_VERSION_CHECK=1 if the archive was taken by this same release"
 fi
+
+# The dump names the owners and the roles that give or hold grants, but does not
+# create them: pg_restore stops at the first one that is missing.
+dc exec -T "$OHS_PG_SERVICE" pg_restore --schema-only -f - "$in_container" >"$work/schema.sql" 2>"$work/schema.log" || {
+  tail -n 5 "$work/schema.log" >&2; die "pg_restore cannot read the dump"; }
+psql_q postgres 'SELECT rolname FROM pg_roles' >"$work/roles.txt" || die "cannot read the roles of $OHS_PG_SERVICE"
+role='("([^"]|"")+"|[^" ]+)'
+missing=$(sed -nE -e "/^ALTER DEFAULT PRIVILEGES/{h;s/^ALTER DEFAULT PRIVILEGES FOR ROLE $role .*/\1/p;g;}" \
+  -e "s/^(GRANT|ALTER DEFAULT PRIVILEGES) .* TO $role( WITH GRANT OPTION)?;\$/\2/p" \
+  -e "s/^ALTER .* OWNER TO $role;\$/\1/p" "$work/schema.sql" |
+  sed -e '/^PUBLIC$/d' -e 's/^"\(.*\)"$/\1/' -e 's/""/"/g' | sort -u |
+  { grep -vxF -f "$work/roles.txt" || true; } | paste -sd , -)
+[ -z "$missing" ] ||
+  die "the archive names database roles this $OHS_PG_SERVICE does not have: $missing. Create them (CREATE ROLE), then restore again; nothing was changed"
 
 if [ "$yes" != 1 ]; then
   [ -t 0 ] || die "restore replaces the database and raw files: pass --yes (or OHS_RESTORE_YES=1) to run without a terminal"

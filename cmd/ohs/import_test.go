@@ -235,3 +235,33 @@ func TestImportMiFitnessDryRunAndUsage(t *testing.T) {
 		t.Error("a folder without Mi Fitness tables must fail")
 	}
 }
+
+// An operator's import is no live sync of the project's app, and the server
+// only knows by the mark on each part.
+func TestImportsMarkWhatTheySend(t *testing.T) {
+	var mu sync.Mutex
+	sent, unmarked := map[string]int{}, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		sent[r.URL.Path]++
+		if r.Header.Get("X-OHS-Import") != "true" {
+			unmarked++
+		}
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"duplicate": false})
+	}))
+	t.Cleanup(srv.Close)
+	for _, args := range [][]string{
+		{"apple-health", fixtureXML}, {"apple-health", fixtureXML, "--batch", "my-batch"},
+		{"mi-fitness", fixtureMiFitness}, {"files", activityExport(t)},
+	} {
+		var out bytes.Buffer
+		if err := run(append(append([]string{"import"}, args...), "--url", srv.URL, "--token", "ohs_ut_cli_test"), &out); err != nil {
+			t.Fatalf("%v: %v\n%s", args[0], err, out.String())
+		}
+	}
+	if len(sent) != 3 || unmarked != 0 {
+		t.Errorf("%d parts without the mark, of %v", unmarked, sent)
+	}
+}

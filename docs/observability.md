@@ -91,6 +91,7 @@ listener it is instance wide and refuses every scrape until you open it with
 | `ohs_auth_failures_total` | counter | Well formed API keys and user tokens refused with 401. A steady rise is a client with a stale key, or someone guessing |
 | `ohs_audit_write_failures_total` | counter | [Audit events](audit-log.md) that could not be written; alert when it rises |
 | `ohs_audit_dropped_total` | counter | Audit events of reads and uploads lost after a batch failed three times (a full queue falls back to a synchronous write and loses nothing); alert when it rises |
+| `ohs_hosted_reads_dropped_total` | counter | Reads missing from the [hosted read counts](#hosted-metrics); absent unless they are on |
 | `ohs_etl_pending_failed_records` | gauge | Records that failed and wait for a replay; alert when above 0 |
 | `ohs_etl_parked_jobs` | gauge | ETL jobs that ran out of attempts |
 | `ohs_etl_unprocessed_objects` | gauge | Raw objects past the grace period with no finished job |
@@ -132,6 +133,106 @@ scrape never waits for the database, and a queue of millions of jobs is not coun
 than that. They are instance wide, so every replica of a role reports the same values: take
 `max`, not `sum`. Label values are fixed sets (queues, tiers, outcomes, provider slugs, tables,
 loops): no tenant, user or job id.
+
+### Hosted metrics
+
+For an instance run as a hosted service, where the operator wants to know that new projects reach
+their first live sync and their first successful call. Off by default;
+`OHS_HOSTED_METRICS=true` turns it on. Give it to the `etl` processes first, then to every
+`api` process. The counts stay in this database and are deleted after 7 days. Nothing is sent
+anywhere, and no row holds a user, a key, an address or a health value.
+
+Only `GET /v1/users/{id}/samples` counts, with a project's own API key or a user token of its app,
+and a token counts for the project: nothing about the user is recorded. The keys and tokens of the
+instance admin tenant, the console and the admin routes are left out. A request whose caller was
+not identified counts under the nil tenant id (`00000000-0000-0000-0000-000000000000`): one
+with no valid credential, and also one whose credential could not be looked up because the
+database did not answer. A 5xx there says that nobody was identified, not that a project failed.
+A 5xx to a client that had already disconnected is not counted at all.
+
+The first live sync of a project is the first time that a real source stored records for it: an app
+or a desktop bridge that pushes, or a provider the instance pulls, once the pull has succeeded. It
+is noted once in the life of the project, whether or not anybody reads the records. Its instant is
+when the records were stored, or when their pull succeeded if that came later. These do not count:
+
+- the sandbox provider, and the demo users of `ohs seed --demo` and the console (by their usual
+  `external_ref`);
+- what `ohs import` sends. It says so with the header `X-OHS-Import: true`; an app that sends it
+  only withholds the first live sync of its own project. An `ohs import` of version 0.6.0 or older
+  sends no such header: what it uploads counts as a sync, so import with the version you run;
+- a sync that is empty or only deletes, and a pull that fails, whatever it stored before. One that
+  succeeds when it is tried again counts.
+
+A project that had real data before collection started never gets one. Collection starts with the
+first `etl` process that runs with the setting: a project that first syncs before that, for example
+while only the `api` processes have it, is taken for one with earlier data. One `etl` process with
+the setting is enough, since it reads the log that all of them write. When none has run for more
+than 14 days, collection starts over: what was stored more than 7 days ago counts as earlier data
+then, and that time leaves an `expired` gap.
+
+| Table in `ohs_core` | Holds |
+|---|---|
+| `hosted_counters` | Per UTC day and tenant: answers by class (`api_requests`: `2xx`, `3xx`, `4xx`, `5xx`) and complete reads (`api_sample_results`: `empty`, `nonempty`) |
+| `hosted_events` | The first complete read of each tenant and UTC day, and its first live sync. A deleted tenant takes its events along, delivered or not, and leaves no gap: a gap would say that the counts of every other project are incomplete |
+| `hosted_live_syncs` | The tenants that have synced. Not deleted after 7 days but with the tenant, so that none has a second first sync |
+| `hosted_live_sync_search` | One row: when collection of the first live syncs started, and how far the `etl` processes have looked for them |
+| `hosted_runs` | One row per `api` process and start. Everything it saw before `flushed_through` is stored |
+| `hosted_gaps` | What was lost and between which instants: a process that was killed, one cut off from the database for more than 2 minutes, or whose last commits the database lost in a failover or a restore, more distinct counts than the 10,000 a process holds in memory, and events that expired before an `etl` process looked for them or a [forwarder](#read-them-from-another-process) acknowledged them |
+
+A request only adds to counts in memory; each process writes them every 5 seconds and when it
+stops. While the database is away it keeps them and tries again. What to know before relying on
+them:
+
+- Keep the clocks of the `api` hosts in sync. One minute of difference is allowed for. More than
+  two minutes apart, the processes take each other for dead and lose counts, inside gaps.
+- A process killed before the database accepted its first write leaves only a log line, no gap.
+- The `etl` processes look for first live syncs every 5 seconds, in the log that every pull and
+  every write of health data leaves anyway (`ohs_sync.sync_log`). No write and no start waits for
+  it. When a look fails they log a warning and try again. The event always has the instant of the
+  sync. After trouble with the database, or a write that took minutes, that can be behind the
+  `watermark` a forwarder has seen. That is no gap: nothing is missing once the event is there.
+- Rows expire only while the setting is on: the `api` processes delete them. After turning it off,
+  clear the tables yourself. Leave `hosted_live_syncs` and `hosted_live_sync_search` alone if you
+  may turn it on again:
+
+```sql
+TRUNCATE ohs_core.hosted_counters, ohs_core.hosted_events, ohs_core.hosted_runs, ohs_core.hosted_gaps;
+```
+
+#### Read them from another process
+
+The schema `ohs_hosted` shows the counts to a forwarder that delivers them somewhere else, and no
+other table of Open Health Sync. No role may use it until you say so. Create a login role for the
+forwarder (`CREATE ROLE hosted_forwarder LOGIN`, with a password of its own) and give it these
+three, no more:
+
+```sql
+GRANT USAGE ON SCHEMA ohs_hosted TO hosted_forwarder;
+GRANT SELECT ON ohs_hosted.state, ohs_hosted.events, ohs_hosted.counters, ohs_hosted.gaps TO hosted_forwarder;
+GRANT EXECUTE ON FUNCTION ohs_hosted.acknowledge(uuid[]) TO hosted_forwarder;
+```
+
+Like every role of the database, it can also read the catalogs of PostgreSQL and of TimescaleDB,
+which the server opens to every role: the names of tables, and the date range and size of their
+chunks. They hold no tenant, no user and no health value.
+
+A role belongs to the database server, not to the database: create it before you
+[restore a backup](backup-and-restore.md#restore) on another server. `scripts/restore.sh` refuses
+the backup until then.
+
+| In `ohs_hosted` | Shows |
+|---|---|
+| `state` | One row, always. Everything earlier than `watermark` is stored and final, but for a `first_live_sync` that was found late; NULL before the first run. `collecting_since` is the start of the first run still known |
+| `events` | `event_id`, `tenant_id`, `name` and `occurred_at` of the events that are final and not acknowledged. `name` is `api_read_succeeded` or `first_live_sync` |
+| `counters` | `day`, `tenant_id`, `metric`, `dimensions` and the `value` so far of that UTC day |
+| `gaps` | `gap_from`, `gap_through` (not included) and `reason` of each interval in which something may be missing: `abandoned`, `cut_off`, `dropped`, `expired`, and `no_run` when no process counted for more than 60 seconds. They may overlap |
+| `acknowledge(event_ids)` | Marks events as delivered, so they leave `events`, and returns how many it marked |
+
+Read `state` first, or everything in one `REPEATABLE READ` transaction. Keep the greatest
+`watermark` seen, and read all the gaps each time: one can appear late, behind an earlier
+watermark, as can a `first_live_sync`. An event nobody acknowledged expires after 7 days like the
+rest and leaves an `expired` gap, itself kept 7 more days. A forwarder that stays away longer than
+7 days has missed counters that left no gap: it must take that time for incomplete.
 
 ## Traces
 

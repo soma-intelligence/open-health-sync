@@ -53,6 +53,9 @@ type Principal struct {
 	KeyID string
 	// Admin is true for an API key of the instance admin tenant.
 	Admin bool
+	// AdminTenant is true for a key or a user token of that tenant. It says
+	// whose data is read and grants nothing: Admin does.
+	AdminTenant bool
 	// KeyScopes are the scopes of the API key (KeyScopes of this package),
 	// or, for a user token, of the key that minted it: a token never does
 	// more than its key. Nil means every scope: a token tied to no key, or

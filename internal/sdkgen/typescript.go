@@ -457,7 +457,7 @@ interface Call {
   method: string;
   path: string;
   query?: Record<string, string | number | boolean | undefined>;
-  headers?: Record<string, string | number | undefined>;
+  headers?: Record<string, string | number | boolean | undefined>;
   json?: unknown;
   body?: Uint8Array | ArrayBuffer | Blob;
   contentType?: string;

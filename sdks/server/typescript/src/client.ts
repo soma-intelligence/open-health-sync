@@ -252,7 +252,7 @@ interface Call {
   method: string;
   path: string;
   query?: Record<string, string | number | boolean | undefined>;
-  headers?: Record<string, string | number | undefined>;
+  headers?: Record<string, string | number | boolean | undefined>;
   json?: unknown;
   body?: Uint8Array | ArrayBuffer | Blob;
   contentType?: string;
@@ -848,6 +848,12 @@ export interface IngestAppleHealthParams {
   ohsBatch: string;
   /** Sent as the X-OHS-Part header. */
   ohsPart: number;
+  /**
+   * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+   * the project's app. The part is stored and processed the same way, but does not count as
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
+   */
+  ohsImport?: boolean;
 }
 
 /** Query and header parameters of {@link OpenHealthSync.ingestHealthConnect}. */
@@ -860,6 +866,12 @@ export interface IngestHealthConnectParams {
   ohsBatch: string;
   /** Sent as the X-OHS-Part header. */
   ohsPart: number;
+  /**
+   * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+   * the project's app. The part is stored and processed the same way, but does not count as
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
+   */
+  ohsImport?: boolean;
 }
 
 /** Query and header parameters of {@link OpenHealthSync.ingestXiaomi}. */
@@ -872,6 +884,12 @@ export interface IngestXiaomiParams {
   ohsBatch: string;
   /** Sent as the X-OHS-Part header. */
   ohsPart: number;
+  /**
+   * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+   * the project's app. The part is stored and processed the same way, but does not count as
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
+   */
+  ohsImport?: boolean;
 }
 
 /** Query and header parameters of {@link OpenHealthSync.ingestActivityFiles}. */
@@ -884,6 +902,12 @@ export interface IngestActivityFilesParams {
   ohsBatch: string;
   /** Sent as the X-OHS-Part header. */
   ohsPart: number;
+  /**
+   * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+   * the project's app. The part is stored and processed the same way, but does not count as
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
+   */
+  ohsImport?: boolean;
 }
 
 /** Query and header parameters of {@link OpenHealthSync.ingestBluetooth}. */
@@ -896,6 +920,12 @@ export interface IngestBluetoothParams {
   ohsBatch: string;
   /** Sent as the X-OHS-Part header. */
   ohsPart: number;
+  /**
+   * Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+   * the project's app. The part is stored and processed the same way, but does not count as
+   * a live sync of the project (docs/observability.md, "Hosted metrics").
+   */
+  ohsImport?: boolean;
 }
 
 /** Query and header parameters of {@link OpenHealthSync.listTenantSyncRuns}. */
@@ -3563,6 +3593,7 @@ export class OpenHealthSync {
         "X-OHS-Day": params.ohsDay,
         "X-OHS-Batch": params.ohsBatch,
         "X-OHS-Part": params.ohsPart,
+        "X-OHS-Import": params.ohsImport,
       },
       body,
       contentType: "application/gzip",
@@ -3601,6 +3632,7 @@ export class OpenHealthSync {
         "X-OHS-Day": params.ohsDay,
         "X-OHS-Batch": params.ohsBatch,
         "X-OHS-Part": params.ohsPart,
+        "X-OHS-Import": params.ohsImport,
       },
       body,
       contentType: "application/gzip",
@@ -3639,6 +3671,7 @@ export class OpenHealthSync {
         "X-OHS-Day": params.ohsDay,
         "X-OHS-Batch": params.ohsBatch,
         "X-OHS-Part": params.ohsPart,
+        "X-OHS-Import": params.ohsImport,
       },
       body,
       contentType: "application/gzip",
@@ -3681,6 +3714,7 @@ export class OpenHealthSync {
         "X-OHS-Day": params.ohsDay,
         "X-OHS-Batch": params.ohsBatch,
         "X-OHS-Part": params.ohsPart,
+        "X-OHS-Import": params.ohsImport,
       },
       body,
       contentType: "application/gzip",
@@ -3726,6 +3760,7 @@ export class OpenHealthSync {
         "X-OHS-Day": params.ohsDay,
         "X-OHS-Batch": params.ohsBatch,
         "X-OHS-Part": params.ohsPart,
+        "X-OHS-Import": params.ohsImport,
       },
       body,
       contentType: "application/gzip",

@@ -65,6 +65,9 @@ func (s *server) limitedLookup(lookup auth.Lookup, live *liveLimiter) auth.Looku
 		if err != nil {
 			return p, err
 		}
+		if result := hostedResult(ctx); result != nil {
+			result.caller = &p
+		}
 		l := live.current()
 		if !l.perAddr.on() {
 			return p, nil

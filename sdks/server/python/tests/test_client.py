@@ -165,11 +165,13 @@ class ClientTest(unittest.TestCase):
             ohs_day="2026-01-01",
             ohs_batch="b1",
             ohs_part=0,
+            ohs_import=True,
         )
         self.assertFalse(res["duplicate"])
         _, _, _, headers, body = self.seen()
         self.assertEqual(headers["content-type"], "application/gzip")
         self.assertEqual(headers["x-ohs-part"], "0")
+        self.assertEqual(headers["x-ohs-import"], "true")
         self.assertEqual(body, b"\x1f\x8b\x08")
 
 

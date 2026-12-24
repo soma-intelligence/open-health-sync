@@ -7360,6 +7360,11 @@ export interface components {
     parameters: {
         /** @description The `csrf_token` of the console session, from the last sign in or `GET /console/session`. */
         ConsoleCSRF: string;
+        /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
+         *     the project's app. The part is stored and processed the same way, but does not count as
+         *     a live sync of the project (docs/observability.md, "Hosted metrics").
+         *      */
+        IngestImport: boolean;
         /** @description Only these event types, separated by commas (or the parameter repeated). Absent: every
          *     type, including types added in later versions. An unknown type is a 400.
          *      */
@@ -10704,6 +10709,11 @@ export interface operations {
                 "X-OHS-Day": string;
                 "X-OHS-Batch": string;
                 "X-OHS-Part": number;
+                /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
+                 *     the project's app. The part is stored and processed the same way, but does not count as
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
+                 *      */
+                "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
             path?: never;
             cookie?: never;
@@ -10770,6 +10780,11 @@ export interface operations {
                 "X-OHS-Day": string;
                 "X-OHS-Batch": string;
                 "X-OHS-Part": number;
+                /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
+                 *     the project's app. The part is stored and processed the same way, but does not count as
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
+                 *      */
+                "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
             path?: never;
             cookie?: never;
@@ -10830,6 +10845,11 @@ export interface operations {
                 "X-OHS-Day": string;
                 "X-OHS-Batch": string;
                 "X-OHS-Part": number;
+                /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
+                 *     the project's app. The part is stored and processed the same way, but does not count as
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
+                 *      */
+                "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
             path?: never;
             cookie?: never;
@@ -10892,6 +10912,11 @@ export interface operations {
                 /** @description `ohs import files` sends `af1-` and the first 32 hex digits of the file's SHA-256. */
                 "X-OHS-Batch": string;
                 "X-OHS-Part": number;
+                /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
+                 *     the project's app. The part is stored and processed the same way, but does not count as
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
+                 *      */
+                "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
             path?: never;
             cookie?: never;
@@ -10953,6 +10978,11 @@ export interface operations {
                 "X-OHS-Day": string;
                 "X-OHS-Batch": string;
                 "X-OHS-Part": number;
+                /** @description `true` says that an operator imports data with this part, as `ohs import` does, and not
+                 *     the project's app. The part is stored and processed the same way, but does not count as
+                 *     a live sync of the project (docs/observability.md, "Hosted metrics").
+                 *      */
+                "X-OHS-Import"?: components["parameters"]["IngestImport"];
             };
             path?: never;
             cookie?: never;

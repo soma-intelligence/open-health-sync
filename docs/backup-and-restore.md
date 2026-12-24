@@ -96,8 +96,9 @@ scripts. It takes the same settings as `scripts/backup.sh` and then:
    dump's table of contents;
 2. starts the database service, and refuses to go on when the archive's schema version is newer
    than the ohs image (`ohs migrate latest`), when the archive's TimescaleDB version is not
-   available in the database image, or when the Postgres major version is older than the one the
-   backup came from. Nothing is changed when it refuses;
+   available in the database image, when the Postgres major version is older than the one the
+   backup came from, or when this Postgres lacks a role that owns something in the backup, or gives
+   or holds a grant there. Nothing is changed when it refuses;
 3. stops `ohs`, drops and recreates the database, creates the `timescaledb` extension at the
    archive's version, runs `SELECT timescaledb_pre_restore()`, `pg_restore`, then
    `SELECT timescaledb_post_restore()`;
@@ -105,9 +106,21 @@ scripts. It takes the same settings as `scripts/backup.sh` and then:
 5. starts `ohs` and waits until it is healthy. An archive with an older schema version is
    migrated forward by `ohs up` on start.
 
-To restore on a new host: check out the same release (or a newer one), put the `.env` of the
-backup in place (the same `OHS_ENCRYPTION_KEY`), then run `scripts/restore.sh` with the archive.
-The stack does not need to be running first.
+To restore on a new host:
+
+1. check out the same release (or a newer one) and put the `.env` of the backup in place (the same
+   `OHS_ENCRYPTION_KEY`);
+2. create the database roles you had added yourself, such as the forwarder of the
+   [hosted metrics](observability.md#read-them-from-another-process). An archive holds their
+   grants, not the roles or their passwords. An install without such roles skips this step:
+
+   ```sh
+   docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait postgres
+   docker compose --env-file .env -f deploy/docker-compose.yml exec postgres \
+     psql -U ohs -d postgres -c 'CREATE ROLE hosted_forwarder LOGIN' -c '\password hosted_forwarder'
+   ```
+
+3. run `scripts/restore.sh` with the archive. The stack does not need to be running first.
 
 `ohs migrate latest` came after 0.0.2. With a 0.0.2 image the script cannot check the version
 and refuses; set `OHS_RESTORE_SKIP_VERSION_CHECK=1` only when the archive was taken by that same
@@ -141,7 +154,9 @@ pg_dump -Fc -d "$DATABASE" -f ohs.dump
 tar -C /var/lib/ohs/raw -czf raw.tar.gz .
 ```
 
-Restore into the release that took the backup, or a newer one, with `ohs` stopped:
+Restore into the release that took the backup, or a newer one, with `ohs` stopped. On another
+server, first create the roles that hold grants in the database: `pg_restore` stops at the first one
+that is missing, after the old database is gone.
 
 ```sh
 psql -d postgres -c 'DROP DATABASE ohs WITH (FORCE)' -c 'CREATE DATABASE ohs TEMPLATE template0'
@@ -163,4 +178,5 @@ despite the warning.
 the checkout, starts the stack, uploads a fixture and waits until it is processed, records the
 row count of every table, API reads and the raw files with their checksums, takes a backup,
 destroys the stack with its volumes, starts it empty, checks that an archive with a newer
-schema version is refused, restores, and checks that everything recorded came back.
+schema version, or with a grant to a role this server does not have, is refused, restores, and
+checks that everything recorded came back.

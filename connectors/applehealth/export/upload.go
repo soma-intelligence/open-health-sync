@@ -58,7 +58,8 @@ type StatusError struct {
 
 func (e *StatusError) Error() string { return e.msg }
 
-// Uploader posts parts to POST /v1/ingest/apple-health.
+// Uploader posts the parts of an import to POST /v1/ingest/apple-health, or to
+// the endpoint of another export, marked as an import (X-OHS-Import).
 type Uploader struct {
 	// Endpoint is the full ingest URL.
 	Endpoint string
@@ -174,6 +175,7 @@ func (u *Uploader) post(ctx context.Context, p Part, batch string, num int, body
 	req.Header.Set("X-OHS-Day", p.Day)
 	req.Header.Set("X-OHS-Batch", batch)
 	req.Header.Set("X-OHS-Part", strconv.Itoa(num))
+	req.Header.Set("X-OHS-Import", "true")
 	resp, err := u.client().Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

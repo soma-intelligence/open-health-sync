@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -191,6 +192,19 @@ func TestUploadStoresRegistersAndQueues(t *testing.T) {
 	assert.Equal(t, "high_freq", tier)
 	assert.Equal(t, "pending", status)
 	assert.Equal(t, "apple_health", jobProvider)
+}
+
+func TestUploadStoresTheImportMark(t *testing.T) {
+	e := newEnv(t)
+	line := `{"type":"HKQuantityTypeIdentifierHeartRate","value":60,"unit":"count/min","startDate":"2026-01-10T08:00:00Z","endDate":"2026-01-10T08:00:00Z"}` + "\n"
+	for i, value := range []string{"", "true"} {
+		hdr := headers("HKQuantityTypeIdentifierHeartRate", "2026-01-10", "b", strconv.Itoa(i))
+		hdr[collect.HeaderImport] = value
+		key := decode(t, e.post(t, e.token, hdr, gz(t, strings.Repeat(line, i+1)))).Key
+		var imported bool
+		require.NoError(t, e.pool.QueryRow(context.Background(), `SELECT imported FROM ohs_sync.raw_objects WHERE key = $1`, key).Scan(&imported))
+		assert.Equal(t, value == "true", imported)
+	}
 }
 
 func TestUploadDuplicatePart(t *testing.T) {

@@ -3096,6 +3096,7 @@ class OpenHealthSync:
         ohs_day: str,
         ohs_batch: str,
         ohs_part: int,
+        ohs_import: Optional[bool] = None,
     ) -> IngestAppleHealthResponse:
         """Upload one part of an Apple Health export.
 
@@ -3112,6 +3113,9 @@ class OpenHealthSync:
 
         Args:
             ohs_type: Sent as the X-OHS-Type header. HealthKit type identifier of every line of the part.
+            ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+                the project's app. The part is stored and processed the same way, but does not count as
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -3121,6 +3125,7 @@ class OpenHealthSync:
                 "X-OHS-Day": ohs_day,
                 "X-OHS-Batch": ohs_batch,
                 "X-OHS-Part": ohs_part,
+                "X-OHS-Import": ohs_import,
             },
             data=body,
             content_type="application/gzip",
@@ -3134,6 +3139,7 @@ class OpenHealthSync:
         ohs_day: str,
         ohs_batch: str,
         ohs_part: int,
+        ohs_import: Optional[bool] = None,
     ) -> IngestHealthConnectResponse:
         """Upload one part of Android Health Connect records.
 
@@ -3153,6 +3159,9 @@ class OpenHealthSync:
 
         Args:
             ohs_type: Sent as the X-OHS-Type header. Health Connect record type of the lines of the part (for example BloodGlucose).
+            ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+                the project's app. The part is stored and processed the same way, but does not count as
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -3162,6 +3171,7 @@ class OpenHealthSync:
                 "X-OHS-Day": ohs_day,
                 "X-OHS-Batch": ohs_batch,
                 "X-OHS-Part": ohs_part,
+                "X-OHS-Import": ohs_import,
             },
             data=body,
             content_type="application/gzip",
@@ -3175,6 +3185,7 @@ class OpenHealthSync:
         ohs_day: str,
         ohs_batch: str,
         ohs_part: int,
+        ohs_import: Optional[bool] = None,
     ) -> IngestXiaomiResponse:
         """Upload one part of a Mi Fitness data copy.
 
@@ -3194,6 +3205,9 @@ class OpenHealthSync:
 
         Args:
             ohs_type: Sent as the X-OHS-Type header. Export table of the lines of the part (fitness_data or sport_record).
+            ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+                the project's app. The part is stored and processed the same way, but does not count as
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -3203,6 +3217,7 @@ class OpenHealthSync:
                 "X-OHS-Day": ohs_day,
                 "X-OHS-Batch": ohs_batch,
                 "X-OHS-Part": ohs_part,
+                "X-OHS-Import": ohs_import,
             },
             data=body,
             content_type="application/gzip",
@@ -3216,6 +3231,7 @@ class OpenHealthSync:
         ohs_day: str,
         ohs_batch: str,
         ohs_part: int,
+        ohs_import: Optional[bool] = None,
     ) -> IngestActivityFilesResponse:
         """Upload one activity file (FIT, GPX or TCX).
 
@@ -3241,6 +3257,9 @@ class OpenHealthSync:
             ohs_type: Sent as the X-OHS-Type header. Format of the file in the part.
             ohs_day: Sent as the X-OHS-Day header. UTC day the activity starts (`ohs import files` sends it; the server does not check it).
             ohs_batch: Sent as the X-OHS-Batch header. `ohs import files` sends `af1-` and the first 32 hex digits of the file's SHA-256.
+            ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+                the project's app. The part is stored and processed the same way, but does not count as
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -3250,6 +3269,7 @@ class OpenHealthSync:
                 "X-OHS-Day": ohs_day,
                 "X-OHS-Batch": ohs_batch,
                 "X-OHS-Part": ohs_part,
+                "X-OHS-Import": ohs_import,
             },
             data=body,
             content_type="application/gzip",
@@ -3263,6 +3283,7 @@ class OpenHealthSync:
         ohs_day: str,
         ohs_batch: str,
         ohs_part: int,
+        ohs_import: Optional[bool] = None,
     ) -> IngestBluetoothResponse:
         """Upload one part of Bluetooth device values.
 
@@ -3290,6 +3311,9 @@ class OpenHealthSync:
         Args:
             ohs_type: Sent as the X-OHS-Type header. Always `gatt`.
             ohs_day: Sent as the X-OHS-Day header. UTC day of the part's first line (the server does not check it).
+            ohs_import: Sent as the X-OHS-Import header. `true` says that an operator imports data with this part, as `ohs import` does, and not
+                the project's app. The part is stored and processed the same way, but does not count as
+                a live sync of the project (docs/observability.md, "Hosted metrics").
         """
         return self._request(
             "POST",
@@ -3299,6 +3323,7 @@ class OpenHealthSync:
                 "X-OHS-Day": ohs_day,
                 "X-OHS-Batch": ohs_batch,
                 "X-OHS-Part": ohs_part,
+                "X-OHS-Import": ohs_import,
             },
             data=body,
             content_type="application/gzip",

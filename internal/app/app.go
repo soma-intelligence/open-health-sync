@@ -45,6 +45,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/deletion"
 	"github.com/soma-intelligence/open-health-sync/internal/etl"
 	"github.com/soma-intelligence/open-health-sync/internal/etl/automation"
+	"github.com/soma-intelligence/open-health-sync/internal/hostedmetrics"
 	"github.com/soma-intelligence/open-health-sync/internal/memlimit"
 	"github.com/soma-intelligence/open-health-sync/internal/ops"
 	"github.com/soma-intelligence/open-health-sync/internal/providerset"
@@ -378,6 +379,10 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		// Zero (a Config not built by Load) means the queue's default.
 		q.PerUser = cfg.ETLJobsPerUser
 		q.Hooks = etlHooks(loops, workerMetrics, cmp.Or(opts.jobLimit, jobBusyLimit))
+		// The first live syncs of a hosted instance (OHS_HOSTED_METRICS),
+		// nil when off.
+		liveSyncs := hostedmetrics.NewLiveSyncs(pool, cfg.HostedMetrics)
+		goRole("live syncs", func() error { liveSyncs.Run(ctx); return nil })
 		for _, tier := range []string{queue.TierStandard, queue.TierHighFreq} {
 			w := etl.NewWorkerWith(pool, raw, q, tier, etlConcurrency(cfg), etl.WithShutdownGrace(opts.grace),
 				etl.WithConsentRequiredFunc(live.ConsentRequired), etl.WithVault(keyVault),
@@ -428,6 +433,11 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 	}
 
 	if cfg.Roles["api"] {
+		// The read counts of a hosted instance (OHS_HOSTED_METRICS), nil
+		// when off. Deferred before the audit writer, so closed after it: the
+		// audit events go first.
+		reads := hostedmetrics.New(pool, cfg.HostedMetrics)
+		defer reads.Close()
 		// The audit events of the high volume actions are written in batches.
 		// Closed once every role has stopped, the HTTP server included, and
 		// before the pool (deferred earlier) closes: that writes what is
@@ -481,6 +491,9 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			Audit:                    auditWriter,
 		}
 		apiTuning(cfg, &deps, live)
+		if reads != nil {
+			deps.HostedReads = reads
+		}
 		if cfg.Roles["etl"] {
 			deps.ETLMetrics = etlMetrics
 		}
