@@ -7,6 +7,12 @@ release may change the API, the configuration or the database schema.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
+A new model of the digital twin (`OHS_TWIN=true`): it knows last night, follows today's steps, and forecasts steps and
+sleep midpoint for 14 days. Five figures of 0.5.0 are no longer forecast. No migration: see the
+[release notes](docs/release-notes/v0.6.0.md).
+
 ### Added
 
 - Digital twin: the forecast of today's steps starts from the steps so far, and its interval narrows as the day goes
@@ -1691,7 +1697,8 @@ First public release, an early preview. See the
   `ghcr.io/soma-intelligence/open-health-sync`, and static binaries for Linux and macOS on
   amd64 and arm64 with SHA-256 checksums.
 
-[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/soma-intelligence/open-health-sync/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/soma-intelligence/open-health-sync/compare/v0.2.0...v0.3.0

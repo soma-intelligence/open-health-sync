@@ -2,7 +2,7 @@
 
 > Open Health Sync is an open source, self-hosted health data aggregator (AGPL-3.0) that collects data from wearables and health apps (Apple Health, Health Connect, Garmin, Oura, WHOOP, Fitbit, Withings, Polar, Strava, Dexcom and others, 19 sources) and serves it in one data model through a REST API, FHIR R4, Open mHealth, signed webhooks, CSV and Parquet exports and a read-only MCP server. It is one Go binary (`ohs`) plus PostgreSQL with TimescaleDB, and runs in Docker, on Kubernetes, on Linux and macOS or on a Raspberry Pi 5.
 
-- Version 0.5.0, pre-1.0: any release may change the API, configuration or schema.
+- Version 0.6.0, pre-1.0: any release may change the API, configuration or schema.
 - Self-hosted alternative to hosted wearable APIs such as Terra; operators register their own developer app with each vendor.
 - Not a medical device: it moves and stores readings, it does not interpret them.
 - Homepage: https://openhealthsync.com. Repository: https://github.com/soma-intelligence/open-health-sync

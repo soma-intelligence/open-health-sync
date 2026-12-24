@@ -77,7 +77,7 @@ holds no data and needs no database:
 401 for a wrong key or an expired token, 403 for a token without `read`, 404 or 405 for a URL that
 is not the instance's base URL. The binary ships with each
 [release](https://github.com/soma-intelligence/open-health-sync/releases) for Linux and macOS,
-or run the image with `docker run --rm -i -e OHS_MCP_URL -e OHS_MCP_KEY ghcr.io/soma-intelligence/open-health-sync:0.5.0 mcp`.
+or run the image with `docker run --rm -i -e OHS_MCP_URL -e OHS_MCP_KEY ghcr.io/soma-intelligence/open-health-sync:0.6.0 mcp`.
 
 ## 3. What the agent can call
 
