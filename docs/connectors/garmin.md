@@ -316,6 +316,10 @@ specification). Garmin times are Unix seconds plus an offset to local time
 | Skin temperature (`skinTemp`) | `avgDeviationCelsius` as `body_temperature_deviation` (celsius) |
 | Stress details, Body Battery (`stressDetails`) | `timeOffsetStressLevelValues` as `garmin_stress_level` and `timeOffsetBodyBatteryValues` as `garmin_body_battery`, one sample per value (unit `score`, 0 to 100). Garmin sends negative stress values as status codes, not as levels; they are skipped, and a stress level of 0 is kept |
 
+**A day without its daily summary.** A ride's epochs can arrive before the day's `dailies` line. The day
+then gets a summary computed from the samples, with the cycling distance and no steps, until the
+daily arrives and replaces it.
+
 **Garmin scores.** The stress level is Garmin's own all-day stress figure, from 0 to 100.
 Body Battery is Garmin's own energy figure, from 0 to 100. Both names carry the vendor, because
 they are Garmin's scores: this connector does not know how Garmin calculates them, and they must
@@ -374,19 +378,33 @@ type and leaves the wrong one. To drop the wrong rows, delete them and
 [re-process](../self-hosting.md#operating-notes) the Garmin raw files. This deletes data: run it
 for one user at a time, with the two ids filled in, after the same check as above that their Garmin
 raw files are still stored (the count must not be 0). Compressed samples need the same `SET LOCAL`
-line. The `DELETE` only removes rows that are wrong, so days whose raw file is gone lose nothing
-that was right. Backcountry skiing is stored as `snow_sports` and keeps its walking and running
-type, so the recipe leaves it out.
+line.
+
+The recipe finds the activity in `external_id`, because the [vault](../security-model.md#health-data-vault)
+seals `metadata`. It takes the names the connector now stores under another type, so walks, unknown
+names and backcountry skiing (stored as `snow_sports`, still walking and running) stay. A day
+whose raw file is gone loses the wrong distance and does not get the right one. The recipe also
+deletes the hourly statistics of the hours it touched, whatever the provider, because they are
+sealed and count the ride.
 
 ```sql
 BEGIN;
 SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
-DELETE FROM ohs_data.quantity_samples
-WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>'
-  AND quantity_type = 'distance_walking_running_intraday' AND external_id LIKE 'epoch\_%'
-  AND upper(metadata->>'activity_type')
-      ~ '(CYCL|BIKING|BMX|E_BIKE|VIRTUAL_RIDE|SWIM|WHEELCHAIR|SKIING|SNOWBOARD|SKAT|ROWING|PADDLE|KAYAK|RAFTING)'
-  AND upper(metadata->>'activity_type') !~ '^BACKCOUNTRY';
+WITH gone AS (
+  DELETE FROM ohs_data.quantity_samples
+  WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>'
+    AND quantity_type = 'distance_walking_running_intraday'
+    AND external_id ~* '^epoch_[0-9]+_(.*wheelchair.*|cycling|cyclocross|bmx|virtual_ride'
+      '|(gravel|recumbent|track|indoor|hand|indoor_hand)_cycling|(road|mountain|downhill)_biking'
+      '|e_bike_(fitness|mountain)|((lap|open_water)_)?swimming|(indoor_)?rowing'
+      '|resort_(skiing|snowboarding|skiing_snowboarding)|(cross_country|skate)_skiing_ws'
+      '|skating_ws|inline_skating|stand_up_paddleboarding|kayaking|whitewater_rafting'
+      ')_distance_walking_running_intraday$'
+  RETURNING start_date)
+DELETE FROM ohs_data.quantity_hourly_sealed b
+USING (SELECT DISTINCT date_trunc('hour', start_date, 'UTC') AS bucket FROM gone) g
+WHERE b.tenant_id = '<tenant id>' AND b.user_id = '<user id>'
+  AND b.quantity_type = 'distance_walking_running_intraday' AND b.bucket = g.bucket;
 INSERT INTO ohs_sync.etl_jobs (tenant_id, user_id, provider, key, tier)
 SELECT o.tenant_id, o.user_id, o.provider, o.key, 'standard'
 FROM ohs_sync.raw_objects o
@@ -395,6 +413,10 @@ WHERE o.provider = 'garmin' AND o.tenant_id = '<tenant id>' AND o.user_id = '<us
                   WHERE j.key = o.key AND j.status IN ('pending', 'running'));
 COMMIT;
 ```
+
+Once the workers have run the jobs, run `ohs vault seal`. The jobs count again the hours whose walk
+is still in a raw file, and this command the others. Until then the API computes the statistics of
+those hours from the samples, so no walk is missing from an answer.
 
 Not pulled: activity details and FIT files (GPS tracks), Move IQ, health snapshots, women's
 health, enhanced beat-to-beat intervals. Values outside plausible ranges (a heart rate of 0, an

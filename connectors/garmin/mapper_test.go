@@ -4,6 +4,9 @@ package garmin
 
 import (
 	"encoding/json"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +129,33 @@ func TestMapEpochs_DistanceFollowsTheActivity(t *testing.T) {
 		assert.Len(t, q[model.QTStepCountIntraday], 1, activity)
 		assert.Len(t, q, 3, "one distance, steps and energy: "+activity)
 	}
+}
+
+// The clean-up recipe of the guide deletes the rows this mapper no longer
+// writes, and no other: its pattern takes the same names as epochDistanceType.
+func TestEpochRecipeMatchesTheMapper(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/connectors/garmin.md")
+	require.NoError(t, err)
+	_, after, ok := strings.Cut(string(doc), "**Distance of rides in older epochs.**")
+	require.True(t, ok)
+	_, after, ok = strings.Cut(after, "external_id ~* '")
+	require.True(t, ok, "the recipe selects on external_id, which is clear")
+	pattern, _, ok := strings.Cut(after, "'\n  RETURNING")
+	require.True(t, ok)
+	// Adjacent SQL literals on separate lines are one string.
+	pattern = regexp.MustCompile(`'\s*\n\s*'`).ReplaceAllString(pattern, "")
+	re, err := regexp.Compile("(?i)" + pattern)
+	require.NoError(t, err)
+
+	names := []string{"", "GENERIC", "SEDENTARY", "WHEELCHAIR_PUSH_RUN", "wheelchair_push_walk", "SKATEBOARDING", "WATER_SKIING", "road_biking"}
+	for name := range activityTypes {
+		names = append(names, name)
+	}
+	for _, name := range names {
+		old := "epoch_1772359200_" + name + "_" + model.QTDistanceWalkRunIntday
+		assert.Equal(t, epochDistanceType(name) != model.QTDistanceWalkRunIntday, re.MatchString(old), name)
+	}
+	assert.False(t, re.MatchString("epoch_1772359200_CYCLING_"+model.QTStepCountIntraday))
 }
 
 func TestMapEpochs_ActivityTypeIsPartOfIdentity(t *testing.T) {
