@@ -224,6 +224,12 @@ Notes:
 - **Days.** A daily document covers the calendar day it names, from local midnight. Oura's own
   activity day starts at 4 am; the figures are Oura's, only the window is the calendar day.
 
+- **Sedentary time.** Oura classes each minute as non wear, rest, inactive, or low, medium or high
+  activity, and gives rest and time without the ring as figures of their own; its
+  [glossary](https://support.ouraring.com/hc/en-us/articles/5949130374547-Glossary) says that
+  inactive time does not include resting or sleep. So `sedentary_time` is time awake and still with
+  the ring on. Do not compare it with Polar's, which may hold sleep.
+
 ## Updates and deletes
 
 - **Daily documents** (activity, sleep score, readiness, SpO2, stress, VO2 max) change while the

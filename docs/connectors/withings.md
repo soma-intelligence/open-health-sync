@@ -120,6 +120,9 @@ new subscriptions carry on.
 | Workouts | workouts |
 | ECG | ECG recordings with the waveform when Withings returns one |
 
+Two Withings trackers worn on one day give two totals for it. Both are stored, each with its
+device, and the daily summary and `samples/stats` add them up for now.
+
 Withings measure codes the connector does not know are skipped with a warning in the log.
 Rate limits (HTTP 429) defer the connection's job until `Retry-After`.
 If Withings refuses the refresh token the connection becomes `needs_reauth` and the user must

@@ -33,14 +33,21 @@ rest, and they do not carry its category.
    Two more types, `light_activity_time` and `sedentary_time`, hold the provider's light class
    and its time without movement, in minutes, with no LOINC code. `sedentary_time` is time
    without movement, not time in a chair. They follow the same rules as the two above.
+
+   What `sedentary_time` leaves out depends on the provider, so Oura's and Polar's are not to be
+   compared. Oura's is its inactive time, without sleep, rest and time without the ring, which it
+   counts apart. Polar documents its figure as "the duration of the inactivity" and no more:
+   whether it holds sleep or time without the device is unconfirmed.
 2. Mappings:
 
-   | Provider | Source | `moderate_activity_time` | `vigorous_activity_time` |
-   |---|---|---|---|
-   | Oura | `daily_activity` | `medium_activity_time` (seconds) | `high_activity_time` (seconds) |
-   | Withings | `getactivity` | `moderate` (seconds) | `intense` (seconds) |
+   | Provider | Source | `light_activity_time` | `moderate_activity_time` | `vigorous_activity_time` | `sedentary_time` |
+   |---|---|---|---|---|---|
+   | Oura | `daily_activity` | `low_activity_time` (seconds) | `medium_activity_time` (seconds) | `high_activity_time` (seconds) | `sedentary_time` (seconds) |
+   | Withings | `getactivity` | `soft` (seconds) | `moderate` (seconds) | `intense` (seconds) | |
+   | Garmin | `dailies` | | `moderateIntensityDurationInSeconds` | `vigorousIntensityDurationInSeconds` | |
+   | Polar | daily activity | | | | `inactive_duration` (ISO 8601) |
 
-   Both samples cover the provider's local day, are keyed by the day (and the Withings device),
+   The samples cover the provider's local day, are keyed by the day (and the Withings device),
    and are replaceable like the other daily totals of these documents: a day re-sent with new
    minutes replaces the stored value. A zero is stored as zero; a figure the provider leaves
    out gives no sample. The metadata copies stay, so nothing a client reads today changes.

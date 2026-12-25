@@ -151,6 +151,11 @@ Notes on the mapping:
   Unknown stages are dropped.
 - **Sports** (*to confirm*): AccessLink does not publish the full list of sport names. Common ones
   are mapped; an unknown one becomes `other` with its Polar name in the metadata.
+- **Sedentary time** (*to confirm*): [AccessLink](https://www.polar.com/accesslink-api/) documents
+  `inactive_duration` as "the duration of the inactivity" and does not say whether sleep or time
+  without the device is in it. Its example has 18 h 23 min of inactivity beside 3 h 11 min of
+  activity, which would leave little room for a night. Do not compare `sedentary_time` with Oura's,
+  which leaves out both.
 
 ## Updates and deletions
 

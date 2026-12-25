@@ -224,8 +224,8 @@ next to `activity`.
 
 | Record | IG measure |
 |---|---|
-| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
-| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
+| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day (Oura, Withings, Garmin) or the interval (Health Connect) |
+| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day (Oura, Withings, Garmin) or the interval (Health Connect) |
 | workout | LOINC 55411-3 (exercise duration), with the activity (73985-4), mean heart rate (55425-3) and maximum heart rate (55426-1) as components |
 | daily summary | its `total_kcal` component is LOINC 41979-6 (calories burned in 24 hours), its `step_count` 41950-7 and its `resting_hr` 40443-4 |
 
@@ -234,7 +234,11 @@ These Observations pass the IG's activity measure profile
 does not claim it: the IG derives from US Core 3.1.1 and requires a US Core Patient (a name and
 a gender), which the [Patient](#patient) does not carry. The moderate and vigorous minutes are
 each provider's own classes (Oura's medium and high activity, Withings' moderate and intense,
-Health Connect's moderate and vigorous activity intensity), kept apart, not summed.
+Garmin's moderate and vigorous intensity durations, Health Connect's moderate and vigorous
+activity intensity), kept apart, not summed. The IG has no measure for `light_activity_time`
+(Oura, Withings) and `sedentary_time` (Oura, Polar): they are Observations of the `activity`
+category in `min`, without a LOINC code or the IG's category, and Oura's and Polar's sedentary
+time are not to be compared ([why](specs/physical-activity.md#scope)).
 
 ### Glucose from a CGM
 

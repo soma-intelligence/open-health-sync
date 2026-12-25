@@ -9,9 +9,11 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
-// mapActivity turns one getactivity day into step_count, distance, active
-// energy, moderate_activity_time and vigorous_activity_time samples. The day is the user's local day: it runs from local midnight
-// (in the zone Withings gave, else UTC) to one second before the next.
+// mapActivity turns one getactivity day into step_count, distance, active and
+// total energy, light_activity_time, moderate_activity_time and
+// vigorous_activity_time samples. The day is the user's local day: it runs from
+// local midnight (in the zone Withings gave, else UTC) to one second before the
+// next.
 //
 // A day's total is re-sent with a larger value while the day is open, so the
 // samples are Replaceable and their hash leaves the value out: the newest
@@ -93,7 +95,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 		{quantityType: model.QTStepCount, unit: "count", value: a.Steps},
 		{quantityType: model.QTDistanceWalkingRunning, unit: "m", value: a.Distance},
 		{quantityType: model.QTActiveEnergyBurned, unit: "kcal", value: a.Calories},
-		// Durations in seconds: the day's moderate and intense activity.
+		// Durations in seconds: the day's moderate, intense and soft activity.
 		{quantityType: model.QTModerateActivityTime, unit: "s", value: a.Moderate},
 		{quantityType: model.QTVigorousActivityTime, unit: "s", value: a.Intense},
 		{quantityType: model.QTLightActivityTime, unit: "s", value: a.Soft},
