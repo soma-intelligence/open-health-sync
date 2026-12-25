@@ -30,7 +30,11 @@ Two applications inside one provider are two sources as well. A watch and a slee
 score a night in Apple Health make two sessions, each with its own stages, and so do two
 applications of Health Connect. The merged view lists one of them, first the one a watch wrote. A time in
 bed the phone wrote counts as the watch's when it holds the stages of the watch, and as the sleep application's
-when it holds those.
+when it holds those. A time in bed that holds no sleep never stands in for a session that has some.
+
+A session is left out when it shares at least half of the shorter one with a better ranked session. A piece
+of a sleep application's night that sticks out of the watch's night, cut off by a gap of more than an hour, can
+therefore be listed beside it, with the minutes that both recorded.
 
 Every record carries `provider`, `source`, `device` and `ingested_at`, so you always know where a
 value came from. Two records of one metric match when they are close in time:

@@ -352,6 +352,10 @@ same way as a new one when its source has neither deep nor REM sleep in the 28 d
 `light_sleep_seconds` is 0 and its light phases are served as `asleep`. So are the light phases of a Fitbit or
 Health Connect night whose session has a total and no light, deep or REM sleep.
 
+The `id` of a sleep session is stable while its night is. HealthKit sends a night in pieces, and an Apple
+Health session can get another `id` when more of the night arrives: its stages then moved to another
+session. Read the night again by its dates rather than keep the `id` of a recent one.
+
 The `type` of `workouts` is the listed name of a sport: `american_football`, `archery`,
 `australian_football`, `badminton`, `barre`, `baseball`, `basketball`, `bowling`, `boxing`,
 `climbing`, `cooldown`, `core_training`, `cricket`, `cross_country_skiing`, `cross_training`,
@@ -485,7 +489,9 @@ Two records of one metric match when they are close in time, judged per kind of 
 
 Sources are ranked by their `source` (the vendor; the provider when unknown). Inside one source,
 a stream worn on the body (a watch) ranks before the others (a phone); a remaining tie goes to
-the provider name, so a sample seen twice is listed once. The order of sources is resolved per
+the provider name, so a sample seen twice is listed once. A sleep session that holds no sleep, such as
+the time in bed of a phone, ranks after every one that holds some, whatever the order of sources, and a
+sleep session that is left out covers no other one. The order of sources is resolved per
 metric, most specific first: the user's order for the metric, for its group (`activity`,
 `heart`, `recovery`, `body`, `sleep`, `workouts`), for every metric (`*`), then the built-in
 order of the group. A source missing from an order ranks after every listed one.

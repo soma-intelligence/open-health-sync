@@ -68,7 +68,8 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
    phone and a watch are not added together. Sleep stages that come without a session (Apple
    Health) are grouped by the application that wrote them, then by night: a time in bed takes the
    stages of one application, every other one gets a session of its own, and two applications
-   never share a session ([rules](connectors/apple-health.md#sleep)).
+   never share a session ([rules](connectors/apple-health.md#sleep)). The merged view lists a session
+   without sleep only where no session with sleep covers it.
 6. **Read.** The REST API and the MCP server read through one query layer that always filters on
    `tenant_id` and `user_id`.
 

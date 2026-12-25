@@ -63,8 +63,11 @@ release may change the API, the configuration or the database schema.
 - Sleep stages keep the application that wrote them. Two applications that score one night in Apple Health
   make two sessions, each with its source and time zone, and the merged view keeps the better ranked one:
   their minutes were added together before. The watch comes first, also when its stages are in a time in bed the
-  phone wrote. An export of the Health app and the iOS SDK store a night of the watch once. A Health Connect sleep or
-  workout names its application, so the merged view can tell two of them apart. New records only.
+  phone wrote. A time in bed that holds no sleep no longer hides the session that has the stages, for which `/sleep`
+  gave 0 hours, and a session that is left out no longer hides a third one. That holds for stored nights too; under
+  the vault, once a file of the night is read again, since migration `0068` adds the column `has_sleep` that says it
+  for a sealed row. An export of the Health app and the iOS SDK store a night of the watch once. A Health Connect sleep or
+  workout names its application, so the merged view can tell two of them apart. The application is kept for new records only.
 - A stored order of sources that names `health_connect` for `sleep` or `workouts` no longer matches the new Health Connect
   sleeps and workouts of an application the server knows: their source is that application (`samsung_health`, for
   instance). Add it to the order with `PUT /v1/users/{id}/source-priorities`.

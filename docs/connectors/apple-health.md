@@ -205,15 +205,24 @@ back together, whichever part is processed first:
 - A night with an in bed sample is that session: `bedtime_start` and `bedtime_end` are the time
   in bed. It takes the stages of one application: the one that wrote the in bed sample when it has
   stages that night, else a watch (a source name that holds "watch"), else the one with the most time
-  asleep. `stages_source` in its metadata says which. The first part processed decides: the choice is made
+  asleep. `stages_source` in its metadata says which. The first part processed can decide: the choice is made
   among the stages stored at that moment and holds for the stages that come later, so a time in bed can keep
   a sleep app's stages when the watch's arrive in a later part. The watch then has a session of its own, and the
-  merged view lists that one.
+  merged view lists that one. Without a watch, which of two apps comes first can decide whose figures the time in
+  bed has.
 - Two in bed samples of one night take the stages of the same application. Each stage goes to the one that
   contains it, or else to the nearest. When two cover the same hours, one of them holds the stages.
 - An in bed sample can lie outside the sleep, for instance an evening on the sofa. When its times would
   make the merged view add two applications together, it holds no stage and has no figures, and each
-  application has its own session.
+  application has its own session. A session without sleep is listed only when no session with sleep
+  covers it.
+- A piece of an app's night cut off by a gap of more than an hour, at the edge of the watch's night or in a gap of
+  it, shares too little with the watch's session to be left out: the merged view can list it beside it.
+- A stage that names no application goes to a time in bed only when no application gave its stages to it, else
+  to a session of its own.
+- An application that writes sleep around the clock has no nights: it gets sessions of several days. An upload
+  looks at three days before and after its own samples, not at the whole history.
+- A session can get another `id` when more of the night arrives. The same file read again changes nothing.
 - Every other application, and every application of a night with no in bed sample, gets one session
   from its first stage to its last, with `"synthesized": true`, `sourceName`, `sourceBundleId` and
   `timezone` in its metadata.
