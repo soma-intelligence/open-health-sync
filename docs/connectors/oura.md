@@ -98,7 +98,8 @@ creates the subscriptions (one per data type and event type, 21 in all) within a
 of the first Oura connection, looks at them every 12 hours and renews each one two weeks before
 it ends. Nothing is called before somebody connected Oura, and nothing when `OHS_PUBLIC_URL` is
 plain http, `localhost` or a private address. There is no key to set: the verification token
-Oura asks for is derived from your client secret.
+Oura asks for is derived from your client secret. After a change of the keys the subscriptions are
+checked within 12 hours; a restart checks them at once.
 
 - Subscriptions you made by hand for the same address are kept and renewed.
 - Subscriptions for another address are never touched. After a change of `OHS_PUBLIC_URL` the old
@@ -117,6 +118,8 @@ us what Oura answered.
 Set `OHS_OURA_SUBSCRIPTIONS=off` to stop the server from calling Oura about subscriptions, and
 to refuse the webhook routes unless you also set `OHS_OURA_VERIFICATION_TOKEN`. Then you create
 and renew the subscriptions yourself.
+`off` is a setting of the instance's own keys: it does not cover a tenant that uses its own Oura
+keys. That tenant's subscriptions are kept as above unless its keys set `SUBSCRIPTIONS` to `off` too.
 `OHS_OURA_VERIFICATION_TOKEN` is optional in the automatic way (it replaces the derived token,
 for subscriptions you created by hand) and needed with `off`.
 

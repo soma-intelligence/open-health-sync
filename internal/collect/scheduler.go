@@ -179,7 +179,7 @@ func NewScheduler(d Deps, cfg SchedulerConfig) *Scheduler {
 	}
 	q := queue.NewPull(d.Pool)
 	q.Limits = queue.PullLimits{PerProvider: max(cfg.PerProvider, 0), BackfillPerProvider: max(cfg.BackfillPerProvider, 0)}
-	return &Scheduler{d: d, q: q, cfg: cfg}
+	return &Scheduler{d: d, q: q, cfg: cfg, appSubs: appSubsState{target: appSubsTargetBudget, pass: appSubsBudget}}
 }
 
 // Run schedules and pulls until ctx is cancelled, then waits for the pulls
@@ -274,8 +274,10 @@ func (s *Scheduler) appSubsLoop(ctx context.Context) {
 	t := time.NewTicker(s.cfg.Tick)
 	defer t.Stop()
 	for {
-		// MaintainAppSubscriptions logs its own failures.
-		_, _ = s.MaintainAppSubscriptions(ctx)
+		// What a provider answered is logged by the pass itself.
+		if _, _, err := s.maintainAppSubs(ctx); err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "collect: maintain application subscriptions", "error", safeErr(err))
+		}
 		select {
 		case <-ctx.Done():
 			return

@@ -159,7 +159,12 @@ func (c *Connector) appCall(ctx context.Context, method, path string, in, out an
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpc.Do(req)
+	// Go sends the headers of a request on to the host a redirect names, and
+	// the client secret is one of them: a redirect is an answer like any
+	// other status outside 2xx.
+	hc := *c.httpc
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := hc.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

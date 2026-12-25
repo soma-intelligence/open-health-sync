@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,4 +110,22 @@ func TestAppSubscriptionErrors(t *testing.T) {
 	_, err = f.connector().ListAppSubscriptions(context.Background())
 	require.ErrorContains(t, err, "403")
 	assert.NotContains(t, err.Error(), "test-client-secret")
+}
+
+// The client secret is a header of these calls, and Go sends such a header on
+// to the host a redirect names: a redirect is an error, never followed.
+func TestAppSubscriptionsRefuseRedirects(t *testing.T) {
+	var reached atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	defer other.Close()
+	f := newFakeOura(t)
+	f.Intercept = func(*http.Request) *ourafake.Fault {
+		return &ourafake.Fault{Status: http.StatusTemporaryRedirect, Header: http.Header{"Location": {other.URL}}}
+	}
+	c := f.connector()
+	_, err := c.ListAppSubscriptions(context.Background())
+	require.ErrorContains(t, err, "HTTP 307")
+	require.ErrorContains(t, c.CreateAppSubscription(context.Background(), "sleep.delete", testCallback), "HTTP 307")
+	require.ErrorContains(t, c.RenewAppSubscription(context.Background(), "s-1"), "HTTP 307")
+	assert.Zero(t, reached.Load(), "the other host saw no call")
 }

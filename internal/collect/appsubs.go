@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,9 @@ const (
 	appSubsEvery = 12 * time.Hour
 	// appSubsRenewBefore is how long before it ends a subscription is renewed.
 	appSubsRenewBefore = 14 * 24 * time.Hour
+	// appSubsTargetBudget bounds the provider calls for one set of keys, so
+	// that one that hangs leaves time for the others.
+	appSubsTargetBudget = 2 * time.Minute
 	// appSubsBudget bounds the provider calls of one pass.
 	appSubsBudget = 5 * time.Minute
 )
@@ -55,6 +59,9 @@ type appSubsDue struct {
 type appSubsState struct {
 	mu  sync.Mutex
 	due map[appSubsKey]appSubsDue
+	// target and pass bound the provider calls (appSubsTargetBudget,
+	// appSubsBudget; shorter in tests).
+	target, pass time.Duration
 }
 
 // appTarget is one set of keys with application subscriptions to keep.
@@ -122,59 +129,85 @@ func (s *Scheduler) appTargets(ctx context.Context) ([]appTarget, error) {
 // renewed. A set of keys is looked at every appSubsEvery, sooner after a failure.
 // The collect role runs it in its own loop; tests call it directly.
 func (s *Scheduler) MaintainAppSubscriptions(ctx context.Context) (int, error) {
+	n, failed, err := s.maintainAppSubs(ctx)
+	return n, errors.Join(failed, err)
+}
+
+// maintainAppSubs is MaintainAppSubscriptions with its two kinds of failure
+// apart: failed is what the providers answered, logged here once per set of
+// keys, and err is what kept the pass from running, for the caller to log.
+func (s *Scheduler) maintainAppSubs(ctx context.Context) (n int, failed, err error) {
 	// A provider cannot call back an address that is not public https.
 	if !publicHTTPS(s.d.PublicURL) {
-		return 0, nil
+		return 0, nil, nil
 	}
 	targets, err := s.appTargets(ctx)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	now := s.d.now()
-	s.appSubs.mu.Lock()
-	var due []appTarget
-	for _, t := range targets {
-		if d, ok := s.appSubs.due[t.key]; !ok || !d.at.After(now) {
-			due = append(due, t)
-		}
-	}
-	s.appSubs.mu.Unlock()
+	due := s.dueAppTargets(targets)
 	if len(due) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, appSubsBudget)
+	pctx, cancel := context.WithTimeout(ctx, s.appSubs.pass)
 	defer cancel()
 	// The transaction stays open for the provider calls: its lock keeps a
 	// second instance from creating the same subscription.
-	tx, err := s.d.Pool.Begin(ctx)
+	tx, err := s.d.Pool.Begin(pctx)
 	if err != nil {
-		return 0, fmt.Errorf("begin: %w", err)
+		return 0, nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var locked bool
-	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, appSubsLock).Scan(&locked); err != nil {
-		return 0, fmt.Errorf("app subscriptions lock: %w", err)
+	if err := tx.QueryRow(pctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, appSubsLock).Scan(&locked); err != nil {
+		return 0, nil, fmt.Errorf("app subscriptions lock: %w", err)
 	}
 	if !locked {
-		return 0, nil // another instance is at it; look again on the next tick
+		return 0, nil, nil // another instance is at it; look again on the next tick
 	}
 
-	total := 0
 	var errs []error
 	for _, t := range due {
-		n, err := s.maintainTarget(ctx, t, s.d.now())
-		total += n
-		s.noteAppSubs(t.key, err)
-		if n > 0 {
-			slog.InfoContext(ctx, "collect: application subscriptions changed", "provider", t.key.slug, "count", n)
+		if pctx.Err() != nil {
+			break // out of time: the sets of keys not tried stay due
+		}
+		tctx, cancel := context.WithTimeout(pctx, s.appSubs.target)
+		changed, err := s.maintainTarget(tctx, t, s.d.now())
+		cancel()
+		n += changed
+		if changed > 0 {
+			slog.InfoContext(ctx, "collect: application subscriptions changed", "provider", t.key.slug, "count", changed)
 		}
 		if err != nil {
-			slog.WarnContext(ctx, "collect: application subscriptions", "provider", t.key.slug, "error", safeErr(err))
 			errs = append(errs, fmt.Errorf("%s: %w", t.key.slug, err))
+			if ctx.Err() != nil {
+				break // the process stops: no failure of the provider
+			}
+			slog.WarnContext(ctx, "collect: application subscriptions", "provider", t.key.slug, "error", safeErr(err))
+		}
+		s.noteAppSubs(t.key, err)
+	}
+	return n, errors.Join(errs...), nil
+}
+
+// dueAppTargets returns the targets to look at now, the one that waited
+// longest first, so that sets of keys that hang never keep the others out of
+// a pass for good.
+func (s *Scheduler) dueAppTargets(targets []appTarget) []appTarget {
+	now := s.d.now()
+	s.appSubs.mu.Lock()
+	defer s.appSubs.mu.Unlock()
+	var due []appTarget
+	for _, t := range targets {
+		if !s.appSubs.due[t.key].at.After(now) {
+			due = append(due, t)
 		}
 	}
-	return total, errors.Join(errs...)
+	slices.SortStableFunc(due, func(a, b appTarget) int {
+		return s.appSubs.due[a.key].at.Compare(s.appSubs.due[b.key].at)
+	})
+	return due
 }
 
 // noteAppSubs sets when a set of keys is looked at next.
@@ -201,7 +234,7 @@ func (s *Scheduler) noteAppSubs(k appSubsKey, err error) {
 // renews what is missing or about to end. Only entries that name this
 // server's callback address are looked at, so those of another server are
 // never touched. An error on one topic does not stop the others; a rate limit
-// stops the target.
+// or the end of ctx stops the target.
 func (s *Scheduler) maintainTarget(ctx context.Context, t appTarget, now time.Time) (int, error) {
 	callback := s.d.InboundURL(t.key.slug)
 	list, err := t.subs.ListAppSubscriptions(ctx)
@@ -221,6 +254,11 @@ func (s *Scheduler) maintainTarget(ctx context.Context, t appTarget, now time.Ti
 	n := 0
 	var errs []error
 	for _, topic := range t.subs.AppTopics() {
+		if ctx.Err() != nil {
+			// Out of time: the topics left are for the next pass.
+			errs = append(errs, ctx.Err())
+			break
+		}
 		var err error
 		cur, ok := best[topic]
 		switch {
