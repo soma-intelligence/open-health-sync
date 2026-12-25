@@ -587,6 +587,35 @@ func TestRestateBacksOff(t *testing.T) {
 	assert.Equal(t, "0", e.asStored(`SELECT cardinality(set_aside)::text FROM ohs_sync.restates WHERE user_id = $1`, e.user))
 }
 
+// A user the first pass has not reached yet does not wait for their place in it when they ask, and is then no
+// longer due. Asking again gives them the turn of the list too, no more.
+func TestRestateServesARequestBeforeTheFirstTurn(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		t.Run(fmt.Sprintf("again %t", again), func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			second, asks := e.newUser(e.tenant), e.newUser(e.tenant)
+			var seen []uuid.UUID
+			steps := []restateStep{{"one", func(_ context.Context, _ pgx.Tx, sc scope, _ string) (string, error) {
+				seen = append(seen, sc.user)
+				if again || len(seen) == 1 {
+					return "", restate.Request(ctx, e.pool, e.tenant, asks)
+				}
+				return "", nil
+			}}}
+			r := e.restater()
+			r.page = 1
+			_, err := r.pass(ctx, steps)
+			require.NoError(t, err)
+			want := []uuid.UUID{e.user, asks, second}
+			if again {
+				want = append(want, asks)
+			}
+			assert.Equal(t, want, seen)
+		})
+	}
+}
+
 // A user who only asked for a pass does not wait for the end of a first pass over
 // everyone: their turn comes before the next page. One who asks again and again gets
 // one such turn, and the one of the list of everyone, so the pass ends.

@@ -165,12 +165,12 @@ func (r *Restater) pass(ctx context.Context, steps []restateStep) (int, error) {
 		return p.rest(ctx)
 	}
 	// A first pass over everyone can last for days: before each page of it come
-	// those who only asked for a new one, also when their turn in it is over. A user
+	// those who asked for a pass, their turn in it over or still to come. A user
 	// has two turns at most, one in the pages and one for asking, so the pass ends.
 	// A page goes on after the last user of the one before, so users who fail never
 	// keep the others from their turn.
 	for {
-		asked, err := r.list(ctx, restateAsked, restateRules, barred)
+		asked, err := r.list(ctx, restateAsked, barred)
 		if err != nil {
 			return users, err
 		}
@@ -248,7 +248,7 @@ type restateUser struct {
 }
 
 // The users to visit: restateDue lists those after one ($2, $3), restateAsked
-// those who are up to date but for a request, without some ($2). The latest request
+// those who asked for a pass, without some ($1). The latest request
 // comes first: one for everyone (restate.RequestAll) must not hold up the user who
 // changes something after it, and restateDue reaches the others in order. They are
 // the queries over all users, and read no health table.
@@ -258,8 +258,8 @@ const (
 	WHERE u.status = 'active' AND (r.retry_at IS NULL OR r.retry_at <= clock_timestamp())`
 	restateDue = restateFrom + ` AND (r.user_id IS NULL OR r.rules < $1 OR r.requested_at IS NOT NULL)
 	  AND (u.created_at, u.id) > ($2, $3) ORDER BY u.created_at, u.id LIMIT $4`
-	restateAsked = restateFrom + ` AND r.requested_at IS NOT NULL AND r.rules = $1 AND u.id <> ALL($2::uuid[])
-	ORDER BY r.requested_at DESC, u.id LIMIT $3`
+	restateAsked = restateFrom + ` AND r.requested_at IS NOT NULL AND u.id <> ALL($1::uuid[])
+	ORDER BY r.requested_at DESC, u.id LIMIT $2`
 )
 
 // list runs restateDue or restateAsked for one page.
