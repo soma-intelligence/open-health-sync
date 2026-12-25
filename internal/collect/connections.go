@@ -338,7 +338,8 @@ func parkPending(ctx context.Context, q execer, tenantID, userID uuid.UUID, prov
 // markNeedsReauth flags an active connection needs_reauth, broken for reason
 // (BrokenNeedsReauth or BrokenMissingScope), and parks its pending pull jobs.
 // The scheduler only pulls active connections, so nothing more is enqueued
-// until the user connects again.
+// until the user connects again, or, for BrokenMissingScope, until the
+// provider says the permission is back (applyGrants).
 func markNeedsReauth(ctx context.Context, q execer, tenantID, userID uuid.UUID, provider, reason string, now time.Time) error {
 	tag, err := q.Exec(ctx, `
 		UPDATE ohs_sync.connections SET status = 'needs_reauth', updated_at = now()

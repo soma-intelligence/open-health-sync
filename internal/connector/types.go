@@ -76,12 +76,30 @@ type Connection struct {
 // holds, Map stays pure, and a redelivered notification (same bytes) is stored
 // once. Each line is one JSON object without a newline. From and To are
 // ignored.
+//
+// With Grant set, the event says something about the grant itself and carries
+// no data: only ProviderUserID is read, the other fields are ignored. The core
+// marks every live connection of ProviderUserID accordingly, whatever its
+// status is, and announces it with the usual webhooks.
 type InboundEvent struct {
 	ProviderUserID string
 	DataType       string
 	From, To       time.Time
 	Lines          [][]byte
+	Grant          GrantChange
 }
+
+// GrantChange is what a notification says about the grant itself.
+type GrantChange string
+
+const (
+	// GrantRevoked: the user ended the grant at the provider.
+	GrantRevoked GrantChange = "revoked"
+	// GrantPaused: the grant lives, but gives access to no data any more.
+	GrantPaused GrantChange = "paused"
+	// GrantResumed: the grant gives access to data (again).
+	GrantResumed GrantChange = "resumed"
+)
 
 // UploadMeta describes one uploaded device part.
 type UploadMeta struct {

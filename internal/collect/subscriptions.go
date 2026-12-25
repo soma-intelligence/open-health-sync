@@ -483,7 +483,8 @@ func (d Deps) revokeLocked(ctx, pctx context.Context, tx pgx.Tx, c connRow) erro
 
 // grantShared reports whether another live connection uses the provider account
 // of (tenantID, userID): same provider, same provider user id, made with the same
-// keys (keys nil for the instance's), its user not being deleted. It takes a lock
+// keys (keys nil for the instance's), its user not being deleted. A connection
+// paused for a missing permission still holds a live grant, so it counts. It takes a lock
 // on that account until tx ends, so of two people who disconnect at the same time
 // the second sees what the first did. It looks across tenants on purpose and
 // returns nothing about the other connection.
@@ -506,7 +507,9 @@ func grantShared(ctx context.Context, tx pgx.Tx, provider, providerUserID string
 	err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM ohs_sync.connections c
 		JOIN ohs_core.end_users u ON u.tenant_id = c.tenant_id AND u.id = c.user_id AND u.status = 'active'
-		WHERE c.provider = $1 AND c.provider_user_id = $3 AND c.status = 'active'
+		WHERE c.provider = $1 AND c.provider_user_id = $3
+		  AND (c.status = 'active' OR (c.status = 'needs_reauth'
+		       AND c.broken_reason = 'missing_scope' AND c.access_token_enc IS NOT NULL))
 		  AND c.tenant_keys_id IS NOT DISTINCT FROM $2::uuid
 		  AND (c.tenant_id, c.user_id) <> ($4::uuid, $5::uuid))`,
 		provider, keys, providerUserID, tenantID, userID).Scan(&shared)
