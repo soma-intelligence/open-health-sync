@@ -82,8 +82,9 @@ func quantitySampleRow(sc scope, s model.QuantitySample) []any {
 // quantityShape is the write form of quantity_samples (vaultrows.go).
 var quantityShape = newShape(tQuantity, quantitySampleColumns, quantityPromoted, deriveQuantity)
 
-// quantityFigures are the columns a Replaceable quantity sample replaces.
-var quantityFigures = []string{"value", "unit"}
+// quantityFigures are the columns a Replaceable quantity sample replaces. The end
+// is one: which records of another source it hides in a day depends on it.
+var quantityFigures = []string{"value", "unit", "end_date"}
 
 // quantityFollowMetadata are the promoted columns read from metadata, which a
 // clear update replaces with it.
@@ -535,8 +536,9 @@ const quantityFiled = `SELECT k.i, q.provider, q.end_date, q.tz FROM ohs_data.qu
 	  ON q.quantity_type = k.kind AND q.start_date = k.at AND q.content_hash = k.hash
 	WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.start_date BETWEEN $7 AND $8`
 
-// staleRefiled notes the day a stored sample leaves when a Replaceable copy with
-// the same start names another zone: the new value can take the new zone with it.
+// staleRefiled notes the days a stored sample was on when a Replaceable copy with
+// the same start names another zone or ends elsewhere: the new copy takes the zone
+// and the end with it, and no longer hides what it hid there.
 func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) error {
 	var idx []int32
 	var types, hashes []string
@@ -570,7 +572,8 @@ func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.Quan
 	}
 	for _, f := range found {
 		s := samples[f.I]
-		if !localDate(s.StartDate, zoneMetadata(f.Zone)).Equal(dateOnly(s.StartDate.In(sc.location(s.Metadata)))) {
+		moved := !s.EndDate.IsZero() && (f.End == nil || f.End.UnixMicro() != s.EndDate.UnixMicro())
+		if moved || !localDate(s.StartDate, zoneMetadata(f.Zone)).Equal(dateOnly(s.StartDate.In(sc.location(s.Metadata)))) {
 			goneDays(sc.stale, f.Provider, s.StartDate, f.End, f.Zone)
 		}
 	}
