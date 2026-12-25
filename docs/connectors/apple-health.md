@@ -230,7 +230,9 @@ back together, whichever part is processed first:
   them, and its files read again add nothing to it. The [recipe](#rebuild-stored-nights) below
   rebuilds it. The stages that follow go to it too when one application alone brings them and none overlaps
   a stage it holds (`stages_added` in its metadata names it), so the night of the upgrade is not cut in
-  two. Otherwise they go to a session of their application.
+  two. Otherwise they go to a session of their application. Such a night can then be counted twice in the merged
+  view: the old session and the new one are both listed when they share less than half of the shorter one. The
+  same recipe cures it.
 - The figures are sums of the stages: `deep_sleep_seconds`, `rem_sleep_seconds`,
   `light_sleep_seconds` (core sleep) and `awake_seconds`. Sleep without a stage (`asleep_unspecified`)
   is the phase `asleep`: it counts in `total_sleep_seconds` and in no stage figure. `total_sleep_seconds`
