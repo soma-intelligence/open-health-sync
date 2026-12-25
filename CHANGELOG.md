@@ -30,6 +30,8 @@ release may change the API, the configuration or the database schema.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.
 - Disconnecting or erasing a user no longer cuts another user linked to the same provider account.
+- Garmin epochs of a ride, a swim and other sports no longer count as walking and running distance. Rows stored
+  before stay; [the recipe](docs/connectors/garmin.md#data-produced) removes them.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
   anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
 

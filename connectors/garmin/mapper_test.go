@@ -97,6 +97,37 @@ func TestMapDaily_HashIgnoresValueAndDependsOnDate(t *testing.T) {
 	assert.NotEqual(t, a.DailySummaries[0].ContentHash, c.DailySummaries[0].ContentHash)
 }
 
+func TestMapEpochs_DistanceFollowsTheActivity(t *testing.T) {
+	for activity, want := range map[string]string{
+		"WALKING":                 model.QTDistanceWalkRunIntday,
+		"RUNNING":                 model.QTDistanceWalkRunIntday,
+		"SEDENTARY":               model.QTDistanceWalkRunIntday,
+		"GENERIC":                 model.QTDistanceWalkRunIntday,
+		"":                        model.QTDistanceWalkRunIntday,
+		"CYCLING":                 "distance_cycling",
+		"road_biking":             "distance_cycling",
+		"HAND_CYCLING":            "distance_cycling",
+		"LAP_SWIMMING":            "distance_swimming",
+		"OPEN_WATER_SWIMMING":     "distance_swimming",
+		"WHEELCHAIR_PUSH_RUN":     "distance_wheelchair",
+		"RESORT_SKIING":           "distance_downhill_snow_sports",
+		"RESORT_SNOWBOARDING":     "distance_downhill_snow_sports",
+		"CROSS_COUNTRY_SKIING_WS": "distance_cross_country_skiing",
+		"ROWING":                  "distance_rowing",
+		"KAYAKING":                "distance_paddle_sports",
+		"INLINE_SKATING":          "distance_skating_sports",
+	} {
+		line := `{"userId":"u","summaryId":"s","activityType":"` + activity + `","startTimeInSeconds":1772359200,` +
+			`"durationInSeconds":900,"steps":3,"distanceInMeters":5200,"activeKilocalories":90}`
+		q := byType(mapLine(t, DataTypeEpochs, []byte(line)))
+		require.Len(t, q[want], 1, activity)
+		assert.Equal(t, 5200.0, q[want][0].Value, activity)
+		assert.Equal(t, "m", q[want][0].Unit, activity)
+		assert.Len(t, q[model.QTStepCountIntraday], 1, activity)
+		assert.Len(t, q, 3, "one distance, steps and energy: "+activity)
+	}
+}
+
 func TestMapEpochs_ActivityTypeIsPartOfIdentity(t *testing.T) {
 	items := garminfake.Summaries(DataTypeEpochs)
 	a := byType(mapLine(t, DataTypeEpochs, items[0]))

@@ -304,7 +304,7 @@ specification). Garmin times are Unix seconds plus an offset to local time
 | Garmin summary (raw data type) | Canonical records |
 |---|---|
 | Dailies (`dailies`) | `DailySummary` (`StepCount`, `DistanceM`, `ActiveKcal`, `TotalKcal` = active + BMR, `FloorsClimbed`, `RestingHR`); samples `step_count`, `distance_walking_running` (m), `active_energy_burned` (kcal), `basal_energy_burned` (kcal), `flights_climbed`, `resting_heart_rate` (bpm), all replaced while the day is open; `timeOffsetHeartRateSamples` as `heart_rate` (bpm). The day's average and maximum stress level are not kept in these records: the stress readings are the `garmin_stress_level` samples, and the raw line keeps the day's figures |
-| Epochs (`epochs`) | `step_count_intraday`, `distance_walking_running_intraday` (m), `active_energy_burned_intraday` (kcal) per 15 minute slice. Garmin sends one epoch per activity type of a slice; each is its own sample |
+| Epochs (`epochs`) | `step_count_intraday`, a distance in m, `active_energy_burned_intraday` (kcal) per 15 minute slice. The distance is `distance_walking_running_intraday` for walking, running and the unknown, and the type of its own activity for a ride (`distance_cycling`), a swim (`distance_swimming`), a wheelchair, skiing and snowboarding, rowing, paddling and skating. Garmin sends one epoch per activity type of a slice; each is its own sample |
 | Sleeps (`sleeps`) | `SleepSession` (deep, light, REM, awake seconds; total = deep + light + REM; `overallSleepScore.value` as score; averages of the night's SpO2 and respiration) and `SleepPhase` rows from `sleepLevelsMap` (`deep`, `light`, `rem`, `awake`) |
 | Activities (`activities`) | `Workout` (duration, distance, active kcal, average and max heart rate, average speed, elevation gain), keyed by `activityId`, with `deviceName` as the device (`Garmin forerunner955`). `activityType` goes through a mapping table (`RUNNING` → `running`, `LAP_SWIMMING` → `swimming`, ...); an unknown type is `other`, with Garmin's name in metadata |
 | Body compositions (`bodyComps`) | `body_mass`, `muscle_mass`, `bone_mass` (grams divided by 1000, stored in kg), `body_fat_percentage` (percent), `body_mass_index` (kg/m2). Body water arrives as a percent while `water_mass` is stored in kg: kept in metadata only |
@@ -366,6 +366,35 @@ The `INSERT` is the re-process query of the recipe with `o.provider = 'garmin'` 
 `dailies` lines in the raw files hold every figure of the day, so the rows come back
 without the two keys once the workers have run the jobs. The day's minimum, average and
 maximum heart rate stay in the metadata, as for other connectors.
+
+**Distance of rides in older epochs.** Before this release the distance of every epoch was stored as
+`distance_walking_running_intraday`, whatever the activity. Rows stored before stay as they were,
+because the type is part of a record's identity: mapping an epoch again adds the row with the right
+type and leaves the wrong one. To drop the wrong rows, delete them and
+[re-process](../self-hosting.md#operating-notes) the Garmin raw files. This deletes data: run it
+for one user at a time, with the two ids filled in, after the same check as above that their Garmin
+raw files are still stored (the count must not be 0). Compressed samples need the same `SET LOCAL`
+line. The `DELETE` only removes rows that are wrong, so days whose raw file is gone lose nothing
+that was right. Backcountry skiing is stored as `snow_sports` and keeps its walking and running
+type, so the recipe leaves it out.
+
+```sql
+BEGIN;
+SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
+DELETE FROM ohs_data.quantity_samples
+WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>'
+  AND quantity_type = 'distance_walking_running_intraday' AND external_id LIKE 'epoch\_%'
+  AND upper(metadata->>'activity_type')
+      ~ '(CYCL|BIKING|BMX|E_BIKE|VIRTUAL_RIDE|SWIM|WHEELCHAIR|SKIING|SNOWBOARD|SKAT|ROWING|PADDLE|KAYAK|RAFTING)'
+  AND upper(metadata->>'activity_type') !~ '^BACKCOUNTRY';
+INSERT INTO ohs_sync.etl_jobs (tenant_id, user_id, provider, key, tier)
+SELECT o.tenant_id, o.user_id, o.provider, o.key, 'standard'
+FROM ohs_sync.raw_objects o
+WHERE o.provider = 'garmin' AND o.tenant_id = '<tenant id>' AND o.user_id = '<user id>'
+  AND NOT EXISTS (SELECT 1 FROM ohs_sync.etl_jobs j
+                  WHERE j.key = o.key AND j.status IN ('pending', 'running'));
+COMMIT;
+```
 
 Not pulled: activity details and FIT files (GPS tracks), Move IQ, health snapshots, women's
 health, enhanced beat-to-beat intervals. Values outside plausible ranges (a heart rate of 0, an
