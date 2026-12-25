@@ -242,6 +242,9 @@ Notes on the mapping:
   taken for a fraction and scaled to percent (the API documents 0 to 100).
 - **HRV is RMSSD**, stored as `hrv_rmssd`, except on Apple Health points (below), with
   `hrv_method` in metadata either way.
+- **HRV in `/daily`.** `hrv_avg_ms` is the average of `daily-heart-rate-variability`. A day without
+  one takes the mean of its `heart-rate-variability` points, but not of those within three hours of the
+  day before or after when that one has its average.
 - **Tracker and phone.** Google gives no device id. Two devices that report the same minute are told apart
   by what the point says of them (`device_manufacturer`, `device_name`, `device_form_factor` and
   `application` in metadata), and the day counts that minute once.

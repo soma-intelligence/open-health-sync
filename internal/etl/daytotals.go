@@ -52,7 +52,8 @@ type dayTotals struct {
 	// zone is the zone of the first record a day counts.
 	zone map[dayKey]*time.Location
 	// near holds the days that were not asked for and have a record that one of
-	// another source, dated on a day that was, overlaps.
+	// another source, dated on a day that was, overlaps, or that belongs to a figure
+	// of such a day (derivedFigures).
 	near map[dayKey]*time.Location
 }
 

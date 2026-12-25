@@ -62,7 +62,8 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
    distance and flights are derived per user, provider and local day when the provider sent no
    daily summary of its own; steps, energy and distance a provider sends by the interval only are added up
    the same way, and never on top of a total of the day. The resting heart rate and the HRV (RMSSD) of a day
-   are the mean of the records of the provider's best ranked source, dated by the day they end on; a daily
+   are the mean of the records of the provider's best ranked source, dated by the day they end on; for HRV, a
+   record of three hours or more counts alone and takes the shorter ones within three hours of it; a daily
    summary of the provider that lacks one of them gets a derived row with that figure alone. The local day comes from the sample's `timezone` metadata, else from the
    user's time zone, else it is the UTC day. A figure the provider sends with a date and no time
    zone (`DateOnly`) is moved to that date in the user's zone, from local midnight. The day sent

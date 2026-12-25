@@ -52,8 +52,13 @@ func TestMap_Day(t *testing.T) {
 	require.True(t, hr[0].Replaceable)
 
 	hrv := got[model.QTHRVRMSSD]
-	require.Len(t, hrv, 2)
+	require.Len(t, hrv, 3)
 	require.Equal(t, "ms", hrv[0].Unit)
+	require.Equal(t, 50.0, hrv[2].Value, "Ultrahuman's own figure of the night, as the session has it")
+	require.Equal(t, "2026-03-09_hrv_rmssd", hrv[2].ExternalID)
+	require.Equal(t, utc("2026-03-08T23:00:00Z"), hrv[2].StartDate)
+	require.Equal(t, utc("2026-03-09T23:00:00Z"), hrv[2].EndDate)
+	require.True(t, hrv[2].Replaceable)
 	require.Empty(t, got[model.QTHRVSDNN], "Ultrahuman HRV is RMSSD, never SDNN")
 
 	temp := got[model.QTSkinTemperature]

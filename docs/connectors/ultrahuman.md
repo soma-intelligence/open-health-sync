@@ -135,6 +135,7 @@ third-party integrations, not by Ultrahuman)**.
 | `steps` `values` | `step_count_intraday` samples | count | per-reading counts, zeros skipped; whether they are increments per interval is **(to confirm)** |
 | `steps` `total` | `step_count`, one per local day | count | replaced while the day is still running |
 | `sleep_rhr` `value`, else `night_rhr` `avg` | `resting_heart_rate`, one per local day | bpm | |
+| `avg_sleep_hrv` `value` | `hrv_rmssd`, one per local day | ms | also the HRV of the sleep session; it fills `hrv_avg_ms` of `/daily`, not the `hrv` readings |
 | `temperature_deviation` `value` | `body_temperature_deviation`, one per local day | celsius | deviation from the user's baseline |
 | `vo2_max` `value` | `vo2_max`, one per local day | mL/kg/min | |
 | `recovery_index` `value` | `ultrahuman_recovery_index`, one per local day | score | Ultrahuman's own recovery figure, 0 to 100 |

@@ -357,6 +357,13 @@ func TestDerivedDaysDoNotDependOnArrival(t *testing.T) {
 					Value: float64(400+rnd.IntN(400)) / 10, Unit: "bpm", StartDate: at, EndDate: at.Add(time.Duration(minutes[rnd.IntN(len(minutes))]) * time.Minute),
 					SourceName: sources[rnd.IntN(len(sources))], Metadata: md, ContentHash: id, ExternalID: id})
 			}
+			for i := range 30 { // windows of HRV, of one source more often than not, beside the nights above
+				at := first.Add(time.Duration(rnd.IntN(7*24*12)) * 5 * time.Minute)
+				id := fmt.Sprintf("w%d-%d", round, i)
+				recs = append(recs, model.QuantitySample{Provider: "dev", QuantityType: model.QTHRVRMSSD, Value: float64(400+rnd.IntN(400)) / 10, Unit: "ms",
+					StartDate: at, EndDate: at.Add(time.Duration(rnd.IntN(2)*5) * time.Minute), SourceName: sources[rnd.IntN(5)/2],
+					Metadata: map[string]any{MetadataTimezone: zones[rnd.IntN(5)]}, ContentHash: id, ExternalID: id})
+			}
 			for order := range 2 {
 				user := e.newUser(e.tenant)
 				rnd.Shuffle(len(recs), func(i, j int) { recs[i], recs[j] = recs[j], recs[i] })

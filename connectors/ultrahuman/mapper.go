@@ -164,6 +164,10 @@ func mapMetricsDay(fields map[string]any, userID string) (*model.MapResult, erro
 
 	var avgSleepHRV seriesObject
 	_ = decodeObject(objects, typeAvgSleepHRV, &avgSleepHRV)
+	// The day takes its HRV from this one, not from the readings.
+	if v := avgSleepHRV.Value; v.Set && v.V > 0 {
+		res.QuantitySamples = append(res.QuantitySamples, d.daily(model.QTHRVRMSSD, "ms", v.V))
+	}
 	var so sleepObject
 	if decodeObject(objects, typeSleep, &so) {
 		d.sleep(res, so, rhr, avgSleepHRV.Value)

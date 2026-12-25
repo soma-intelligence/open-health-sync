@@ -136,7 +136,11 @@ func TestMapNapAndProcessingNight(t *testing.T) {
 	assert.NotEqual(t, nap.ContentHash, night.ContentHash)
 
 	q := byType(res)
-	assert.Len(t, q[model.QTHRVRMSSD], 2, `"None" readings dropped, no nightly sample next to readings`)
+	hrv := q[model.QTHRVRMSSD]
+	require.Len(t, hrv, 3, `"None" readings dropped, the nightly sample next to the readings`)
+	assert.Equal(t, 45.0, hrv[2].Value)
+	assert.Equal(t, night.BedtimeStart, hrv[2].StartDate)
+	assert.Equal(t, night.BedtimeEnd, hrv[2].EndDate)
 	assert.Empty(t, q[model.QTHeartRate], "a reading without a usable time is dropped")
 }
 

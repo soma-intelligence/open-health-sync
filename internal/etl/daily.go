@@ -229,6 +229,15 @@ func (r removedSample) addDays(days map[dayKey]*time.Location, provider string) 
 	}
 	loc := sampleLocation(zoneMetadata(r.Timezone))
 	addDay(days, dayKey{provider: provider, day: meanDate(r.StartDate, end, named, loc)}, loc)
+	if !isDayFigure(r.QuantityType, r.StartDate, end) {
+		return
+	}
+	// The shorter records it took are free: each has a date in its own zone.
+	from, until := figureReach(r.StartDate, end)
+	last := dateOnly(until.Add(figureSpan + zoneAhead).UTC())
+	for day := dateOnly(from.Add(-zoneBehind).UTC()); !day.After(last); day = day.AddDate(0, 0, 1) {
+		addDay(days, dayKey{provider: provider, day: day}, loc)
+	}
 }
 
 // goneDays adds to days those an additive sample that is no longer stored under
@@ -381,7 +390,7 @@ func sortedDays(days map[dayKey]*time.Location) []dayKey {
 // just wrote). A day with a provider summary of its own gets a derived row for the
 // heart figures that summary lacks, and nothing else. A day with nothing to derive
 // loses the row written earlier (every sample deleted, or a summary that came
-// since). A day beside them, whose records those of a touched day hide, follows
+// since). A day beside them, whose records those of a touched day hide or take, follows
 // (dayTotals.near).
 //
 // The work is done per set of days, not per day: one lookup of the days that
@@ -517,7 +526,7 @@ func deriveDays(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*time.
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	figures, err := derivedFigures(ctx, tx, sc, days, own, pol)
+	figures, err := derivedFigures(ctx, tx, sc, days, own, totals.near, pol)
 	if err != nil {
 		return 0, 0, nil, err
 	}

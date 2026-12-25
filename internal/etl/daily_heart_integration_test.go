@@ -155,6 +155,60 @@ func TestDerivedDayFillsWhatASummaryLacks(t *testing.T) {
 	}
 }
 
+// The figure a source gives for a night or a day is its HRV, not the mean of it and the windows it was made from. The
+// windows of the evening before a daily figure belong to its day, whichever came first, and those of a day without
+// one keep their own date. A deleted or shortened figure gives them back. The resting heart rate knows no such rule.
+func TestDerivedDayHRVOfTheNight(t *testing.T) {
+	const paris = "Europe/Paris" // UTC+2
+	at := func(day, hour, minute int) time.Time { return time.Date(2026, 5, day, hour-2, minute, 0, 0, time.UTC) }
+	sample := func(id string, v float64, start, end time.Time, zone string) model.QuantitySample {
+		return model.QuantitySample{Provider: "fitbit", QuantityType: model.QTHRVRMSSD, Value: v, Unit: "ms", StartDate: start, EndDate: end,
+			SourceName: "Fitbit", ExternalID: id, ContentHash: id, Replaceable: true, Metadata: map[string]any{MetadataTimezone: zone}}
+	}
+	daily := sample("daily", 40, at(10, 0, 0), at(11, 0, 0).Add(-time.Second), paris)
+	// The windows carry their offset, and the device the daily figure does not name.
+	var windows []model.QuantitySample
+	for i := range 80 {
+		start := at(9, 22, 0).Add(time.Duration(i) * 5 * time.Minute)
+		w := sample(fmt.Sprintf("w%d", i), 50+float64(i%2)*20, start, start, "Etc/GMT-2")
+		w.Metadata["device_name"] = "Charge 6"
+		windows = append(windows, w)
+	}
+	// Another day has windows alone.
+	lone := []model.QuantitySample{sample("l1", 30, at(20, 23, 0), at(20, 23, 0), paris), sample("l2", 34, at(20, 23, 5), at(20, 23, 5), paris)}
+	resting := func(id string, v float64, start, end time.Time) model.QuantitySample {
+		s := sample(id, v, start, end, paris)
+		s.QuantityType, s.Unit = model.QTRestingHeartRate, "bpm"
+		return s
+	}
+	hearts := []model.QuantitySample{resting("r1", 52, at(10, 0, 0), at(11, 0, 0)), resting("r2", 54, at(10, 9, 0), at(10, 9, 0))}
+	want := []heartDay{{"2026-05-10", 53, 40}, {"2026-05-20", 0, 32}}
+	for name, order := range map[string][][]model.QuantitySample{
+		"the figure first": {hearts, lone, {daily}, windows}, "the figure last": {windows, lone, hearts, {daily}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachMode(t, func(t *testing.T, e *env) {
+				write := func(acc *model.MapResult) {
+					e.writeMode(e.user, acc)
+					e.deriveWith(e.user, deriveDailySummaries, touchedDays(e.modeScope(e.user), acc))
+				}
+				for _, recs := range order {
+					write(&model.MapResult{QuantitySamples: slices.Clone(recs)})
+				}
+				require.Equal(t, want, e.heartDays("fitbit"))
+				short := daily
+				short.EndDate = short.StartDate.Add(time.Hour)
+				write(&model.MapResult{QuantitySamples: []model.QuantitySample{short}})
+				require.Equal(t, "2026-05-09", e.heartDays("fitbit")[0].day, "a record of an hour is no figure of a night")
+				write(&model.MapResult{QuantitySamples: []model.QuantitySample{daily}})
+				require.Equal(t, want, e.heartDays("fitbit"))
+				write(&model.MapResult{Deletions: []model.Deletion{{Provider: "fitbit", ExternalID: "daily"}}})
+				assert.Equal(t, []heartDay{{"2026-05-09", 0, 60}, {"2026-05-10", 53, 60}, {"2026-05-20", 0, 32}}, e.heartDays("fitbit"))
+			})
+		})
+	}
+}
+
 // The row says how many records are behind a figure and which source, inside its sealed value only.
 func TestDerivedDayNamesTheSourceOfAFigure(t *testing.T) {
 	eachMode(t, func(t *testing.T, e *env) {

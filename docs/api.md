@@ -548,7 +548,10 @@ The two are never added.
 `hrv_rmssd` records of the day, those of the best ranked source of the provider alone. `figures` in
 `metadata` says for each how many `records` it is the mean of and from which `source`. A record belongs to
 the date its provider gives it, else to the local day it ends on, so a night belongs to the day of waking.
-`hrv_avg_ms` is an RMSSD: `hrv_sdnn` never fills it ([hrv.md](hrv.md)).
+`hrv_avg_ms` is an RMSSD: `hrv_sdnn` never fills it ([hrv.md](hrv.md)). When that source has an `hrv_rmssd`
+record of three hours or more on the day, the figure of a night or of a day, `hrv_avg_ms` is the mean of such
+records alone, not of the readings of a few minutes. A reading inside such a record, or within three hours of
+it, makes no figure on another day either, unless its provider names its date.
 
 The order of sources is applied when the row is written. A new order writes the user's days again, in the
 background, and sends no webhook for them.

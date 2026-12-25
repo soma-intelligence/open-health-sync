@@ -214,7 +214,8 @@ func naiveTotals(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string
 	return totals, first.zone, nil
 }
 
-// naiveFigures looks for the heart records of a day among all those of the user.
+// naiveFigures looks for the heart records of a day among all those of the user. A record of HRV shorter than three hours
+// that names no date counts for nothing within three hours of a longer one of its source, and beside one on its day.
 func naiveFigures(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string]DayFigure, *time.Location, error) {
 	orders, err := fusion.LoadPriorities(ctx, tx, sc.tenant, sc.user)
 	if err != nil {
@@ -224,6 +225,13 @@ func naiveFigures(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[strin
 	var first dayRecord
 	for qt, field := range map[string]string{model.QTRestingHeartRate: "resting_hr", model.QTHRVRMSSD: "hrv_avg_ms"} {
 		bySource := map[DaySource][]dayRecord{}
+		long := func(r dayRecord) bool { return field == "hrv_avg_ms" && r.end.Sub(r.start) >= 3*time.Hour }
+		type dated struct {
+			dayRecord
+			date  string
+			named bool
+		}
+		var all []dated
 		for r, err := range openRows(ctx, tx, sc.uv, tQuantity, `SELECT * FROM ohs_data.quantity_samples
 			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND quantity_type = $4`, []any{sc.tenant, sc.user, k.provider, qt}) {
 			if err != nil {
@@ -231,20 +239,30 @@ func naiveFigures(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[strin
 			}
 			rec := dayRecord{start: r["start_date"].(time.Time), zone: sampleLocation(map[string]any{MetadataTimezone: r.text("tz")})}
 			last := rec.start
+			rec.end = rec.start
 			if end, ok := r["end_date"].(time.Time); ok && end.After(rec.start) {
-				last = end.Add(-time.Microsecond)
+				rec.end, last = end, end.Add(-time.Microsecond)
 			}
-			date := last.In(rec.zone).Format(time.DateOnly)
-			if s := textOf(metaText(r["metadata"], model.MetadataSummaryDate)); s != "" {
+			date, s := last.In(rec.zone).Format(time.DateOnly), textOf(metaText(r["metadata"], model.MetadataSummaryDate))
+			if s != "" {
 				date = s
-			}
-			if date != k.day.Format(time.DateOnly) {
-				continue
 			}
 			rec.value, _ = r.float("value")
 			get := func(c string) any { return r[c] }
-			src := DaySource{Source: recordSlug(get), Name: r.text("source_name"), Worn: quantityWorn(recordSlug(get), r["metadata"], get), Share: 1}
-			bySource[src] = append(bySource[src], rec)
+			rec.source = DaySource{Source: recordSlug(get), Name: r.text("source_name"), Worn: quantityWorn(recordSlug(get), r["metadata"], get), Share: 1}
+			all = append(all, dated{rec, date, s != ""})
+		}
+		for _, r := range all {
+			if r.date != k.day.Format(time.DateOnly) || field == "hrv_avg_ms" && !long(r.dayRecord) && slices.ContainsFunc(all, func(l dated) bool {
+				if !long(l.dayRecord) || l.source != r.source {
+					return false
+				}
+				near := !r.named && !r.end.Before(l.start.Add(-3*time.Hour)) && !r.start.After(l.end.Add(3*time.Hour))
+				return near || l.date == r.date
+			}) {
+				continue
+			}
+			bySource[r.source] = append(bySource[r.source], r.dayRecord)
 		}
 		order := fusion.NewPolicy(orders, nil).Order(qt)
 		var best *DaySource
@@ -257,7 +275,11 @@ func naiveFigures(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[strin
 				if !s.Worn {
 					unworn = 1
 				}
-				return fmt.Sprintf("%06d|%d|%06d|%s", i, unworn, 999999-len(bySource[s]), s.key())
+				windows := 1
+				if field != "hrv_avg_ms" || slices.ContainsFunc(bySource[s], long) {
+					windows = 0
+				}
+				return fmt.Sprintf("%06d|%d|%d|%06d|%s", i, unworn, windows, 999999-len(bySource[s]), s.key())
 			}
 			if best == nil || rank(src) < rank(*best) {
 				best = &src
