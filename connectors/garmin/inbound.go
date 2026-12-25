@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
@@ -43,10 +44,15 @@ import (
 // OHS_GARMIN_INBOUND_TOKEN is set, and then must carry ?token=<value>, added
 // to every notification URL in Garmin's portal. Pulls do not need it.
 //
-// "deregistrations" and "userPermissionsChange" are answered 200 and
-// otherwise ignored: the next pull with a revoked grant fails and the
-// connection is marked for reconnection, and a type no longer granted is
-// skipped by Fetch.
+// "deregistrations" and "userPermissionsChange" say something about the grant
+// itself and become events with a Grant: a deregistration is connector.GrantRevoked
+// (the user ended the connection at Garmin); a permission change that leaves
+// neither HEALTH_EXPORT nor ACTIVITY_EXPORT is GrantPaused, and one that leaves
+// at least one of them is GrantResumed. With one of the two left, Fetch still
+// skips a type that is not granted. The permission change of a user with the
+// greatest changeTimeInSeconds counts (the later item on a tie), a deregistration
+// wins over any permission change, and a permission list that cannot be read
+// changes nothing.
 
 // ErrBadToken reports a notification without the configured inbound token.
 // The inbound route answers it with 401.
@@ -145,6 +151,9 @@ func parseNotification(body []byte, now time.Time) ([]connector.InboundEvent, er
 	var pingOrder []pingKey
 	pushes := map[pingKey][][]byte{}
 	var pushOrder []pingKey
+	grants := map[string]connector.GrantChange{}
+	grantAt := map[string]int64{}
+	var grantOrder []string
 	total := 0
 	for _, key := range keys {
 		var items []json.RawMessage
@@ -157,11 +166,37 @@ func parseNotification(body []byte, now time.Time) ([]connector.InboundEvent, er
 		}
 		if key == keyDeregistrations || key == keyUserPermissionsChange {
 			for _, it := range items {
-				if _, err := itemUser(it); err != nil {
+				user, err := itemUser(it)
+				if err != nil {
 					return nil, fmt.Errorf("garmin: %s: %w", key, err)
 				}
+				if key == keyDeregistrations {
+					if _, seen := grants[user]; !seen {
+						grantOrder = append(grantOrder, user)
+					}
+					grants[user] = connector.GrantRevoked
+					continue
+				}
+				if grants[user] == connector.GrantRevoked {
+					continue
+				}
+				var p struct {
+					Permissions *[]string `json:"permissions"`
+					ChangeTime  int64     `json:"changeTimeInSeconds"`
+				}
+				if err := json.Unmarshal(it, &p); err != nil || p.Permissions == nil {
+					slog.Warn("garmin: permission notice without a readable permission list ignored", "provider", Slug, "kind", key)
+					continue
+				}
+				if at, seen := grantAt[user]; seen && p.ChangeTime < at {
+					continue
+				}
+				if _, seen := grants[user]; !seen {
+					grantOrder = append(grantOrder, user)
+				}
+				grants[user], grantAt[user] = permissionChange(*p.Permissions), p.ChangeTime
 			}
-			slog.Info("garmin: notification acknowledged, nothing to do", "provider", Slug, "kind", key, "items", len(items))
+			slog.Info("garmin: grant notice", "provider", Slug, "kind", key, "items", len(items))
 			continue
 		}
 		dt, known := notificationKeys[key]
@@ -217,7 +252,7 @@ func parseNotification(body []byte, now time.Time) ([]connector.InboundEvent, er
 			pushes[k] = append(pushes[k], line)
 		}
 	}
-	events := make([]connector.InboundEvent, 0, len(pingOrder)+len(pushOrder))
+	events := make([]connector.InboundEvent, 0, len(pingOrder)+len(pushOrder)+len(grantOrder))
 	for _, k := range pingOrder {
 		w := pings[k]
 		events = append(events, connector.InboundEvent{ProviderUserID: k.user, DataType: k.dataType, From: w[0], To: w[1]})
@@ -225,7 +260,21 @@ func parseNotification(body []byte, now time.Time) ([]connector.InboundEvent, er
 	for _, k := range pushOrder {
 		events = append(events, connector.InboundEvent{ProviderUserID: k.user, DataType: k.dataType, Lines: pushes[k]})
 	}
+	for _, user := range grantOrder {
+		events = append(events, connector.InboundEvent{ProviderUserID: user, Grant: grants[user]})
+	}
 	return events, nil
+}
+
+// permissionChange says what a permission list means for the grant: it gives
+// access to data while it holds HEALTH_EXPORT or ACTIVITY_EXPORT.
+func permissionChange(permissions []string) connector.GrantChange {
+	for _, p := range permissions {
+		if strings.EqualFold(p, "HEALTH_EXPORT") || strings.EqualFold(p, "ACTIVITY_EXPORT") {
+			return connector.GrantResumed
+		}
+	}
+	return connector.GrantPaused
 }
 
 // itemUser reads the non-empty "userId" string of a notification item.

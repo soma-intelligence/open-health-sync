@@ -244,9 +244,13 @@ modes Garmin offers are handled:
   item) for every connection of their `userId`, then mapped like pulled data. Each item must be
   an object with a `userId` and a `summaryId`, or the whole notification is refused (401). A
   `userAccessToken` field (sent by older integrations) is removed before storing.
-- `deregistrations` and `userPermissionsChange` are answered 200 and ignored: the next pull with
-  a revoked grant marks the connection for reconnection, and a type no longer granted is
-  skipped.
+- `deregistrations` marks the connection for reconnection at once (`needs_reauth`). A
+  `userPermissionsChange` that leaves neither `HEALTH_EXPORT` nor `ACTIVITY_EXPORT` pauses it
+  (`missing_scope`); giving one of them back resumes it and pulls the time in between, on apps
+  that may pull. With one of the two left, the types not granted are skipped as before. A late
+  deregistration that arrives after the user connected again asks them to connect once more:
+  Garmin's notice carries no time. See
+  [sync history and connection health](../sync-health.md).
 - Summary types the connector does not handle (activity details, Move IQ, women's health and
   others) are answered 200 and ignored.
 - A body over 1 MiB is refused (413), and so is one with more than 5000 items. If Garmin batches
@@ -376,6 +380,7 @@ third-party sources. If your Garmin app shows something else, open an
 
 - That apps created today can call the upload-window pull endpoints, and the 24 hour limit.
 - The notification keys, item fields and summary field names listed above.
+- The bodies of the deregistration and permission notices, and the permission names.
 - That notifications reach a URL with a `?token=` query string.
 - Which access token lifetime applies, and that refresh tokens rotate as the PDF shows.
 - The status Garmin answers for a summary type the user did not grant (400 or 403).
