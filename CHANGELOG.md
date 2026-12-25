@@ -34,7 +34,7 @@ release may change the API, the configuration or the database schema.
 
 - The iOS SDK no longer says that a value was measured when HealthKit does not say whether it was typed by
   hand: `was_user_entered` is then null, and the server reads HealthKit's own field when an app sends it.
-  New records only.
+  New records only, from apps built with this SDK version.
 
 ### Fixed
 
@@ -50,8 +50,10 @@ release may change the API, the configuration or the database schema.
   ([oura.md](docs/connectors/oura.md#5-webhooks)).
 - Sleep recorded without stages is no longer called light sleep. It has a phase of its own, `asleep`, which
   counts in `total_sleep_seconds` alone, so `light_sleep_seconds` falls for these sources, and
-  `/sleep/{session_id}/phases` can answer `asleep`. A Health Connect sleep without stages now has a total.
-  Stored sleeps are read the same way when their source has neither deep nor REM sleep in the 28 days around.
+  `/sleep/{session_id}/phases` can answer `asleep`. A Health Connect sleep without stages now has a total; sent
+  again without its stages, a night keeps the ones it had. Stored nights of Apple Health and Health Connect are
+  read the same way when their source has neither deep nor REM sleep in the 28 days around, and so are the phases
+  of stored Fitbit nights without stages.
 - One sport has one name. A workout stored as `rowing_machine`, `stairs` or `mixed_metabolic_cardio_training`
   is served as `rowing`, `stair_climbing` or `mixed_cardio`, and `/workouts?type=` finds a sport under each
   of its old names. Apple's transition between two sports was served as `swimming_open_water`: it is

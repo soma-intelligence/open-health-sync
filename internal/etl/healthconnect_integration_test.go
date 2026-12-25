@@ -185,3 +185,55 @@ func TestHealthConnectBodyComposition(t *testing.T) {
 	assert.NotContains(t, stored(), "water_mass", "the deleted figure is gone")
 	assert.Contains(t, stored(), "muscle_mass")
 }
+
+// hcSleep is a Health Connect night of eight hours: with a hypnogram of an hour of light, deep, REM and
+// awake each, or without stages.
+func hcSleep(id string, start time.Time, hours int, stages bool) string {
+	rec := map[string]any{"recordType": "SleepSession", "metadata": map[string]any{"id": id, "dataOrigin": "com.example.sleep"},
+		"startTime": start.Format(time.RFC3339), "endTime": start.Add(time.Duration(hours) * time.Hour).Format(time.RFC3339)}
+	if stages {
+		var list []map[string]any
+		for i, st := range []string{"light", "deep", "rem", "awake"} {
+			list = append(list, map[string]any{"stage": st, "startTime": start.Add(time.Duration(i) * time.Hour).Format(time.RFC3339),
+				"endTime": start.Add(time.Duration(i+1) * time.Hour).Format(time.RFC3339)})
+		}
+		rec["stages"] = list
+	}
+	return line(rec)
+}
+
+// A night sent again without its stages keeps the hypnogram it has, and the figures of that hypnogram. A
+// night that never had stages is replaced by its new copy.
+func TestHealthConnectNightSentAgainWithoutStages(t *testing.T) {
+	e := newEnv(t)
+	e.register(healthconnect.Slug, healthConnectMap)
+	at := time.Date(2026, 9, 2, 22, 0, 0, 0, time.UTC)
+	asleep := `SELECT count(*) FROM ohs_data.sleep_phases WHERE tenant_id = $1 AND user_id = $2 AND phase = 'asleep'`
+
+	e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-1", at, 8, true)))
+	// The same night, then the night with its start moved.
+	for _, start := range []time.Time{at, at.Add(-10 * time.Minute)} {
+		c := e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-1", start, 8, false)))
+		assert.Equal(t, TableCount{Skipped: 1}, c[tPhases])
+		got := e.nights()
+		require.Len(t, got, 1)
+		assert.True(t, got[0].start.Equal(start))
+		assertFigures(t, got[0], 10800, 3600, 3600, 3600, 3600)
+		assert.Equal(t, 4, got[0].phases)
+		assert.Zero(t, openedInt(e, asleep))
+	}
+
+	other := at.Add(24 * time.Hour)
+	for _, hours := range []int{7, 8} {
+		e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-2", other, hours, false)))
+		got := e.nights()
+		require.Len(t, got, 2)
+		assert.Equal(t, hours*3600, *got[1].total)
+		assert.Equal(t, 1, got[1].phases)
+		assert.Equal(t, 1, openedInt(e, asleep))
+	}
+	e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-2", other, 8, true)))
+	got := e.nights()
+	assertFigures(t, got[1], 10800, 3600, 3600, 3600, 3600)
+	assert.Equal(t, 4, got[1].phases, "stages that come later replace the phase without one")
+}
