@@ -38,9 +38,11 @@ import (
 //     any figure is deleted. The figures may be sealed, so the summaries are
 //     opened and written back in Go; the names are resolved against
 //     dailyFigures, an allow-list;
-//  6. the local days of the removed additive samples are returned, so the
-//     derived daily row of each is computed again without them (a deleted
-//     step sample no longer counts in its day), and the hours of every
+//  6. the local days of the removed additive samples are returned, with the
+//     days beside them, the days of the removed heart samples and those of the
+//     cleared summaries, so the derived daily row of each is computed again
+//     without them (a deleted step sample no longer counts in its day, nor
+//     hides the one of another source), and the hours of every
 //     removed quantity sample go to sc.hours, so their sealed hourly buckets
 //     are recomputed without them (hourly.go).
 //
@@ -82,11 +84,11 @@ var (
 	// deletionSamples and deletionCategory: $4 is the id, $5 the id followed
 	// by "_", $6 the id followed by "`" (see deletionExternalMatch).
 	// It returns, for each removed sample, the summary day it names (if any),
-	// its type, its start and its time zone: promoted clear columns, since the
+	// its type, its times and its time zone: promoted clear columns, since the
 	// metadata may be sealed.
 	deletionSamples = `DELETE FROM ohs_data.quantity_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3` + deletionExternalMatch("$4", "$5", "$6") + `
-		RETURNING to_char(summary_date, 'YYYY-MM-DD'), quantity_type, start_date, tz`
+		RETURNING to_char(summary_date, 'YYYY-MM-DD'), quantity_type, start_date, end_date, tz`
 	deletionCategory = `DELETE FROM ohs_data.category_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3` + deletionExternalMatch("$4", "$5", "$6")
 	deletionNutrition = `DELETE FROM ohs_data.nutrition_logs
@@ -120,8 +122,9 @@ func deletionExternalMatch(id, prefix, upper string) string {
 }
 
 // applyDeletions applies every deletion of the batch. Rows removed are
-// counted in the log line only; tombstones go to c. It returns the local days
-// of the additive samples it removed, whose derived daily rows are stale.
+// counted in the log line only; tombstones go to c. It returns the days whose
+// derived rows it leaves stale: those of the samples it removed (removedSample.addDays)
+// and those of the summaries it cleared.
 func applyDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.Deletion, c Counts) (map[dayKey]*time.Location, error) {
 	removed := 0
 	days := map[dayKey]*time.Location{}
@@ -159,8 +162,8 @@ func applyDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.Delet
 }
 
 // applyDeletion deletes one provider record and its derived rows, clears the
-// summary figures named by clear on the days of its samples, adds the local
-// days of its removed additive samples to days, and reports the rows removed
+// summary figures named by clear on the days of its samples, adds the days
+// whose derived row it leaves stale to days, and reports the rows removed
 // or cleared and whether the tombstone is new.
 func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear []string, days map[dayKey]*time.Location) (int, bool, error) {
 	tag, err := tx.Exec(ctx, deletionTombstone, sc.tenant, sc.user, k.provider, k.id, sc.capturedAt())
@@ -217,17 +220,7 @@ func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear 
 	for i, s := range gone {
 		summaryDays[i] = s.SummaryDate
 		sc.hours.add(s.QuantityType, s.StartDate)
-		if isAdditive(s.QuantityType) {
-			md := map[string]any{}
-			if s.Timezone != nil {
-				md[MetadataTimezone] = *s.Timezone
-			}
-			loc := sampleLocation(md)
-			dk := dayKey{provider: k.provider, day: dateOnly(s.StartDate.In(loc))}
-			if _, ok := days[dk]; !ok {
-				days[dk] = loc
-			}
-		}
+		s.addDays(days, k.provider)
 	}
 	tag, err = tx.Exec(ctx, deletionCategory, sc.tenant, sc.user, k.provider, k.id, k.id+"_", k.id+"`")
 	if err != nil {
@@ -235,10 +228,15 @@ func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear 
 	}
 	removed += int(tag.RowsAffected())
 
-	if days := parseSummaryDays(summaryDays); len(days) > 0 && len(clear) > 0 {
-		n, err := clearSummaryFields(ctx, tx, sc, k.provider, clear, days)
+	if named := parseSummaryDays(summaryDays); len(named) > 0 && len(clear) > 0 {
+		n, err := clearSummaryFields(ctx, tx, sc, k.provider, clear, named)
 		if err != nil {
 			return 0, false, err
+		}
+		// What the summary no longer holds, or a summary that is gone, can be
+		// derived from the samples that stay.
+		for _, day := range named {
+			addDay(days, dayKey{provider: k.provider, day: day}, sc.location(nil))
 		}
 		removed += n
 	}
@@ -259,15 +257,6 @@ func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear 
 	}
 	removed += int(tag.RowsAffected())
 	return removed, fresh, nil
-}
-
-// removedSample is one quantity sample a deletion removed, as deletionSamples
-// returns it.
-type removedSample struct {
-	SummaryDate  *string
-	QuantityType string
-	StartDate    time.Time
-	Timezone     *string
 }
 
 // deleteParents runs a parent DELETE ... RETURNING id.

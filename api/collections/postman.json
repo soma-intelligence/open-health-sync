@@ -272,7 +272,7 @@
           "name": "Set or clear an end user's time zone",
           "request": {
             "method": "PATCH",
-            "description": "Set or clear an end user's time zone.\n\n`PATCH /v1/users/{id}`\n\n`timezone` is the zone of the local day of a sample that carries no zone of its own\n(a cloud source that reports instants only): the ETL takes the sample's zone, then the\nuser's, then UTC. Setting it here makes it the developer's explicit choice\n(`timezone_source` `explicit`), which a device upload never replaces; `null` clears\nit, and the zone may then be learnt again from the user's device uploads.\n\nThe zone applies to what is written from then on. A stored sample keeps the day it\nwas attributed to, and the daily summaries already derived are not recomputed.",
+            "description": "Set or clear an end user's time zone.\n\n`PATCH /v1/users/{id}`\n\n`timezone` is the zone of the local day of a sample that carries no zone of its own\n(a cloud source that reports instants only): the ETL takes the sample's zone, then the\nuser's, then UTC. Setting it here makes it the developer's explicit choice\n(`timezone_source` `explicit`), which a device upload never replaces; `null` clears\nit, and the zone may then be learnt again from the user's device uploads.\n\nThe zone applies to what is written from then on. A stored sample keeps the day it\nwas attributed to, so the daily summaries already derived keep their days.",
             "header": [
               {
                 "key": "Content-Type",
@@ -1462,7 +1462,7 @@
           "name": "Statistics of one quantity type per hour or per local day",
           "request": {
             "method": "GET",
-            "description": "Statistics of one quantity type per hour or per local day.\n\n`GET /v1/users/{id}/samples/stats`\n\nCount, sum, mean, min and max of the samples whose start falls in each interval. With\n`view=merged` (the default) each interval holds one row, from the best ranked source\nthat recorded something in it (see source-priorities), so nothing counts twice; the\nchoice is made per interval, not per record. With `view=all` there is one series per\nprovider, source and unit: a phone and a watch counting the same steps stay apart.\nNot paged.\n\nServed from a continuous aggregate when the database has one and `tz` has a whole-hour\noffset over the range, else computed from the samples (same answer). Data written for a\npast hour (an imported history, a provider deletion) shows within about 5 minutes.",
+            "description": "Statistics of one quantity type per hour or per local day.\n\n`GET /v1/users/{id}/samples/stats`\n\nCount, sum, mean, min and max of the samples whose start falls in each interval. With\n`view=merged` (the default) each interval holds one row and nothing counts twice (see\nsource-priorities). Where the row comes from:\n\n- Days of `step_count`, `active_energy_burned`, `total_energy_burned`,\n  `distance_walking_running` and `flights_climbed`: the figures of `/daily` when\n  both boundaries of that day match the user's time zone. `provider` is then the source that `/daily` names for the figure\n  and `source` is empty. `count`, `min` and `max` are those of the records behind the\n  total; a day the provider summed up itself, or whose records are not known, counts as\n  one value.\n- Days of the other types that add up (minutes of activity, other distances, intraday\n  counts, insulin), and of the five above when either boundary differs: the sum of the merged\n  records, those `/samples` lists, by the day they start in. `provider` and `source` are\n  the best ranked ones of the day. Only records of the requested type count here;\n  a daily summary alone or Fitbit intraday types cannot supply a missing sample.\n- Everything else, and every hour: the best ranked source that recorded something in the\n  interval. The choice is made per interval, not per record.\n\nWith `view=all` there is one series per provider, source and unit: a phone and a watch\ncounting the same steps stay apart. Not paged.\n\nThe rows of one source are served from a continuous aggregate when the database has one\nand `tz` has a whole-hour offset over the range, else computed from the samples (same\nanswer). Data written for a past hour (an imported history, a provider deletion) then\nshows within about 5 minutes.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/samples/stats?type=&start=2026-01-01T00:00:00Z&end=2026-01-01T00:00:00Z",
@@ -1501,7 +1501,7 @@
                 {
                   "key": "tz",
                   "value": "Europe/Paris",
-                  "description": "IANA time zone of the intervals; a day runs from local midnight to local midnight.",
+                  "description": "IANA time zone of the intervals; a day starts at the first instant of the local date.\nDefault the user's time zone (`timezone`), then UTC.",
                   "disabled": true
                 },
                 {
@@ -1859,7 +1859,7 @@
                 {
                   "key": "type",
                   "value": "running",
-                  "description": "Canonical activity type (running, cycling...); all when absent.",
+                  "description": "Canonical activity type (running, cycling...), or one of its older names; all when absent.",
                   "disabled": true
                 },
                 {
@@ -2031,7 +2031,7 @@
           "name": "Daily summaries",
           "request": {
             "method": "GET",
-            "description": "Daily summaries.\n\n`GET /v1/users/{id}/daily`\n\nIn the merged view (the default), one summary per local calendar day: each figure\ncomes from the best ranked source that has it, and `sources` names that source per\nfigure; `id`, the provenance and `metadata` are those of the day's best ranked row.\nWith `view=all`, one row per provider and day. `start` and `end` compare as dates.",
+            "description": "Daily summaries.\n\n`GET /v1/users/{id}/daily`\n\nIn the merged view (the default), one summary per local calendar day: each figure\ncomes from the best ranked source that has it, and `sources` names that source per\nfigure; `id`, the provenance and `metadata` are those of the day's best ranked row.\nWith `view=all`, one row per provider and day, and a second one when the server fills\nthe resting heart rate or the HRV that the provider's own summary lacks. `start` and\n`end` compare as dates.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/daily",

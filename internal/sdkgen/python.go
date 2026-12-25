@@ -125,18 +125,31 @@ func PythonModels(api *API) ([]byte, error) {
 	// Aliases first: they are evaluated when the module loads, the classes'
 	// annotations are not.
 	for _, n := range api.Types {
-		if n.Alias == nil {
+		if n.Alias == nil && !n.Open {
 			continue
 		}
 		b.WriteString("\n")
 		if n.Doc != "" {
 			pyComment(&b, "", n.Doc)
 		}
-		fmt.Fprintf(&b, "%s = %s\n", n.Name, pyTypeExpr(n.Alias))
+		if n.Alias != nil {
+			fmt.Fprintf(&b, "%s = %s\n", n.Name, pyTypeExpr(n.Alias))
+		} else {
+			// A TypedDict is closed: a type checker refuses a key it does not list.
+			b.WriteString("# Any key can be there. The schema names these:\n")
+			for _, f := range n.Fields {
+				line := fmt.Sprintf("  %s (%s)", f.Name, pyTypeExpr(f.Type))
+				if f.Doc != "" {
+					line += ": " + strings.Join(strings.Fields(f.Doc), " ")
+				}
+				fmt.Fprintf(&b, "# %s\n", line)
+			}
+			fmt.Fprintf(&b, "%s = Dict[str, Any]\n", n.Name)
+		}
 		all = append(all, n.Name)
 	}
 	for _, n := range api.Types {
-		if n.Alias != nil {
+		if n.Alias != nil || n.Open {
 			continue
 		}
 		var req, opt []*Field

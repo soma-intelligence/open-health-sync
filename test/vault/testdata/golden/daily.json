@@ -1,7 +1,7 @@
 {
   "data": [
     {
-      "active_kcal": 927,
+      "active_kcal": 1084,
       "activity_score": 78,
       "date": "2026-09-24",
       "device": null,
@@ -10,7 +10,51 @@
       "hrv_avg_ms": 62,
       "metadata": {
         "derived": true,
-        "timezone": "Europe/Paris"
+        "timezone": "Europe/Paris",
+        "totals": {
+          "distance_walking_running": {
+            "max": 838.8,
+            "min": 41.8,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 6178.3
+          },
+          "flights_climbed": {
+            "max": 3,
+            "min": 2,
+            "records": 2,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 5
+          },
+          "step_count": {
+            "max": 1165,
+            "min": 58,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 8581
+          }
+        }
       },
       "provider": "apple_health",
       "readiness_score": 64,
@@ -19,7 +63,7 @@
       "sleep_score": 63,
       "source": "apple_health",
       "sources": {
-        "active_kcal": "oura",
+        "active_kcal": "fitbit",
         "activity_score": "oura",
         "distance_m": "apple_health",
         "floors_climbed": "apple_health",
@@ -36,7 +80,7 @@
       "total_kcal": null
     },
     {
-      "active_kcal": 406,
+      "active_kcal": 453,
       "activity_score": 77,
       "date": "2026-09-25",
       "device": null,
@@ -45,7 +89,51 @@
       "hrv_avg_ms": 56,
       "metadata": {
         "derived": true,
-        "timezone": "Europe/Paris"
+        "timezone": "Europe/Paris",
+        "totals": {
+          "distance_walking_running": {
+            "max": 907.9,
+            "min": 105.8,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 6246
+          },
+          "flights_climbed": {
+            "max": 3,
+            "min": 1,
+            "records": 3,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 6
+          },
+          "step_count": {
+            "max": 1261,
+            "min": 147,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 8675
+          }
+        }
       },
       "provider": "apple_health",
       "readiness_score": 62,
@@ -54,7 +142,7 @@
       "sleep_score": 56,
       "source": "apple_health",
       "sources": {
-        "active_kcal": "oura",
+        "active_kcal": "fitbit",
         "activity_score": "oura",
         "distance_m": "apple_health",
         "floors_climbed": "apple_health",
@@ -71,7 +159,7 @@
       "total_kcal": null
     },
     {
-      "active_kcal": 1686,
+      "active_kcal": 1376,
       "activity_score": 99,
       "date": "2026-09-26",
       "device": null,
@@ -80,7 +168,51 @@
       "hrv_avg_ms": 66,
       "metadata": {
         "derived": true,
-        "timezone": "Europe/Paris"
+        "timezone": "Europe/Paris",
+        "totals": {
+          "distance_walking_running": {
+            "max": 862.6,
+            "min": 116.6,
+            "records": 15,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 6875.3
+          },
+          "flights_climbed": {
+            "max": 3,
+            "min": 3,
+            "records": 1,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 3
+          },
+          "step_count": {
+            "max": 1198,
+            "min": 162,
+            "records": 15,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 9549
+          }
+        }
       },
       "provider": "apple_health",
       "readiness_score": 70,
@@ -89,7 +221,7 @@
       "sleep_score": 59,
       "source": "apple_health",
       "sources": {
-        "active_kcal": "oura",
+        "active_kcal": "fitbit",
         "activity_score": "oura",
         "distance_m": "apple_health",
         "floors_climbed": "apple_health",
@@ -106,7 +238,7 @@
       "total_kcal": null
     },
     {
-      "active_kcal": 903,
+      "active_kcal": 732,
       "activity_score": 86,
       "date": "2026-09-27",
       "device": null,
@@ -115,7 +247,51 @@
       "hrv_avg_ms": 62,
       "metadata": {
         "derived": true,
-        "timezone": "Europe/Paris"
+        "timezone": "Europe/Paris",
+        "totals": {
+          "distance_walking_running": {
+            "max": 4335.8,
+            "min": 90,
+            "records": 15,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 9333.3
+          },
+          "flights_climbed": {
+            "max": 3,
+            "min": 2,
+            "records": 2,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 5
+          },
+          "step_count": {
+            "max": 6022,
+            "min": 125,
+            "records": 15,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 12963
+          }
+        }
       },
       "provider": "apple_health",
       "readiness_score": 69,
@@ -124,7 +300,7 @@
       "sleep_score": 60,
       "source": "apple_health",
       "sources": {
-        "active_kcal": "oura",
+        "active_kcal": "fitbit",
         "activity_score": "oura",
         "distance_m": "apple_health",
         "floors_climbed": "apple_health",
@@ -141,7 +317,7 @@
       "total_kcal": null
     },
     {
-      "active_kcal": 308,
+      "active_kcal": 353,
       "activity_score": 72,
       "date": "2026-09-28",
       "device": null,
@@ -150,7 +326,51 @@
       "hrv_avg_ms": 61,
       "metadata": {
         "derived": true,
-        "timezone": "Europe/Paris"
+        "timezone": "Europe/Paris",
+        "totals": {
+          "distance_walking_running": {
+            "max": 991.4,
+            "min": 74.9,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 4846.9
+          },
+          "flights_climbed": {
+            "max": 2,
+            "min": 2,
+            "records": 1,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 2
+          },
+          "step_count": {
+            "max": 1377,
+            "min": 104,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 6732
+          }
+        }
       },
       "provider": "apple_health",
       "readiness_score": 72,
@@ -159,7 +379,7 @@
       "sleep_score": 61,
       "source": "apple_health",
       "sources": {
-        "active_kcal": "oura",
+        "active_kcal": "fitbit",
         "activity_score": "oura",
         "distance_m": "apple_health",
         "floors_climbed": "apple_health",
@@ -176,7 +396,7 @@
       "total_kcal": null
     },
     {
-      "active_kcal": 244,
+      "active_kcal": 271,
       "activity_score": 68,
       "date": "2026-09-29",
       "device": null,
@@ -185,7 +405,51 @@
       "hrv_avg_ms": 58,
       "metadata": {
         "derived": true,
-        "timezone": "Europe/Paris"
+        "timezone": "Europe/Paris",
+        "totals": {
+          "distance_walking_running": {
+            "max": 601.9,
+            "min": 56.2,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 3783
+          },
+          "flights_climbed": {
+            "max": 1,
+            "min": 1,
+            "records": 1,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 1
+          },
+          "step_count": {
+            "max": 836,
+            "min": 78,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 5254
+          }
+        }
       },
       "provider": "apple_health",
       "readiness_score": 74,
@@ -194,7 +458,7 @@
       "sleep_score": 60,
       "source": "apple_health",
       "sources": {
-        "active_kcal": "oura",
+        "active_kcal": "fitbit",
         "activity_score": "oura",
         "distance_m": "apple_health",
         "floors_climbed": "apple_health",
@@ -211,7 +475,7 @@
       "total_kcal": null
     },
     {
-      "active_kcal": 515,
+      "active_kcal": 582,
       "activity_score": 83,
       "date": "2026-09-30",
       "device": null,
@@ -220,7 +484,51 @@
       "hrv_avg_ms": 67,
       "metadata": {
         "derived": true,
-        "timezone": "Europe/Paris"
+        "timezone": "Europe/Paris",
+        "totals": {
+          "distance_walking_running": {
+            "max": 1062.7,
+            "min": 79.9,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 7266.9
+          },
+          "flights_climbed": {
+            "max": 2,
+            "min": 2,
+            "records": 1,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 2
+          },
+          "step_count": {
+            "max": 1476,
+            "min": 111,
+            "records": 16,
+            "sources": [
+              {
+                "share": 1,
+                "source": "apple_health",
+                "source_name": "Demo Phone"
+              }
+            ],
+            "unknown": true,
+            "value": 10093
+          }
+        }
       },
       "provider": "apple_health",
       "readiness_score": 76,
@@ -229,7 +537,7 @@
       "sleep_score": 58,
       "source": "apple_health",
       "sources": {
-        "active_kcal": "oura",
+        "active_kcal": "fitbit",
         "activity_score": "oura",
         "distance_m": "apple_health",
         "floors_climbed": "apple_health",

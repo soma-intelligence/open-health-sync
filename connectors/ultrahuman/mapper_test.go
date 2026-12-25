@@ -43,6 +43,7 @@ func TestMap_Day(t *testing.T) {
 	require.Equal(t, utc("2026-03-09T01:00:00Z"), hr[0].StartDate)
 	require.Equal(t, hr[0].StartDate, hr[0].EndDate)
 	require.Equal(t, 58.0, hr[0].Value)
+	require.False(t, hr[0].SupersedeMoved, "the readings of a day share one external id")
 	require.Equal(t, "bpm", hr[0].Unit)
 	require.Equal(t, "Etc/GMT-1", hr[0].Metadata["timezone"])
 	require.Equal(t, 60, hr[0].Metadata["utc_offset_minutes"])
@@ -51,8 +52,13 @@ func TestMap_Day(t *testing.T) {
 	require.True(t, hr[0].Replaceable)
 
 	hrv := got[model.QTHRVRMSSD]
-	require.Len(t, hrv, 2)
+	require.Len(t, hrv, 3)
 	require.Equal(t, "ms", hrv[0].Unit)
+	require.Equal(t, 50.0, hrv[2].Value, "Ultrahuman's own figure of the night, as the session has it")
+	require.Equal(t, "2026-03-09_hrv_rmssd", hrv[2].ExternalID)
+	require.Equal(t, utc("2026-03-08T23:00:00Z"), hrv[2].StartDate)
+	require.Equal(t, utc("2026-03-09T23:00:00Z"), hrv[2].EndDate)
+	require.True(t, hrv[2].Replaceable)
 	require.Empty(t, got[model.QTHRVSDNN], "Ultrahuman HRV is RMSSD, never SDNN")
 
 	temp := got[model.QTSkinTemperature]
@@ -139,6 +145,7 @@ func TestMap_Day(t *testing.T) {
 	seen := map[string]bool{}
 	for _, q := range res.QuantitySamples {
 		require.NotEmpty(t, q.ContentHash)
+		require.False(t, q.DateOnly, "the day has an offset: %s", q.QuantityType)
 		require.False(t, seen[q.ContentHash], "duplicate hash for %s at %s", q.QuantityType, q.StartDate)
 		seen[q.ContentHash] = true
 	}
@@ -212,20 +219,34 @@ func TestMap_NightRHRFallbackAndOffsets(t *testing.T) {
 	require.Equal(t, "Etc/GMT+5", s.Metadata["timezone"])
 	require.Equal(t, -300, s.Metadata["utc_offset_minutes"])
 
-	// A +05:30 user keeps the offset but gets no zone.
+	// A +05:30 user gets the zone of a place with that offset.
 	ds = float64(utc("2026-03-08T18:30:00Z").Unix())
 	fields["body"].(map[string]any)["data"].(map[string]any)["metric_data"].([]any)[0].(map[string]any)["object"].(map[string]any)["day_start_timestamp"] = ds
 	res, err = mapFields(t, fields)
 	require.NoError(t, err)
 	require.Equal(t, 330, res.QuantitySamples[0].Metadata["utc_offset_minutes"])
-	require.NotContains(t, res.QuantitySamples[0].Metadata, "timezone")
+	require.Equal(t, "Asia/Kolkata", res.QuantitySamples[0].Metadata["timezone"])
+	require.False(t, res.QuantitySamples[0].DateOnly, "the offset is known")
+	require.True(t, res.QuantitySamples[0].SupersedeMoved, "it replaces the copy sent without an offset")
 
-	// No day start at all: the date is read as a UTC day and flagged.
-	delete(fields["body"].(map[string]any)["data"].(map[string]any)["metric_data"].([]any)[0].(map[string]any)["object"].(map[string]any), "day_start_timestamp")
+	// No day start at all: the date is read as a UTC day and flagged. Its
+	// readings have their own time.
+	object := fields["body"].(map[string]any)["data"].(map[string]any)["metric_data"].([]any)[0].(map[string]any)["object"].(map[string]any)
+	metrics := fields["body"].(map[string]any)["data"].(map[string]any)
+	metrics["metric_data"] = append(metrics["metric_data"].([]any), map[string]any{"type": "hr", "object": map[string]any{
+		"values": []any{map[string]any{"value": 60, "timestamp": float64(utc("2026-03-09T01:00:00Z").Unix())}}}})
+	delete(object, "day_start_timestamp")
 	res, err = mapFields(t, fields)
 	require.NoError(t, err)
-	require.Equal(t, true, res.QuantitySamples[0].Metadata["local_date_as_utc"])
-	require.Equal(t, utc("2026-03-09T00:00:00Z"), res.QuantitySamples[0].StartDate)
+	got := byType(res)
+	rhr := got[model.QTRestingHeartRate]
+	require.Len(t, rhr, 1)
+	require.Equal(t, true, rhr[0].Metadata["local_date_as_utc"])
+	require.Equal(t, utc("2026-03-09T00:00:00Z"), rhr[0].StartDate)
+	require.True(t, rhr[0].DateOnly, "a date without a time zone")
+	require.Len(t, got[model.QTHeartRate], 1)
+	require.False(t, rhr[0].SupersedeMoved)
+	require.False(t, got[model.QTHeartRate][0].DateOnly, "a reading has its time")
 }
 
 func TestMap_PersonalAPIEnvelope(t *testing.T) {

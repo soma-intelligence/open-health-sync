@@ -56,6 +56,13 @@ var (
 	sleepSessionSupersede = `DELETE FROM ohs_data.sleep_sessions
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND external_id = $4 AND id <> $5
 		RETURNING id`
+	// sleepSessionCopies lists the stored copies of a Replaceable session, the
+	// newest first: the row under the same key ($3, $4), and the same provider
+	// record ($5, $6) under any key.
+	sleepSessionCopies = `SELECT * FROM ohs_data.sleep_sessions
+		WHERE tenant_id = $1 AND user_id = $2
+		  AND ((content_hash = $3 AND bedtime_start = $4) OR ($6 <> '' AND provider = $5 AND external_id = $6))
+		ORDER BY captured_at DESC NULLS LAST, id DESC`
 	// sleepPhasesReplace drops the phases a Replaceable session's new copy no
 	// longer carries: every phase of a superseded copy ($3), and the phases of
 	// the kept row ($4) whose hash is not in the new set ($5). The new phases
@@ -80,7 +87,7 @@ var sleepFigures = []string{
 // sleepSessionRow is the base row of a session, in sleepSessionColumns order.
 func sleepSessionRow(sc scope, p string, s model.SleepSession) []any {
 	return []any{
-		sc.tenant, sc.user, p, sourceSlugOrProvider("", p), s.ExternalID, s.BedtimeStart, nullTime(s.BedtimeEnd),
+		sc.tenant, sc.user, p, sourceSlugOrProvider(model.Slug(s.SourceSlug), p), s.ExternalID, s.BedtimeStart, nullTime(s.BedtimeEnd),
 		s.TotalSleepSeconds, s.DeepSleepSeconds, s.REMSleepSeconds,
 		s.LightSleepSeconds, s.AwakeSeconds, s.SleepScore,
 		s.HRVAvgMs, s.RestingHR, s.RespiratoryRate, s.SpO2Avg,
@@ -170,6 +177,17 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 	for i, p := range phases {
 		byParent[p.ParentContentHash] = append(byParent[p.ParentContentHash], i)
 	}
+	// A night the batch holds with stages and without is written once.
+	left := settleCopies(sessions, phases, byParent, attached)
+	if n := len(sessions) - len(left); n > 0 {
+		c.add(tSleep, 0, n)
+	}
+	for _, done := range attached {
+		if done {
+			c.add(tPhases, 0, 1)
+		}
+	}
+	sessions = left
 	// windows records where each in-batch session landed, so phases stamped for
 	// a session missing from the batch can be attached by time containment
 	// after the loop. nights holds the sessions without figures.
@@ -178,29 +196,47 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 
 	for _, s := range sessions {
 		p := sc.providerOr(s.Provider)
+		var own []model.SleepPhase
+		for _, i := range byParent[s.ContentHash] {
+			if !attached[i] {
+				own = append(own, phases[i])
+				attached[i] = true
+			}
+		}
 		if s.Replaceable {
-			// A copy older than the stored one changes nothing: neither the
-			// session nor its phases. The phases it carries are counted with it.
-			_, stale, err := newerParent(ctx, tx, sc, sleepSessionNewer, s.ContentHash, s.BedtimeStart, p, s.ExternalID)
+			// A copy older than the stored one changes nothing, neither the
+			// session nor its phases, unless it has the stages the stored one
+			// lacks. The phases it carries are counted with it.
+			id, stale, err := newerParent(ctx, tx, sc, sleepSessionNewer, s.ContentHash, s.BedtimeStart, p, s.ExternalID)
 			if err != nil {
 				return fmt.Errorf("look up newer sleep session: %w", err)
 			}
 			if stale {
-				c.add(tSleep, 0, 1)
-				dropped := 0
-				for _, i := range byParent[s.ContentHash] {
-					if !attached[i] {
-						attached[i] = true
-						dropped++
-					}
+				given, err := w.giveStages(ctx, tx, sc, id, s, own, c)
+				if err != nil {
+					return err
 				}
-				if dropped > 0 {
-					c.add(tPhases, 0, dropped)
+				if !given {
+					c.add(tSleep, 0, 1)
+					if len(own) > 0 {
+						c.add(tPhases, 0, len(own))
+					}
 				}
 				continue
 			}
+			if onlyAsleep(s, own) {
+				kept, err := keepStoredStages(ctx, tx, sc, p, &s)
+				if err != nil {
+					return err
+				}
+				if kept {
+					c.add(tPhases, 0, len(own))
+					own = nil
+				}
+			}
 		}
-		parentID, isNew, err := writeSleepSession(ctx, tx, sc, sleepSessionRow(sc, p, s), s.Replaceable)
+		row := sleepSessionRow(sc, p, s)
+		parentID, isNew, err := writeSleepSession(ctx, tx, sc, row, s.Replaceable)
 		if err != nil {
 			return fmt.Errorf("insert sleep session: %w", err)
 		}
@@ -208,6 +244,14 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 			c.add(tSleep, 1, 0)
 		} else {
 			c.add(tSleep, 0, 1)
+			if sc.uv != nil && s.TotalSleepSeconds != nil {
+				// A row sealed before the column has_sleep learns it here.
+				holds := holdsSleep(func(c string) any { return deref(row[sleepShape.index[c]]) })
+				if _, err := tx.Exec(ctx, sleepSessionHolds, sc.tenant, sc.user, []int64{parentID}, []time.Time{s.BedtimeStart},
+					[]bool{holds}, s.BedtimeStart, s.BedtimeStart); err != nil {
+					return fmt.Errorf("note that a sleep session holds sleep: %w", err)
+				}
+			}
 			if s.Replaceable {
 				if err := advanceParent(ctx, tx, sc, sleepSessionAdvance, s.ContentHash, s.BedtimeStart); err != nil {
 					return fmt.Errorf("advance capture time of sleep session: %w", err)
@@ -219,13 +263,6 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 			nights = append(nights, nightSession{id: parentID, hash: s.ContentHash, start: s.BedtimeStart, end: s.BedtimeEnd, inBatch: true})
 		}
 
-		var own []model.SleepPhase
-		for _, i := range byParent[s.ContentHash] {
-			if !attached[i] {
-				own = append(own, phases[i])
-				attached[i] = true
-			}
-		}
 		if s.Replaceable {
 			if err := replaceSleepChildren(ctx, tx, sc, p, s, parentID, own); err != nil {
 				return err

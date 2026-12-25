@@ -157,6 +157,10 @@ paste into .env.
                                  under OHS_ENCRYPTION_KEY, after a key
                                  rotation (docs/key-rotation.md); prints counts
                                  and leaves a value no key opens as it is
+  restate --all                  ask the etl role to apply the current rules
+                                 to the stored records of every user again, at
+                                 the end of a rolling upgrade
+                                 (docs/self-hosting.md)
 
 A new key (ohs_sk_...) is printed once: store it, it cannot be shown again.
 To rotate: key create, deploy the new key, key revoke the old one.

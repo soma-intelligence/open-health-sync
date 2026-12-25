@@ -4,15 +4,20 @@ package etl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/maphash"
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/consent"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
+	"github.com/soma-intelligence/open-health-sync/internal/restate"
 )
 
 // Bounded memory for large objects.
@@ -496,17 +501,36 @@ func (z *zoneSeen) add(mr *model.MapResult, now time.Time) {
 // the developer set none (timezone_source 'explicit' is never overwritten)
 // and no later record taught one already (timezone_seen_at). The user row is
 // share locked by every running job of the user, so the update skips a locked
-// row instead of waiting: the next upload teaches the zone again.
-func learnUserZone(ctx context.Context, db Execer, sc scope, z zoneSeen) error {
-	_, err := db.Exec(ctx, `UPDATE ohs_core.end_users u
+// row instead of waiting: the next upload teaches the zone again. A first zone
+// asks for a background pass over the records stored without one.
+func learnUserZone(ctx context.Context, pool *pgxpool.Pool, sc scope, z zoneSeen) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("record user time zone: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	var first bool
+	err = tx.QueryRow(ctx, `UPDATE ohs_core.end_users u
 		SET timezone = $3, timezone_source = 'learnt', timezone_seen_at = $4
-		FROM (SELECT id FROM ohs_core.end_users
+		FROM (SELECT id, timezone IS NULL AS first FROM ohs_core.end_users
 			WHERE tenant_id = $1 AND id = $2 AND status = 'active'
 			  AND timezone_source IS DISTINCT FROM 'explicit'
 			  AND (timezone_seen_at IS NULL OR timezone_seen_at < $4)
 			FOR NO KEY UPDATE SKIP LOCKED) l
-		WHERE u.tenant_id = $1 AND u.id = l.id`, sc.tenant, sc.user, z.name, z.at)
+		WHERE u.tenant_id = $1 AND u.id = l.id
+		RETURNING l.first`, sc.tenant, sc.user, z.name, z.at).Scan(&first)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
+		return fmt.Errorf("record user time zone: %w", err)
+	}
+	if first {
+		if err := restate.Request(ctx, tx, sc.tenant, sc.user); err != nil {
+			return fmt.Errorf("record user time zone: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("record user time zone: %w", err)
 	}
 	return nil

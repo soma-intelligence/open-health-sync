@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/db"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/twin"
 )
@@ -68,6 +69,9 @@ func TestTwinReadsTheDayInProgress(t *testing.T) {
 					(tenant_id, user_id, provider, summary_date, step_count, resting_hr, content_hash)
 					VALUES ($1, $2, 'fitbit', $3, $4, $5, $6)`, tn.ID, u.ID, hour(back, 0).Format(time.DateOnly), int(total), 58+back%3, uuid.NewString())
 			}
+			// The first day with minutes of activity, after forty with steps alone.
+			sample("garmin", "moderate_activity_time", 30, hour(0, 0), hour(0, 23))
+			sample("garmin", "vigorous_activity_time", 12, hour(0, 0), hour(0, 23))
 			require.NoError(t, pool.SendBatch(ctx, &b).Close())
 
 			q := TwinQuery{Now: hour(0, 15.5), Location: loc}
@@ -77,6 +81,9 @@ func TestTwinReadsTheDayInProgress(t *testing.T) {
 			assert.Equal(t, "2026-03-12", frame.today.Format(time.DateOnly))
 			assert.InDelta(t, 58, frame.days[twinDaysBack-1][twin.RestingHeartRate], 0)
 			assert.InDelta(t, 59, frame.days[twinDaysBack-2][twin.RestingHeartRate], 0)
+			assert.InDelta(t, 42, frame.days[twinDaysBack-1][twin.ActiveMinutes], 0)
+			assert.False(t, math.IsNaN(frame.days[twinDaysBack-2][twin.StepCount]))
+			assert.True(t, math.IsNaN(frame.days[twinDaysBack-2][twin.ActiveMinutes]), "unknown before the first day that has them")
 
 			so, at, err := frame.soFar(ctx, pool, tn.ID, u.ID, q, "step_count")
 			require.NoError(t, err)
@@ -153,4 +160,54 @@ func TestTwinReadsTheDayInProgress(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The twin takes the HRV of a day from the daily summaries: from a row the server derived beside the provider's own,
+// and from a day that has a derived row alone.
+func TestTwinReadsADerivedHRVDay(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, db.TestDB(t))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	store := tenant.New(pool)
+	tn, _, err := store.CreateTenant(ctx, "twin")
+	require.NoError(t, err)
+	u, err := store.CreateUser(ctx, tn.ID, "derived")
+	require.NoError(t, err)
+	summary := func(date string, steps, resting, hrv any, derived bool) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `INSERT INTO ohs_data.daily_summaries
+			(tenant_id, user_id, provider, summary_date, step_count, resting_hr, hrv_avg_ms, derived, content_hash, metadata)
+			VALUES ($1, $2, 'fitbit', $3, $4, $5, $6, $7, $8, jsonb_build_object('derived', $7::boolean))`,
+			tn.ID, u.ID, date, steps, resting, hrv, derived, uuid.NewString())
+		require.NoError(t, err)
+	}
+	summary("2026-03-10", 9000, 58, nil, false)
+	summary("2026-03-10", nil, nil, 41.5, true)
+	summary("2026-03-11", nil, nil, 43.0, true)
+	frame, err := twinDays(ctx, pool, tn.ID, u.ID, TwinQuery{Now: time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC), Location: time.UTC})
+	require.NoError(t, err)
+	day := func(back int) twin.Day { return frame.days[twinDaysBack-1-back] }
+	assert.InDelta(t, 41.5, day(2)[twin.HRV], 0)
+	assert.InDelta(t, 9000, day(2)[twin.StepCount], 0)
+	assert.InDelta(t, 58, day(2)[twin.RestingHeartRate], 0)
+	assert.InDelta(t, 43, day(1)[twin.HRV], 0)
+	assert.True(t, math.IsNaN(day(0)[twin.HRV]))
+}
+
+// The minutes of activity of a day are the watch's, then the phone's where the watch has none.
+func TestTwinAddsTheMinutesOfADay(t *testing.T) {
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
+		write("apple_health", &model.MapResult{QuantitySamples: []model.QuantitySample{
+			appleSample(t, "apple_exercise_time", "min", statsWatch, "2026-05-04 10:00", "2026-05-04 10:30", 30),
+			appleSample(t, "apple_exercise_time", "min", statsPhone, "2026-05-04 10:10", "2026-05-04 10:20", 10),
+			appleSample(t, "apple_exercise_time", "min", statsPhone, "2026-05-04 16:00", "2026-05-04 16:25", 25)}})
+		q := TwinQuery{Now: localTime(t, "2026-05-05 09:00")}
+		ctx, err := q.begin(ctx, f.pool, f.tenant, user)
+		require.NoError(t, err)
+		require.Equal(t, statsHome, q.Location.String())
+		frame, err := twinDays(ctx, f.pool, f.tenant, user, q)
+		require.NoError(t, err)
+		assert.InDelta(t, 55, frame.days[twinDaysBack-2][twin.ActiveMinutes], 0)
+	})
 }

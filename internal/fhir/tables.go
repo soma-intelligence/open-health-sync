@@ -81,6 +81,8 @@ var activity = map[string]bool{
 	"apple_exercise_time":                true,
 	"moderate_activity_time":             true,
 	"vigorous_activity_time":             true,
+	"light_activity_time":                true,
+	"sedentary_time":                     true,
 	"apple_move_time":                    true,
 	"apple_stand_time":                   true,
 	"physical_effort":                    true,

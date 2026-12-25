@@ -73,6 +73,8 @@ func WriteSynthetic(ctx context.Context, pool *pgxpool.Pool, v *vault.Vault, ten
 		} else if !active {
 			return nil, ErrUserNotActive
 		}
+		sc := sc
+		sc.derived = &window{}
 		// The writer filters its input in place: give each attempt a copy.
 		acc := &model.MapResult{}
 		Accumulate(acc, mr)
@@ -92,7 +94,7 @@ func WriteSynthetic(ctx context.Context, pool *pgxpool.Pool, v *vault.Vault, ten
 		if err := writeCoverage(ctx, tx, sc, cov); err != nil {
 			return nil, err
 		}
-		if err := enqueueWebhooks(ctx, tx, sc, counts, cov); err != nil {
+		if err := enqueueWebhooks(ctx, tx, sc, counts, cov, *sc.derived); err != nil {
 			return nil, err
 		}
 		if err := tx.Commit(ctx); err != nil {

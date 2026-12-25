@@ -799,6 +799,15 @@ func fetchRecords(ctx context.Context, db Querier, tenantID, userID uuid.UUID, k
 		if err != nil {
 			return nil, err
 		}
+		var nights []*SleepSession
+		for _, id := range ids[KindSleep] {
+			if r, ok := out[obsKey{kind: KindSleep, id: id}]; ok {
+				nights = append(nights, r.Sleep)
+			}
+		}
+		if err := asleepOnly(ctx, db, rd, tenantID, userID, nights); err != nil {
+			return nil, err
+		}
 	}
 	if len(ids[KindWorkout]) > 0 {
 		err := fetchByIDs(ctx, db, "ohs_data.workouts", workoutSel.List("r"), tenantID, userID, ids[KindWorkout], spans[KindWorkout], "start_date", "timestamptz", func(r pgx.Rows) error {
@@ -807,6 +816,7 @@ func fetchRecords(ctx context.Context, db Querier, tenantID, userID uuid.UUID, k
 				return err
 			}
 			w.utc()
+			w.rename()
 			out[obsKey{kind: KindWorkout, id: w.ID}] = ObservationRecord{Kind: KindWorkout, Workout: &w}
 			return nil
 		})

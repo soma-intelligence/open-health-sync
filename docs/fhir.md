@@ -210,7 +210,7 @@ It is left out when none of them describes the measurement, rather than set to a
 |---|---|
 | `vital-signs` | `heart_rate`, `resting_heart_rate`, `respiratory_rate`, `oxygen_saturation`, `body_temperature`, `blood_pressure_systolic`, `blood_pressure_diastolic`, `body_mass`, `height`, `body_mass_index`, and the blood pressure panels |
 | `laboratory` | `blood_glucose`, `blood_alcohol_content` |
-| `activity` | steps, flights, distances, active energy, Apple exercise, move and stand time, moderate and vigorous activity time, push count, physical effort, walking and running speed, running and cycling power, running form metrics, strain and workout strain, and the other activity counts of the catalog (and their intraday variants); workouts; daily summaries |
+| `activity` | steps, flights, distances, active energy, Apple exercise, move and stand time, light, moderate and vigorous activity time, sedentary time, push count, physical effort, walking and running speed, running and cycling power, running form metrics, strain and workout strain, and the other activity counts of the catalog (and their intraday variants); workouts; daily summaries |
 | `survey` | the [self reports](self-reports.md): `reported_feeling`, `reported_mood`, `reported_stress`, `reported_energy`, `reported_sleep_quality`, `reported_muscle_soreness`, `reported_exertion`, `reported_pain`; each also carries `performer`, the Patient, since the person made the observation |
 | none | everything else: body composition, heart rate variability, VO2 max, the other temperatures, readiness scores, audio exposure, respiratory function, insulin, falls, UV, electrodermal activity, vascular age, pulse wave velocity, names outside the catalog, and sleep sessions (no HL7 category describes sleep) |
 
@@ -224,8 +224,8 @@ next to `activity`.
 
 | Record | IG measure |
 |---|---|
-| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
-| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day (Oura, Withings) or the interval (Health Connect) |
+| `moderate_activity_time` sample | LOINC 77592-4 (moderate physical activity), `min`, over the provider's day (Oura, Withings, Garmin) or the interval (Health Connect) |
+| `vigorous_activity_time` sample | LOINC 77593-2 (vigorous physical activity), `min`, over the provider's day (Oura, Withings, Garmin) or the interval (Health Connect) |
 | workout | LOINC 55411-3 (exercise duration), with the activity (73985-4), mean heart rate (55425-3) and maximum heart rate (55426-1) as components |
 | daily summary | its `total_kcal` component is LOINC 41979-6 (calories burned in 24 hours), its `step_count` 41950-7 and its `resting_hr` 40443-4 |
 
@@ -234,7 +234,10 @@ These Observations pass the IG's activity measure profile
 does not claim it: the IG derives from US Core 3.1.1 and requires a US Core Patient (a name and
 a gender), which the [Patient](#patient) does not carry. The moderate and vigorous minutes are
 each provider's own classes (Oura's medium and high activity, Withings' moderate and intense,
-Health Connect's moderate and vigorous activity intensity), kept apart, not summed.
+Garmin's moderate and vigorous intensity durations, Health Connect's moderate and vigorous
+activity intensity), kept apart, not summed. The IG has no measure for `light_activity_time`
+(Oura, Withings) and `sedentary_time` (Oura): they are Observations of the `activity`
+category in `min`, without a LOINC code or the IG's category.
 
 ### Glucose from a CGM
 

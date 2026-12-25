@@ -72,7 +72,7 @@ func TestHandleInbound_UpdateTypes(t *testing.T) {
 // and for a recovery (named by its sleep) "<sleep id>_recovery".
 func TestHandleInbound_DeletionIsStoredAndMapped(t *testing.T) {
 	c := inboundConnector()
-	recoveryFigures := []string{"recovery_score", "resting_hr"}
+	recoveryFigures := []string{"recovery_score", "resting_hr", "hrv_avg_ms"}
 	for typ, want := range map[string]model.Deletion{
 		// A sleep's deletion takes its recovery, and the recovery's figures of
 		// the day's summary, with it.

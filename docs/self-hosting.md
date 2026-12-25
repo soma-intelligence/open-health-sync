@@ -244,7 +244,7 @@ and apply when each process next starts. **Bootstrap** settings are only read fr
 | `OHS_HOSTED_METRICS` | `false` | For an instance run as a hosted service. `true` counts the answers of `GET /v1/users/{id}/samples` per project and UTC day (by response class, and empty or not), and keeps the time of each project's first complete read of the day and of its first live sync, in this database: see [hosted metrics](observability.md#hosted-metrics). Nothing is sent anywhere. Give it to the `etl` processes first, then to every `api` process |
 | `OHS_CONSENT_REQUIRED` | `false` | Store nothing from a source until the user's [consent](consent.md) for it is recorded; by default a source without consent stores everything |
 | `OHS_AUDIT_RETENTION_DAYS` | `365` | Delete [audit events](audit-log.md) older than this many days, once a day; 0 keeps every event |
-| `OHS_RETENTION_DAYS` | `0` | Delete raw files and normalized data older than this many days (the HealthKit record aliases of those rows included; deletion tombstones, tags and app records are kept). The chart of an EHR goes by when a pull last saw a resource, a week later; 0 keeps everything |
+| `OHS_RETENTION_DAYS` | `0` | Delete raw files and normalized data older than this many days (the HealthKit record aliases of those rows included; deletion tombstones, tags and app records are kept). The chart of an EHR goes by when a pull last saw a resource, a week later; 0 keeps everything. After it is raised, a background pass can write the two or three days at the old cut again from the samples that remain. Next to the cutoff, one day per provider can keep a figure that also counts on the day it moved to (figures sent with a date and no time zone), until the retention removes it |
 | `OHS_PULLS_PER_PROVIDER` | `4` | Pulls of one provider running at once, across every `collect` instance. See [provider rate limits](background-sync.md#provider-rate-limits) |
 | `OHS_BACKFILLS_PER_PROVIDER` | `2` | Of those, backfills of new connections |
 | `OHS_PULL_CONCURRENCY` | `4` | Pulls one `collect` process runs at once, all providers together (1 to 256). Each holds a database connection while it writes: see [pool size](#database-pool-size). 0.4.0 and later |
@@ -469,6 +469,33 @@ Without compose, the order is the same: back up, stop `ohs`, replace the binary,
 with `ohs up` (or run `ohs migrate up` before `ohs serve`). Several processes on one database
 (split roles) must all run the same version: stop them all, migrate once, then start the new
 version everywhere.
+
+A release can also correct a rule that applies to what is already stored. The `etl` role then goes over
+the stored records in the background, one user at a time, from a minute after the start. It needs no
+command, works half of the time at most and goes on where it was after a restart. The
+[demo data](demo.md) (34,000 samples) took 0.1 seconds to correct what is worn; a user with 210,000 Health
+Connect samples, all to correct, took 7 seconds of work, so about 15 with the rests. Writing the daily
+summaries again took 8 seconds of work for three years of a watch and a phone (790,000 samples of steps and
+energy). Moving five years of days sent without a time zone (16,000 figures among 540,000 samples) to the user's
+zone took 15 seconds, at most 1.5 in a row. The log says
+[`restate: pass done`](observability.md#logs) at the end.
+
+What an old process stores after a user had their pass keeps the old rule, and nothing corrects it by
+itself. Ask for a new pass over everyone when an old process may have written beside the new one: at the
+end of a rolling upgrade, and after a rollback once the new version runs again:
+
+```sh
+docker compose --env-file .env -f deploy/docker-compose.yml exec ohs /ohs admin restate --all
+```
+
+A stored record that no longer opens (a damaged row, a lost key) stops the pass of its user. After more
+than the life of a cached key the pass goes on without that part, a month or a day, and logs
+`restate: part set aside`. This lists the parts; the command above tries them again once the cause is
+repaired:
+
+```sql
+SELECT tenant_id, user_id, set_aside FROM ohs_sync.restates WHERE set_aside <> '{}';
+```
 
 With the Helm chart, see [Upgrading](helm.md#upgrading) there: a Job applies the migrations
 before the new pods start.

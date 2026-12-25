@@ -235,7 +235,7 @@ func TestMapSleep_TypesAndMidnight(t *testing.T) {
 	assert.Equal(t, "2026-03-02", s.BedtimeEnd.In(paris(t)).Format(time.DateOnly))
 	assert.Equal(t, "2026-03-02", s.Metadata["day"], "Oura's day is the wake-up day")
 	checkPhases(t, s, night.SleepPhases)
-	assert.Len(t, night.QuantitySamples, 2, "long_sleep: resting heart rate and respiratory rate")
+	assert.Len(t, night.QuantitySamples, 3, "long_sleep: resting heart rate, respiratory rate and HRV")
 
 	for _, typ := range []string{"sleep", "late_nap"} {
 		res := mustMap(t, DataTypeSleep, edit(t, fixture(t, DataTypeSleep, 1), map[string]any{"type": typ}))

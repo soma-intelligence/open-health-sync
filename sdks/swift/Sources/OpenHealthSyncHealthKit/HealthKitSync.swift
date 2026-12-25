@@ -710,10 +710,15 @@ public enum HealthKitLines {
             course: location.course >= 0 ? location.course : nil)
     }
 
+    /// Whether HealthKit says the value was typed by hand. A sample that does not say is nil, not false.
+    static func userEntered(_ metadata: [String: Any]?) -> Bool? {
+        metadata?[HKMetadataKeyWasUserEntered] as? Bool
+    }
+
     static func provenanceOf(_ sample: HKSample) -> LineProvenance {
         let revision = sample.sourceRevision
         let os = revision.operatingSystemVersion
-        let wasUserEntered = (sample.metadata?[HKMetadataKeyWasUserEntered] as? Bool) ?? false
+        let wasUserEntered = userEntered(sample.metadata)
         return LineProvenance(
             sourceName: revision.source.name,
             sourceBundleId: revision.source.bundleIdentifier,

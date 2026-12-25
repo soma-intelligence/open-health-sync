@@ -39,7 +39,7 @@ const maxSession = 24 * time.Hour
 // mapTrendDay turns one trends day into a SleepSession and its phases per
 // session, the night's heart rate, HRV and breathing rate readings as
 // samples, and a nightly hrv_rmssd sample when the day carries the night's
-// HRV but no readings.
+// HRV or its readings: the day takes its HRV from it, not from the readings.
 //
 // The day's score and quality figures belong to the night as a whole: they
 // go on its longest session. Bed and room temperature have no canonical
@@ -99,11 +99,12 @@ func mapTrendDay(fields map[string]any, userID string) (*model.MapResult, error)
 		}
 		m := &sessions[main].session
 		dayFigures(m, d)
-		if !hasSeries(d, seriesHRV) && m.HRVAvgMs != nil {
+		if m.HRVAvgMs != nil {
 			s := sample(userID, "hrv_"+d.Day, model.QTHRVRMSSD, "ms", *m.HRVAvgMs, m.BedtimeStart, m.BedtimeEnd,
 				map[string]any{model.MetadataSummaryDate: d.Day, "session_id": m.ExternalID})
 			s.ContentHash = hash(userID, "date", d.Day, "quantity_type", model.QTHRVRMSSD)
-			s.Replaceable = true
+			// The night is that of the longest session, which can change with the next copy.
+			s.Replaceable, s.SupersedeMoved = true, true
 			res.QuantitySamples = append(res.QuantitySamples, s)
 		}
 		for _, b := range sessions {
@@ -275,16 +276,6 @@ func sessionID(s Session) string {
 		return t.Format(time.RFC3339)
 	}
 	return ""
-}
-
-// hasSeries reports whether any session of d carries readings of key.
-func hasSeries(d TrendDay, key string) bool {
-	for _, s := range d.Sessions {
-		if len(s.Timeseries[key]) > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 // stats returns the mean (to two decimals), minimum and maximum of the

@@ -253,9 +253,10 @@ func one(s model.QuantitySample) *model.MapResult {
 }
 
 // dailySample builds the Replaceable sample of a daily point. A daily point
-// has a date and no time or offset, so it spans that date in UTC and claims
-// no time zone: the ETL files it under the date itself. The hash leaves the
-// value out, so a recomputed day replaces the stored figure.
+// has a date and no time or offset, so it spans that date in UTC, claims no
+// time zone and is DateOnly: the ETL moves it to that date in the user's zone.
+// The hash leaves the value out, so a recomputed day replaces the stored figure.
+// The ETL lists the types sent this way: dateOnlySources, internal/etl.
 func dailySample(p point, userID string, date civilDate, qt, unit string, v float64, md map[string]any) (model.QuantitySample, error) {
 	day, err := date.time()
 	if err != nil {
@@ -278,6 +279,7 @@ func dailySample(p point, userID string, date civilDate, qt, unit string, v floa
 		EndDate:         day.AddDate(0, 0, 1).Add(-time.Second),
 		Metadata:        md,
 		Replaceable:     true,
+		DateOnly:        true,
 	}
 	s.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id":       userID,

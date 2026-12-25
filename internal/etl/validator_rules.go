@@ -462,6 +462,16 @@ var rangeRules = map[string]rangeRule{
 		Unit:    "min",
 		HardMin: 0, HardMax: 1440, SoftMin: 0, SoftMax: 600,
 	},
+	// Light activity and time without movement fill most of a day, so only the
+	// minutes of one day bound them.
+	model.QTLightActivityTime: {
+		Unit:    "min",
+		HardMin: 0, HardMax: 1440, SoftMin: 0, SoftMax: 1440,
+	},
+	model.QTSedentaryTime: {
+		Unit:    "min",
+		HardMin: 0, HardMax: 1440, SoftMin: 0, SoftMax: 1440,
+	},
 
 	// A person's own ratings. The scale is the contract (model.SelfReportScales):
 	// the connector refuses anything else before it is stored, so these bounds

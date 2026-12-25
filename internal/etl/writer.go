@@ -107,6 +107,17 @@ type scope struct {
 	captured time.Time
 	uv       *vault.UserVault
 	hours    hourSet
+	// stale, set by begin, collects the local days of the additive samples the
+	// write removed, and the days beside them (goneDays): the derived row of
+	// each is merged again (finish). nil collects nothing.
+	stale map[dayKey]*time.Location
+	// derived, set by the callers that announce what they wrote, collects the
+	// days whose derived row was written or dropped. nil collects nothing.
+	derived *window
+	// kept, set by the background pass, is where the samples retention has
+	// certainly not cut start: a derived day that can depend on one before it is
+	// left as it is. Zero leaves none.
+	kept time.Time
 	// zone is the user's time zone (end_users.timezone), nil when the user
 	// has none: the zone of the local day of a record whose metadata names
 	// no zone of its own (scope.location).
@@ -236,11 +247,9 @@ type batchWrite struct {
 	c  Counts
 	// aliased is MapResult.AliasExternalIDs of the object.
 	aliased bool
-	// staleDays are the local days of the additive samples the deletions
-	// removed.
-	staleDays map[dayKey]*time.Location
-	// days are the days the chunks written so far touched (touchedDays),
-	// with the first zone seen for each.
+	// days are the days the records written so far touched (touchedDays),
+	// with the first zone seen for each. The caller derives them after the
+	// write.
 	days map[dayKey]*time.Location
 }
 
@@ -251,6 +260,7 @@ type batchWrite struct {
 // which acc then does not show.
 func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) (*batchWrite, error) {
 	bw := &batchWrite{w: w, sc: sc, c: Counts{}, aliased: acc.AliasExternalIDs}
+	bw.sc.stale = map[dayKey]*time.Location{}
 	if sc.uv != nil {
 		bw.sc.hours = hourSet{}
 	}
@@ -278,24 +288,33 @@ func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapR
 		if err != nil {
 			return nil, fmt.Errorf("apply deletions: %w", err)
 		}
-		bw.staleDays = days
+		mergeDays(bw.sc.stale, days)
 	}
 	return bw, nil
 }
 
 // writeRecords writes the records of acc: it drops those of a tombstoned
-// provider record (acc is filtered in place), converts the clear rows they can
-// meet, writes every family in a fixed order, then the aliases of an aliased
-// object, and collects the hours of the quantity samples.
+// provider record (acc is filtered in place), moves the dates without a zone to
+// the user's zone, converts the clear rows the records can meet, writes every
+// family in a fixed order, then the aliases of an aliased object, and collects
+// the hours and the days of the quantity samples.
 func (bw *batchWrite) writeRecords(ctx context.Context, tx TxLike, acc *model.MapResult) error {
 	w, sc, c := bw.w, bw.sc, bw.c
 	if err := dropTombstoned(ctx, tx, sc, acc, c); err != nil {
 		return err
 	}
+	// From here on acc is the write's own: the caller's keeps what the mapper
+	// gave, dates included (dates.go).
+	own := *acc
+	acc = &own
+	anchorDates(sc, acc)
 	// The clear rows the batch can meet are converted first (legacy.go);
 	// from here on every hash is the stored one: keyed when the job holds
 	// keys. touchedDays reads only types, times and zones.
 	if err := convertBatchLegacy(ctx, tx, sc, acc); err != nil {
+		return err
+	}
+	if err := convertAnchoredLegacy(ctx, tx, sc, acc.QuantitySamples); err != nil {
 		return err
 	}
 	acc = sc.keyed(acc)
@@ -318,7 +337,18 @@ func (bw *batchWrite) writeRecords(ctx context.Context, tx TxLike, acc *model.Ma
 	}
 	steps := []step{
 		flat(tQuantity, len(acc.QuantitySamples), func() (int, int, error) {
-			return w.writeQuantitySamples(ctx, tx, sc, acc.QuantitySamples)
+			// What is dropped here is dropped for the days and hours below
+			// too.
+			kept, dropped, err := settleMoved(ctx, tx, sc, acc.QuantitySamples)
+			if err != nil {
+				return 0, 0, err
+			}
+			acc.QuantitySamples = kept
+			if err := staleRefiled(ctx, tx, sc, kept); err != nil {
+				return 0, 0, err
+			}
+			written, skipped, err := w.writeQuantitySamples(ctx, tx, sc, acc.QuantitySamples)
+			return written, skipped + dropped, err
 		}),
 		flat(tCategory, len(acc.CategorySamples), func() (int, int, error) {
 			return w.writeCategorySamples(ctx, tx, sc, acc.CategorySamples)
@@ -372,26 +402,14 @@ func (bw *batchWrite) writeRecords(ctx context.Context, tx TxLike, acc *model.Ma
 	for _, s := range acc.QuantitySamples {
 		sc.hours.add(s.QuantityType, s.StartDate)
 	}
+	bw.days = mergeDays(bw.days, touchedDays(sc, acc))
 	return nil
 }
 
 // writeChunk writes one slice of the object's bulk records (chunk is filtered
-// in place) and remembers the days it touched.
+// in place).
 func (bw *batchWrite) writeChunk(ctx context.Context, tx TxLike, chunk *model.MapResult) error {
-	if err := bw.writeRecords(ctx, tx, chunk); err != nil {
-		return err
-	}
-	bw.days = mergeDays(bw.days, touchedDays(bw.sc, chunk))
-	return nil
-}
-
-// touched returns the days the whole write touched: those of its chunks, then
-// those of acc, the records finish wrote (filtered).
-func (bw *batchWrite) touched(acc *model.MapResult) map[dayKey]*time.Location {
-	if len(bw.days) == 0 {
-		return touchedDays(bw.sc, acc)
-	}
-	return mergeDays(bw.days, touchedDays(bw.sc, acc))
+	return bw.writeRecords(ctx, tx, chunk)
 }
 
 // mergeDays adds to dst the days of src it does not hold yet, so the first
@@ -410,7 +428,7 @@ func mergeDays(dst, src map[dayKey]*time.Location) map[dayKey]*time.Location {
 
 // finish writes acc, the records of the object that did not go through
 // writeChunk, then recomputes the hourly buckets of every hour the whole
-// write touched and the derived daily rows of the days its deletions left
+// write touched and the derived daily rows of the days the rows it removed left
 // stale. It returns the counts of the whole write.
 func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResult) (Counts, error) {
 	sc, c := bw.sc, bw.c
@@ -420,20 +438,17 @@ func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResul
 	if err := recomputeHourSet(ctx, tx, sc, sc.hours); err != nil {
 		return nil, err
 	}
-	// The days whose additive samples a deletion removed are summed again.
-	// The days the batch's own samples touch are left to the caller, which
-	// derives them after this write. Most batches delete nothing, so the
-	// batch's days are only collected when there is something to subtract.
-	staleDays := bw.staleDays
-	if len(staleDays) > 0 {
-		for k := range bw.touched(acc) {
-			delete(staleDays, k)
-		}
+	// The days whose additive samples a deletion or a moved date removed are
+	// merged again. The days the batch's own samples touch are left to the
+	// caller, which derives them after this write.
+	staleDays := sc.stale
+	for k := range bw.days {
+		delete(staleDays, k)
 	}
 	if len(staleDays) > 0 {
 		n, k, err := deriveDailySummaries(ctx, tx, sc, staleDays)
 		if err != nil {
-			return nil, fmt.Errorf("derive daily summaries after deletions: %w", err)
+			return nil, fmt.Errorf("derive the daily summaries left stale: %w", err)
 		}
 		if n+k > 0 {
 			c.add(tDaily, n, k)
@@ -450,12 +465,17 @@ func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResul
 // The quantity lock is also taken for a batch with deletions only: removing a
 // sample recomputes its hourly bucket (RecomputeHours), which takes that lock,
 // and taking it there, after the daily lock of a figure clearing, would break
-// the order. Without keys the merge is one SQL statement and needs no lock.
+// the order. Without keys the merge is one SQL statement and needs no lock, but a
+// deletion does: a row the background pass moves to another start at the same time
+// (restateDates) is a new row, which a DELETE that waited for the old one misses.
 // bulk counts the samples of the batch acc does not hold (the chunks of a large
 // object).
 func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) error {
 	if sc.uv == nil {
-		return nil
+		if len(acc.Deletions) == 0 {
+			return nil
+		}
+		return lockUserTable(ctx, tx, tQuantity, sc)
 	}
 	replaceable := func(n int, f func(int) bool) bool {
 		for i := range n {
@@ -717,8 +737,9 @@ func insertMissing(ctx context.Context, tx TxLike, sc scope, table, timeCol, kin
 // temp to the stored rows with the same (kindCol, timeCol, content_hash), and
 // returns how many stored rows changed. The kind is part of the join so each
 // staged row finds its stored copy through the type index. extra are the
-// promoted columns that follow metadata.
-func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kindCol, temp string, figures, extra []string, wd window) (int, error) {
+// promoted columns that follow metadata, refiles those of them whose change
+// counts as one of a figure (shape.refiles).
+func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kindCol, temp string, figures, extra, refiles []string, wd window) (int, error) {
 	at := pgx.Identifier{timeCol}.Sanitize()
 	kind := pgx.Identifier{kindCol}.Sanitize()
 	set := make([]string, 0, len(figures)+2+len(extra))
@@ -733,6 +754,9 @@ func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kind
 	set = append(set, "metadata = s.metadata", "captured_at = s.captured_at")
 	for _, x := range extra {
 		set = append(set, x+" = s."+x)
+	}
+	for _, x := range refiles {
+		stored, merged = append(stored, "t."+x), append(merged, "s."+x)
 	}
 	tag, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %[1]s t SET %[2]s FROM %[3]s s
 		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[4]s BETWEEN $3 AND $4

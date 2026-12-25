@@ -67,6 +67,13 @@ func TestParseTimeInReadsDatesInTheZone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, time.Date(2026, 10, 20, 6, 0, 0, 0, time.UTC), got, "a full time ignores the zone")
 
+	// Santiago skips the midnight that starts September 6: the day starts at 01:00.
+	santiago, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+	got, err = parseTimeIn("2026-09-06", santiago)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC), got.UTC())
+
 	_, err = parseTimeIn("20/10/2026", paris)
 	assert.Error(t, err)
 

@@ -261,7 +261,7 @@ func TestMapRecovery(t *testing.T) {
 	assert.Equal(t, time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC), d.SummaryDate)
 	assert.InDelta(t, 48.0, *d.RecoveryScore, 1e-9)
 	assert.InDelta(t, 55.0, *d.RestingHR, 1e-9)
-	assert.Nil(t, d.HRVAvgMs, "RMSSD is not written into the generic HRV column")
+	assert.InDelta(t, 41.25, *d.HRVAvgMs, 1e-9, "the HRV of a day is an RMSSD, as WHOOP's is")
 	assert.Nil(t, d.StrainScore, "left for the cycle to fill")
 	assert.Equal(t, "aaaaaaaa-0000-4000-8000-000000000003_recovery", d.RecordID,
 		"a tombstoned recovery's figures are not written again")

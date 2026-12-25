@@ -153,7 +153,8 @@ func figures(r *read.ObservationRecord) []figure {
 
 // Add writes the Observation of r, unless its category is not shared or
 // Skip leaves it out. A figure of r that belongs to another category is
-// left out of the Observation on the same terms. Past Max it returns
+// left out of the Observation on the same terms, and a day left without any
+// goes. Past Max it returns
 // ErrTooLarge.
 func (s *Snapshot) Add(r read.ObservationRecord) error {
 	cat, prov := RecordCategory(r), RecordProvider(r)
@@ -176,15 +177,19 @@ func (s *Snapshot) Add(r read.ObservationRecord) error {
 		v := *r.Daily
 		r.Daily = &v
 	}
-	kept := map[string]bool{}
+	kept, withheld := map[string]bool{}, false
 	for _, f := range figures(&r) {
 		switch {
 		case *f.v == nil:
 		case s.allowed(prov, f.category):
 			kept[f.category] = true
 		default:
-			*f.v = nil
+			*f.v, withheld = nil, true
 		}
+	}
+	// The server writes a day for its heart figures alone, too.
+	if withheld && r.Kind == read.KindDaily && !r.Daily.HasFigure() {
+		return nil
 	}
 	o := fhir.FromRecord(s.o.User, r)
 	if _, err := io.WriteString(s.w, ","); err != nil {

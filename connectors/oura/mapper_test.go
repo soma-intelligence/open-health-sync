@@ -96,7 +96,7 @@ func paris(t *testing.T) *time.Location {
 func TestMapDailyActivity(t *testing.T) {
 	line := fixture(t, DataTypeDailyActivity, 0)
 	res := mustMap(t, DataTypeDailyActivity, line)
-	require.Len(t, res.QuantitySamples, 5)
+	require.Len(t, res.QuantitySamples, 8)
 	require.Empty(t, model.CanonicalizeUnits(&res), "seconds convert to the storage unit")
 	assertCanonical(t, res.QuantitySamples)
 	m := byType(res.QuantitySamples)
@@ -119,7 +119,8 @@ func TestMapDailyActivity(t *testing.T) {
 	assert.Equal(t, 2500.0, s.Metadata["total_calories"])
 	assert.Equal(t, "2026-03-01_step_count", s.ExternalID)
 	assert.True(t, s.Replaceable)
-	assert.False(t, s.SupersedeMoved, "keyed by the day, not by one record's start")
+	assert.True(t, s.SupersedeMoved, "it replaces the copy of the day sent without a timestamp")
+	assert.False(t, s.DateOnly, "the document has an offset")
 	assert.True(t, s.IsPrimarySource)
 }
 
@@ -245,8 +246,8 @@ func TestMapSleep_Night(t *testing.T) {
 	assert.Equal(t, model.SleepStageAwake, res.SleepPhases[0].Phase)
 	assert.Equal(t, 600, res.SleepPhases[0].DurationS)
 
-	// The main sleep re-emits resting heart rate and respiratory rate.
-	require.Len(t, res.QuantitySamples, 2)
+	// The main sleep re-emits resting heart rate, respiratory rate and HRV.
+	require.Len(t, res.QuantitySamples, 3)
 	assertCanonical(t, res.QuantitySamples)
 	m := byType(res.QuantitySamples)
 	assert.InDelta(t, 50.0, m[model.QTRestingHeartRate].Value, 1e-9)
@@ -259,6 +260,17 @@ func TestMapSleep_Night(t *testing.T) {
 	assert.Equal(t, "sleep-0001_resting_heart_rate", m[model.QTRestingHeartRate].ExternalID)
 	_, hasSDNN := m[model.QTHRVSDNN]
 	assert.False(t, hasSDNN, "Oura HRV is RMSSD, never hrv_sdnn")
+}
+
+func TestMapSleep_HRVIsASampleToo(t *testing.T) {
+	res := mustMap(t, DataTypeSleep, edit(t, fixture(t, DataTypeSleep, 0), map[string]any{"type": "long_sleep", "average_hrv": 47}))
+	s, ok := byType(res.QuantitySamples)[model.QTHRVRMSSD]
+	require.True(t, ok)
+	assert.Equal(t, 47.0, s.Value)
+	assert.Equal(t, "ms", s.Unit)
+	assert.True(t, s.SupersedeMoved)
+	assert.True(t, res.SleepSessions[0].BedtimeStart.Equal(s.StartDate))
+	assert.True(t, res.SleepSessions[0].BedtimeEnd.Equal(s.EndDate))
 }
 
 // A nap is a session with its stages, without the resting figures.
@@ -370,6 +382,8 @@ func TestMapDailySpO2(t *testing.T) {
 	assert.True(t, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC).Equal(s.StartDate), "no timestamp: a UTC day")
 	assert.Equal(t, 5.0, s.Metadata["breathing_disturbance_index"])
 	assert.True(t, s.Replaceable)
+	assert.True(t, s.DateOnly, "a date without a time zone")
+	assert.True(t, res.QuantitySamples[1].DateOnly)
 
 	assert.True(t, isEmpty(mustMap(t, DataTypeDailySpO2, fixture(t, DataTypeDailySpO2, 1))), "no average and no index, nothing stored")
 }
@@ -567,3 +581,36 @@ func TestOffsetZone(t *testing.T) {
 
 // isEmpty reports whether a returned result holds no record.
 func isEmpty(r model.MapResult) bool { return r.IsEmpty() }
+
+func TestMapDailyActivity_TotalEnergyAndQuietTime(t *testing.T) {
+	line := edit(t, fixture(t, DataTypeDailyActivity, 0), map[string]any{
+		"total_calories": 2410, "low_activity_time": 9000, "sedentary_time": 28800})
+	res := mustMap(t, DataTypeDailyActivity, line)
+	require.Empty(t, model.CanonicalizeUnits(&res))
+	m := byType(res.QuantitySamples)
+	assert.InDelta(t, 2410, m[model.QTTotalEnergyBurned].Value, 1e-9)
+	assert.InDelta(t, 150, m[model.QTLightActivityTime].Value, 1e-9)
+	assert.InDelta(t, 480, m[model.QTSedentaryTime].Value, 1e-9)
+	assert.Equal(t, 28800.0, m[model.QTStepCount].Metadata["sedentary_time"], "the metadata copy stays")
+	line = edit(t, line, map[string]any{"sedentary_time": nil})
+	assert.NotContains(t, byType(mustMap(t, DataTypeDailyActivity, line).QuantitySamples), model.QTSedentaryTime)
+}
+
+// A daily document that lost its timestamp has a day and no zone.
+func TestMapDaily_WithoutTimestampIsADate(t *testing.T) {
+	for _, dt := range []string{DataTypeDailyActivity, DataTypeDailyReadiness, DataTypeDailySleep, DataTypeVO2Max} {
+		for _, ts := range []any{"", nil} {
+			res := mustMap(t, dt, edit(t, fixture(t, dt, 0), map[string]any{"timestamp": ts}))
+			require.NotEmpty(t, res.QuantitySamples, dt)
+			for _, s := range res.QuantitySamples {
+				assert.True(t, s.DateOnly, "%s %s", dt, s.QuantityType)
+				assert.False(t, s.SupersedeMoved, "%s %s", dt, s.QuantityType)
+				assert.NotContains(t, s.Metadata, "timezone")
+			}
+		}
+		for _, s := range mustMap(t, dt, fixture(t, dt, 0)).QuantitySamples {
+			assert.False(t, s.DateOnly, "%s %s has an offset", dt, s.QuantityType)
+			assert.True(t, s.SupersedeMoved, "%s %s has an offset", dt, s.QuantityType)
+		}
+	}
+}

@@ -109,7 +109,7 @@ header asks (one minute without one), for every Eight Sleep connection of the in
 |---|---|
 | A session's `stages` (`awake`, `light`, `deep`, `rem`, each with a `duration` in seconds, one after the other from the session's `ts`) | `SleepSession` per session: bed time from `ts` to the end of the last stage, deep, light, REM and awake seconds, total sleep = deep + light + REM. `SleepPhase` rows for each stage. `out` (out of bed) is not a phase and a trailing `out` is not in the night |
 | The day's `score` | The session's sleep score (0 to 100) |
-| `sleepQualityScore.hrv.current` | The session's HRV average (ms). When the night has no HRV readings, also one `hrv_rmssd` sample over the night (**to confirm** that Eight Sleep's HRV is RMSSD, as its app says) |
+| `sleepQualityScore.hrv.current` | The session's HRV average (ms). Also one `hrv_rmssd` sample over the night, which fills `hrv_avg_ms` of `/daily` (**to confirm** that Eight Sleep's HRV is RMSSD, as its app says) |
 | `sleepQualityScore.respiratoryRate.current` | The session's respiratory rate (breaths per minute) |
 | `timeseries.heartRate` | `heart_rate` samples (bpm) |
 | `timeseries.hrv` | `hrv_rmssd` samples (ms) and the session's HRV average when the day has none (**to confirm** the key) |

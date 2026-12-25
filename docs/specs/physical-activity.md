@@ -29,16 +29,27 @@ rest, and they do not carry its category.
    Each provider's own classes are kept as they are: Open Health Sync does not reclassify
    activity from heart rate or METs. The two are kept apart, not summed, so a client can apply
    its own rule (the WHO counts one vigorous minute as two moderate ones).
+
+   Two more types, `light_activity_time` and `sedentary_time`, hold the provider's light class
+   and its time without movement, in minutes, with no LOINC code. `sedentary_time` is time
+   without movement, not time in a chair. They follow the same rules as the two above.
+
+   Oura's `sedentary_time` is its inactive time, without sleep, rest and time without the ring,
+   which it counts apart. Polar's `inactive_duration` is not stored as this type and stays in the
+   metadata: Polar documents it as "the duration of the inactivity" and does not say whether it
+   holds sleep or time without the device.
 2. Mappings:
 
-   | Provider | Source | `moderate_activity_time` | `vigorous_activity_time` |
-   |---|---|---|---|
-   | Oura | `daily_activity` | `medium_activity_time` (seconds) | `high_activity_time` (seconds) |
-   | Withings | `getactivity` | `moderate` (seconds) | `intense` (seconds) |
+   | Provider | Source | `light_activity_time` | `moderate_activity_time` | `vigorous_activity_time` | `sedentary_time` |
+   |---|---|---|---|---|---|
+   | Oura | `daily_activity` | `low_activity_time` (seconds) | `medium_activity_time` (seconds) | `high_activity_time` (seconds) | `sedentary_time` (seconds) |
+   | Withings | `getactivity` | `soft` (seconds) | `moderate` (seconds) | `intense` (seconds) | |
+   | Garmin | `dailies` | | `moderateIntensityDurationInSeconds` | `vigorousIntensityDurationInSeconds` | |
 
-   Both samples cover the provider's local day, are keyed by the day (and the Withings device),
+   The samples cover the provider's local day, are keyed by the day (and the Withings device),
    and are replaceable like the other daily totals of these documents: a day re-sent with new
-   minutes replaces the stored value. A zero is stored as zero; a figure the provider leaves
+   minutes replaces the stored value. Two Withings devices of one person each send a total for the
+   same day: the daily summary takes one, the larger, and never their sum. A zero is stored as zero; a figure the provider leaves
    out gives no sample. The metadata copies stay, so nothing a client reads today changes.
 3. Reads need nothing new: `/samples?type=moderate_activity_time`, `/samples/stats` (weekly
    totals are a sum of daily ones), CSV and Parquet exports, the archive, the MCP tools.

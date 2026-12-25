@@ -44,6 +44,8 @@ func TestOf(t *testing.T) {
 		"skin_temperature":             Body,
 		"moderate_activity_time":       Activity,
 		"vigorous_activity_time":       Activity,
+		"light_activity_time":          Activity,
+		"sedentary_time":               Activity,
 		"mood":                         Mental,
 		"environmental_audio_exposure": Other,
 		"HEART_RATE":                   Heart,

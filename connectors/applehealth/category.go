@@ -54,8 +54,8 @@ var categoryValueLabels = map[string]map[int]string{
 		4: "estrogen_surge",
 	},
 	"apple_stand_hour": {
-		0: "idle",
-		1: "stood",
+		0: model.StandHourLabel(0),
+		1: model.StandHourLabel(1),
 	},
 	"pregnancy_test_result": {
 		1: "negative",

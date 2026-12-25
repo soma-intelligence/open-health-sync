@@ -43,6 +43,17 @@ WebhookEventType = Literal["data.written", "data.deleted", "data.erased", "user.
 # Provider fields kept as is, plus timezone (IANA name) when known.
 Metadata = Dict[str, Any]
 
+# Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+# those of a day the server added up from samples (`derived` is true).
+# Any key can be there. The schema names these:
+#   timezone (str)
+#   derived (bool): True when the server added the day up from samples.
+#   basal_kcal (float)
+#   distance_cycling_m (float)
+#   totals (Dict[str, DayTotal]): What each total of a derived day is made of, by quantity type. A total added up from the interval records of a source has the name of the total (`step_count`).
+#   figures (Dict[str, DayFigure]): What is behind the heart figures of a derived day, by figure (`resting_hr`, `hrv_avg_ms`). Each is the mean of the records of one source.
+DailyMetadata = Dict[str, Any]
+
 # Orders of source slugs, best first, keyed by metric, group or `*`.
 SourceOrders = Dict[str, List[str]]
 
@@ -60,9 +71,32 @@ LabStatus = Literal["preliminary", "final", "amended", "corrected", "cancelled"]
 # HL7 v3 ObservationInterpretation flags; HH, LL and AA are the critical ones. An upload may send `critical`, stored as AA.
 LabInterpretation = Literal["H", "L", "N", "A", "HH", "LL", "AA"]
 
+# A FHIR R4 Bundle, DiagnosticReport or Observation of category laboratory. A
+# DiagnosticReport's results are resolved in the Bundle (by fullUrl or Type/id) or in
+# its contained resources. See docs/labs.md for the elements read and those rejected.
+# Any key can be there. The schema names these:
+#   resourceType (Literal["Bundle", "DiagnosticReport", "Observation"])
+FHIRLabUpload = Dict[str, Any]
+
 # The consent categories a share link can hold: those with records in the FHIR view.
 # location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
 ShareCategory = Literal["activity", "heart", "blood_pressure", "glucose", "respiratory", "body", "sleep", "other"]
+
+# A FHIR R4 resource of the user's health records as the health system wrote it, under
+# this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+# the elements of its type in the FHIR specification; only those below are listed here.
+# Any key can be there. The schema names these:
+#   resourceType (Literal["Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure", "DiagnosticReport"])
+#   id (str)
+#   meta (FHIRClinicalResourceMeta)
+#   identifier (List[Dict[str, Any]]): The health system's own identifiers, then its resource id.
+FHIRClinicalResource = Dict[str, Any]
+
+# Any key can be there. The schema names these:
+#   source (str)
+#   lastUpdated (str): When the resource last changed here.
+#   profile (List[str]): The profiles the health system claims.
+FHIRClinicalResourceMeta = Dict[str, Any]
 
 
 class SetupStatus(TypedDict):
@@ -950,9 +984,9 @@ class WebhookEventData(TypedDict, total=False):
     records: Dict[str, int]
     # data.written. The metrics the sync held.
     types: List[str]
-    # data.written. First data day.
+    # data.written. First day with new records or a changed daily total.
     first_day: str
-    # data.written. Last data day.
+    # data.written. Last day with new records or a changed daily total.
     last_day: str
     # data.deleted.
     records_deleted: int
@@ -1229,6 +1263,7 @@ class _SleepPhaseRequired(TypedDict):
     ingested_at: str
     id: int
     session_id: int
+    # `asleep` is sleep the source did not split into stages: it counts in `total_sleep_seconds` and in no stage figure (`deep`, `rem`, `light`).
     phase: str
     start_date: str
     duration_s: int
@@ -1315,6 +1350,49 @@ class NutritionLog(_NutritionLogRequired, total=False):
     external_id: Optional[str]
 
 
+class DayFigure(TypedDict):
+    # How many records the figure is the mean of.
+    records: int
+    source: DaySource
+
+
+class _DayTotalRequired(TypedDict):
+    # The total, in the unit of the quantity type.
+    value: float
+    # How many records the total counts.
+    records: int
+    # The smallest of them.
+    min: float
+    # The largest of them.
+    max: float
+    # The sources behind the total, the largest share first.
+    sources: List[DaySource]
+
+
+class DayTotal(_DayTotalRequired, total=False):
+    # The total without what a person typed by hand. Absent when nothing typed bears on the day.
+    measured: float
+    # True when a counted record does not say whether it was typed.
+    unknown: bool
+
+
+class _DaySourceRequired(TypedDict):
+    # The source slug.
+    source: str
+    # Its part of the total, from 0 to 1.
+    share: float
+
+
+class DaySource(_DaySourceRequired, total=False):
+    source_name: str
+    source_bundle_id: str
+    device_id: str
+    product_type: str
+    device_type: str
+    # True for a device worn on the body.
+    worn: bool
+
+
 class _DailySummaryRequired(TypedDict):
     # The integration the record came through (apple_health, withings...).
     provider: str
@@ -1325,8 +1403,9 @@ class _DailySummaryRequired(TypedDict):
     id: int
     # The user's local calendar day.
     date: str
-    # Provider fields kept as is, plus timezone (IANA name) when known.
-    metadata: Metadata
+    # Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+    # those of a day the server added up from samples (`derived` is true).
+    metadata: DailyMetadata
 
 
 class DailySummary(_DailySummaryRequired, total=False):
@@ -1341,6 +1420,7 @@ class DailySummary(_DailySummaryRequired, total=False):
     distance_m: Optional[float]
     floors_climbed: Optional[int]
     resting_hr: Optional[float]
+    # An RMSSD, in milliseconds. SDNN never fills it.
     hrv_avg_ms: Optional[float]
     # Merged view only: the source of each figure, keyed by the figure's name
     # (for example `{"step_count": "apple_health", "readiness_score": "oura"}`).
@@ -1501,7 +1581,7 @@ class SampleStatsBucket(TypedDict):
     # Start of the interval, with the offset of tz.
     start: str
     provider: str
-    # App, bundle or device that recorded the samples; empty when the provider names none.
+    # App, bundle or device that recorded the samples; empty when the provider names none, and in a day taken from `/daily`.
     source: str
     unit: Optional[str]
     count: int
@@ -1880,15 +1960,6 @@ class LabResultInput(_LabResultInputRequired, total=False):
     performer: str
     # Why there is no value (a FHIR data absent reason code).
     absent: str
-
-
-class FHIRLabUpload(TypedDict):
-    """A FHIR R4 Bundle, DiagnosticReport or Observation of category laboratory. A
-    DiagnosticReport's results are resolved in the Bundle (by fullUrl or Type/id) or in
-    its contained resources. See docs/labs.md for the elements read and those rejected.
-    """
-
-    resourceType: Literal["Bundle", "DiagnosticReport", "Observation"]
 
 
 class LabUploadResponse(TypedDict):
@@ -2522,30 +2593,6 @@ class FHIRDiagnosticReportBundleEntrySearch(TypedDict, total=False):
     mode: Literal["match"]
 
 
-class FHIRClinicalResource(TypedDict):
-    """A FHIR R4 resource of the user's health records as the health system wrote it, under
-    this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
-    the elements of its type in the FHIR specification; only those below are listed here.
-    """
-
-    resourceType: Literal["Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure", "DiagnosticReport"]
-    id: str
-    meta: FHIRClinicalResourceMeta
-    # The health system's own identifiers, then its resource id.
-    identifier: List[Dict[str, Any]]
-
-
-class _FHIRClinicalResourceMetaRequired(TypedDict):
-    source: str
-    # When the resource last changed here.
-    lastUpdated: str
-
-
-class FHIRClinicalResourceMeta(_FHIRClinicalResourceMetaRequired, total=False):
-    # The profiles the health system claims.
-    profile: List[str]
-
-
 class _FHIRClinicalBundleRequired(TypedDict):
     resourceType: Literal["Bundle"]
     type: Literal["searchset"]
@@ -2989,8 +3036,12 @@ __all__ = [
     "CreatedAPIKey",
     "CreatedAdminTenant",
     "CreatedShare",
+    "DailyMetadata",
     "DailySummary",
     "DailySummaryPage",
+    "DayFigure",
+    "DaySource",
+    "DayTotal",
     "DeleteConnectionResponse",
     "DeleteProviderDataResponse",
     "DeleteUserResponse",

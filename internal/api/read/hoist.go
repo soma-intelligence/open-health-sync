@@ -5,6 +5,7 @@ package read
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -21,6 +22,7 @@ type hoisted struct {
 	userID   uuid.UUID
 	bound    bool
 	user     bool
+	location *time.Location
 	types    map[string]bool
 	policy   *fusion.Policy
 	// keys opens the user's sealed rows: the keys are unwrapped once.

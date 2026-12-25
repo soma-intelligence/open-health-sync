@@ -235,8 +235,11 @@ func TestTemperatureDeltaBounds(t *testing.T) {
 func TestOffsetZone(t *testing.T) {
 	for minutes, want := range map[int]string{
 		0: "Etc/UTC", 60: "Etc/GMT-1", -480: "Etc/GMT+8", 840: "Etc/GMT-14", -720: "Etc/GMT+12",
-		345: "", 900: "", -780: "",
+		330: "Asia/Kolkata", 345: "Asia/Kathmandu", -150: "America/St_Johns", 630: "Australia/Lord_Howe",
+		320: "", 900: "", -780: "",
 	} {
-		require.Equal(t, want, offsetZone(minutes), "offset %d", minutes)
+		require.Equal(t, want, offsetZone(utc("2026-07-01T00:00:00Z"), minutes), "offset %d", minutes)
 	}
+	require.Equal(t, "America/St_Johns", offsetZone(utc("2026-01-01T00:00:00Z"), -210))
+	require.Equal(t, "Australia/Adelaide", offsetZone(utc("2026-01-01T00:00:00Z"), 630), "the zone has the offset on that day")
 }

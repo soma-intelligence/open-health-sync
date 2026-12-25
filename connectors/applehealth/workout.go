@@ -97,10 +97,14 @@ func (m *mapper) mapWorkout(record map[string]any, userID string) (*model.MapRes
 		Metadata:         metadata,
 	}
 
+	hashName, ok := workoutHashNames[activityTypeInt]
+	if !ok {
+		hashName = activityType
+	}
 	workout.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id":       userID,
 		"provider":      "apple_health",
-		"activity_type": activityType,
+		"activity_type": hashName,
 		"start_date":    startDate.UTC().Format(time.RFC3339Nano),
 		"end_date":      endDate.UTC().Format(time.RFC3339Nano),
 	})

@@ -215,3 +215,28 @@ func TestNaming(t *testing.T) {
 		t.Errorf("IterName = %q", got)
 	}
 }
+
+// TestOpenObjectInPython: a response may hold members the schema of an open object does not list, so
+// Python gives it the type that takes any key, and still exports the types of the members it lists.
+func TestOpenObjectInPython(t *testing.T) {
+	api := &API{Title: "t", Version: "1", Types: []*Named{
+		{Name: "Answer", Fields: []*Field{{Name: "metadata", Type: &Type{Kind: KindRef, Ref: "Extra"}, Required: true}}},
+		{Name: "Extra", Doc: "Kept as is.", Open: true, Fields: []*Field{
+			{Name: "parts", Type: &Type{Kind: KindMap, Items: &Type{Kind: KindRef, Ref: "Part"}}, Doc: "What it is made of."}}},
+		{Name: "Part", Fields: []*Field{{Name: "value", Type: &Type{Kind: KindNumber}, Required: true}}},
+	}}
+	b, err := PythonModels(api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{"\nExtra = Dict[str, Any]\n", "#   parts (Dict[str, Part]): What it is made of.\n",
+		"    metadata: Extra\n", "class Part(TypedDict):", `    "Extra",`, `    "Part",`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("models.py does not hold %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "class Extra") {
+		t.Error("an open object is a closed TypedDict")
+	}
+}

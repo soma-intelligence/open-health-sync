@@ -361,7 +361,10 @@ export interface SampleStatsParams {
   end: string;
   /** Width of the intervals. */
   interval?: "hour" | "day";
-  /** IANA time zone of the intervals; a day runs from local midnight to local midnight. */
+  /**
+   * IANA time zone of the intervals; a day starts at the first instant of the local date.
+   * Default the user's time zone (`timezone`), then UTC.
+   */
   tz?: string;
   /** Keep one provider. */
   provider?: string;
@@ -465,7 +468,7 @@ export interface ListSleepPhasesParams {
 
 /** Query and header parameters of {@link OpenHealthSync.listWorkouts}. */
 export interface ListWorkoutsParams {
-  /** Canonical activity type (running, cycling...); all when absent. */
+  /** Canonical activity type (running, cycling...), or one of its older names; all when absent. */
   type?: string;
   /** Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
   start?: string;
@@ -1104,7 +1107,7 @@ export class OpenHealthSync {
    * it, and the zone may then be learnt again from the user's device uploads.
    *
    * The zone applies to what is written from then on. A stored sample keeps the day it
-   * was attributed to, and the daily summaries already derived are not recomputed.
+   * was attributed to, so the daily summaries already derived keep their days.
    */
   updateUser(userId: string, body: UpdateUserRequest, options?: RequestOptions): Promise<User> {
     return this.#request<User>({
@@ -1975,15 +1978,30 @@ export class OpenHealthSync {
    * `GET /v1/users/{id}/samples/stats`
    *
    * Count, sum, mean, min and max of the samples whose start falls in each interval. With
-   * `view=merged` (the default) each interval holds one row, from the best ranked source
-   * that recorded something in it (see source-priorities), so nothing counts twice; the
-   * choice is made per interval, not per record. With `view=all` there is one series per
-   * provider, source and unit: a phone and a watch counting the same steps stay apart.
-   * Not paged.
+   * `view=merged` (the default) each interval holds one row and nothing counts twice (see
+   * source-priorities). Where the row comes from:
    *
-   * Served from a continuous aggregate when the database has one and `tz` has a whole-hour
-   * offset over the range, else computed from the samples (same answer). Data written for a
-   * past hour (an imported history, a provider deletion) shows within about 5 minutes.
+   * - Days of `step_count`, `active_energy_burned`, `total_energy_burned`,
+   *   `distance_walking_running` and `flights_climbed`: the figures of `/daily` when
+   *   both boundaries of that day match the user's time zone. `provider` is then the source that `/daily` names for the figure
+   *   and `source` is empty. `count`, `min` and `max` are those of the records behind the
+   *   total; a day the provider summed up itself, or whose records are not known, counts as
+   *   one value.
+   * - Days of the other types that add up (minutes of activity, other distances, intraday
+   *   counts, insulin), and of the five above when either boundary differs: the sum of the merged
+   *   records, those `/samples` lists, by the day they start in. `provider` and `source` are
+   *   the best ranked ones of the day. Only records of the requested type count here;
+   *   a daily summary alone or Fitbit intraday types cannot supply a missing sample.
+   * - Everything else, and every hour: the best ranked source that recorded something in the
+   *   interval. The choice is made per interval, not per record.
+   *
+   * With `view=all` there is one series per provider, source and unit: a phone and a watch
+   * counting the same steps stay apart. Not paged.
+   *
+   * The rows of one source are served from a continuous aggregate when the database has one
+   * and `tz` has a whole-hour offset over the range, else computed from the samples (same
+   * answer). Data written for a past hour (an imported history, a provider deletion) then
+   * shows within about 5 minutes.
    */
   sampleStats(
     userId: string,
@@ -2328,7 +2346,9 @@ export class OpenHealthSync {
    * In the merged view (the default), one summary per local calendar day: each figure
    * comes from the best ranked source that has it, and `sources` names that source per
    * figure; `id`, the provenance and `metadata` are those of the day's best ranked row.
-   * With `view=all`, one row per provider and day. `start` and `end` compare as dates.
+   * With `view=all`, one row per provider and day, and a second one when the server fills
+   * the resting heart rate or the HRV that the provider's own summary lacks. `start` and
+   * `end` compare as dates.
    */
   listDaily(
     userId: string,

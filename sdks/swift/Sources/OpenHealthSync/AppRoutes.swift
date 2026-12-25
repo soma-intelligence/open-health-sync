@@ -461,8 +461,9 @@ extension OHSClient {
     ///   - start: inclusive, an RFC 3339 time or a `YYYY-MM-DD` date (midnight in `timeZone`).
     ///   - end: exclusive; at most 10000 intervals after `start`.
     ///   - interval: nil means a day.
-    ///   - timeZone: the IANA zone of the intervals; nil means UTC.
-    ///   - view: nil means `merged`, one row per interval from the best ranked source.
+    ///   - timeZone: the IANA zone of the intervals; nil uses the user's zone, then UTC.
+    ///   - view: nil means `merged`. Additive days use daily totals or merged samples.
+    ///     Other intervals use the best ranked source.
     public func sampleStats(
         userId: String, type: String, start: OHSTime, end: OHSTime,
         interval: StatsInterval? = nil, timeZone: String? = nil, provider: String? = nil,

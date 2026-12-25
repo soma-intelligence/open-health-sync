@@ -63,6 +63,16 @@ func TestTwinSeries(t *testing.T) {
 	assert.Equal(t, []float64{30, 0}, []float64(active[4:6]))
 	assert.Equal(t, 2, active.count())
 
+	// A source that starts to send the figure says nothing of the days before.
+	for i := range 6 {
+		steps.set(i, ptr(7000.0))
+	}
+	garmin := newTwinSeries()
+	garmin.set(5, ptr(42.0))
+	garmin.zeroWhere(steps)
+	assert.Equal(t, 1, garmin.count(), "a year of steps is not a year without exercise")
+	assert.Equal(t, 42.0, garmin[5])
+
 	c := newTwinSeries()
 	c.set(1, ptr(33.5))
 	c.set(2, ptr(34.5))

@@ -24,6 +24,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/crypto"
 	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/rekey"
+	"github.com/soma-intelligence/open-health-sync/internal/restate"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 )
 
@@ -31,7 +32,7 @@ const adminUsage = "usage: ohs admin tenant create --name <name> [--admin] | ten
 	"tenant admin --tenant <id> [--off] | " +
 	"tenant delete --tenant <id> [--confirm <name>] [--erase-users] [--dry-run] | " +
 	"key create --tenant <id> [--expires-at <time>] [--scopes <a,b>] | key list --tenant <id> | key revoke --tenant <id> --key <key or prefix> | " +
-	"personal setup [--person <name>] [--url <url>] | rekey [--batch <rows>]"
+	"personal setup [--person <name>] [--url <url>] | rekey [--batch <rows>] | restate --all"
 
 // personalTenant is the tenant `ohs admin personal setup` keeps a person's
 // own data in.
@@ -44,6 +45,9 @@ var personPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 func runAdmin(rest []string, out io.Writer) error {
 	if len(rest) > 0 && rest[0] == "rekey" {
 		return runRekey(rest[1:], out)
+	}
+	if len(rest) > 0 && rest[0] == "restate" {
+		return runRestate(rest[1:], out)
 	}
 	if len(rest) < 2 {
 		return usageErr(adminUsage)
@@ -464,6 +468,33 @@ func printKeys(out io.Writer, keys []tenant.APIKey) error {
 			when(k.LastUsedAt), when(k.RevokedAt), when(k.ExpiresAt), strings.Join(k.Scopes, ","))
 	}
 	return w.Flush()
+}
+
+// runRestate implements `ohs admin restate --all`: it asks the etl role for a
+// new background pass over the stored records of every user.
+func runRestate(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("admin restate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	all := fs.Bool("all", false, "every user of the instance")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || !*all {
+		return usageErr(adminUsage)
+	}
+	url, err := databaseURL()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	n, err := restate.RequestAll(ctx, pool)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "a new pass over the stored records of %d user(s) is asked for; the etl role makes it in the background\n", n)
+	return err
 }
 
 // runRekey implements `ohs admin rekey`: every sealed secret not yet under

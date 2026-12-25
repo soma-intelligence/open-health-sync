@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 )
 
 // pageBody is the envelope of every list: next_cursor is null on the last page.
@@ -59,7 +60,7 @@ func parseTime(v string) (time.Time, error) {
 
 // parseTimeIn is parseTime with a YYYY-MM-DD date read as midnight in loc.
 func parseTimeIn(v string, loc *time.Location) (time.Time, error) {
-	if t, err := time.ParseInLocation(time.DateOnly, v, loc); err == nil {
+	if t, err := civil.Parse(v, loc); err == nil {
 		if _, err := inRange(t.UTC()); err != nil {
 			return time.Time{}, err
 		}

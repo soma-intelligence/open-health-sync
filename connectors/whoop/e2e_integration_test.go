@@ -241,6 +241,7 @@ type dailyRow struct {
 	StepCount     *int     `json:"step_count"`
 	TotalKcal     *float64 `json:"total_kcal"`
 	RestingHR     *float64 `json:"resting_hr"`
+	HRV           *float64 `json:"hrv_avg_ms"`
 }
 
 func TestWhoopEndToEnd(t *testing.T) {
@@ -374,6 +375,8 @@ func TestWhoopEndToEnd(t *testing.T) {
 	assert.Equal(t, 8000, *day0.StepCount)
 	assert.InDelta(t, 67, *day0.RecoveryScore, 1e-9, "the recovery of the night that opens the cycle")
 	assert.InDelta(t, 52, *day0.RestingHR, 1e-9)
+	require.NotNil(t, day0.HRV)
+	assert.InDelta(t, 61.5, *day0.HRV, 1e-9)
 	assert.Equal(t, 1200, *day1.StepCount, "the open cycle")
 	assert.Nil(t, day1.RecoveryScore, "its recovery is pending")
 	_, utcDay := d[tl.base.Format("2006-01-02")]
@@ -489,6 +492,7 @@ func TestWhoopEndToEnd(t *testing.T) {
 		day0 := daily()[tl.localDay(0)]
 		assert.Nil(t, day0.RecoveryScore, when)
 		assert.Nil(t, day0.RestingHR, when)
+		assert.Nil(t, day0.HRV, when)
 		require.NotNil(t, day0.StrainScore, when)
 		assert.InDelta(t, 12.5, *day0.StrainScore, 1e-9, when)
 	}
@@ -536,6 +540,7 @@ func TestWhoopEndToEnd(t *testing.T) {
 	assert.Len(t, sleeps(), 2)
 	day1 = daily()[tl.localDay(1)]
 	assert.Nil(t, day1.RestingHR)
+	assert.Nil(t, day1.HRV)
 	require.NotNil(t, day1.StepCount)
 	assert.Equal(t, 1200, *day1.StepCount, "the cycle's figures stay")
 	assert.Zero(t, fake.Revocations())

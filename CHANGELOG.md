@@ -9,6 +9,11 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- Total energy of the day from Oura, Withings and Polar (`total_energy_burned`), which fills `total_kcal` in
+  `/daily`; Garmin's minutes of moderate and vigorous activity; and two new types, `light_activity_time`
+  (Oura, Withings) and `sedentary_time` (Oura). They were in `metadata`, where they stay too. What is
+  already stored gets them when its raw files are read again (docs/self-hosting.md). Migration `0067` adds
+  the two codes.
 - `OHS_HOSTED_METRICS=true`, for an instance run as a hosted service, counts in its own database how projects read
   samples, with an API key or a user token: answers by class, empty and nonempty reads, and the first complete read,
   per project and UTC day. It also notes the first live sync of each project: the first time a real source, not the
@@ -25,8 +30,72 @@ release may change the API, the configuration or the database schema.
   the project's app. `ohs import` sends it. It is stored with the part, which is processed as before, and only keeps
   the part from counting as a live sync.
 
+### Changed
+
+- The iOS SDK no longer says that a value was measured when HealthKit does not say whether it was typed by
+  hand: `was_user_entered` is then null, and the server reads HealthKit's own field when an app sends it.
+  New records only, from apps built with this SDK version.
+- Moderate and vigorous activity time and total energy now follow the order of sources of the `activity` group, like
+  steps. They followed `*`. For what is already stored, the built-in order puts Polar and Withings before WHOOP and
+  Oura, where Oura and WHOOP came first, and an order you set for `activity` now applies to them.
+- `total_kcal` in `/daily` is ranked by the order of `total_energy_burned`; an order stored for `basal_energy_burned`
+  no longer applies to it. Oura, Withings and Polar now fill the figure too, so on a day that several sources cover it
+  can come from another source than before; `sources` names it.
+- The built-in orders of sources name every connector of a device or a service: Garmin, Fitbit, Samsung Health,
+  Xiaomi, Ultrahuman, Eight Sleep and Health Connect had no place and came last. Total energy and activity minutes
+  follow the order of `activity`, as steps do. A ring or a band counts as worn, from the device type its source
+  sends, and so do Oura, WHOOP, Ultrahuman, Polar and Garmin when they send none; only a name with "watch" in it did. For a
+  user with several sources the preferred one can change; an order the user set does not. A background pass
+  of the `etl` role applies this to stored records, one user at a time (migration `0069`);
+  `ohs admin restate --all` asks for it again, at the end of a rolling upgrade.
+- `/daily` merges steps, energy, distance and floors record by record, as `/samples` does: the watch, then
+  the phone where the watch has nothing. It kept the larger of the two totals. The figures go up on the days
+  the watch counted more than the phone while it was worn, and down when it counted less. On a day of travel,
+  each record counts in its own local day. The order of sources is read when the day is written, and a new
+  order writes the user's days again. A background pass writes the stored days again, without a webhook;
+  `metadata.totals` of a derived day then names the sources of each total.
+- `first_day` and `last_day` of `data.written` also cover the days whose daily totals changed beside those of
+  the records: a record that crosses midnight can change the next day.
+- `/samples/stats` and the MCP tool `get_sample_stats` use the user's stored time zone when `tz` is absent,
+  then UTC. Merged days of steps, energy, distance and floors use `/daily` when day boundaries match the
+  user's for that date. Other daily totals use merged records. When two Withings trackers
+  report activity totals for the same day, the larger total counts once. `view=all` still gives one
+  row per source. A day with no midnight starts at its first local instant, including in the twin.
+- Withings activity totals keep their provider date across skipped midnights. The background
+  pass repairs previously stored activity spans and derives the affected days again.
+- The Python server SDK types an object that can hold other keys as `Dict[str, Any]`: `DailyMetadata`, and also
+  `FHIRLabUpload`, `FHIRClinicalResource` and `FHIRClinicalResourceMeta`, which were `TypedDict` classes. A class
+  made from one of them, or a call such as `FHIRLabUpload(...)`, still runs; a type checker no longer names the keys.
+
 ### Fixed
 
+- Daily statistics keep legacy Withings totals when another time zone starts at the corrected
+  boundary. Sealed statistics keep the first hour after a short day on its own date.
+- A quantity record that its source sends again with another end, such as a walk Health Connect extends, now
+  takes the new end. It kept the first one. Records stored before are corrected when their source sends them
+  again, or when their raw files are read again.
+- `/daily` had no steps, distance or active energy for a Fitbit user, because Fitbit sends them by the
+  interval. A day without a total is now the sum of its interval records. A background pass fills the stored
+  days.
+- `/daily` fills `hrv_avg_ms`, which no connector did, and `resting_hr` for the sources that send it as
+  samples (it had WHOOP and Garmin alone). `hrv_avg_ms` is an RMSSD: SDNN never fills it. Each is the mean of the
+  day's records of one source, and `metadata.figures` names it. For HRV, a record of three hours or more (the figure of
+  a night or a day, as Fitbit, Eight Sleep and Ultrahuman send beside their readings) counts alone, and the readings
+  near it make no figure on another day. A night counts for the day of waking. Oura's
+  HRV of the night is a sample too (`hrv_rmssd`), WHOOP fills the day itself, and a deleted recovery clears it.
+  With `view=all`, a provider that sends its own summary can have a second row for the day, with the figures its
+  summary lacks. A background pass fills the stored days from the stored samples; the HRV of the night of Oura,
+  Eight Sleep and Ultrahuman gets there when their raw files are read again. The digital twin reads steps, resting
+  heart rate and HRV in `/daily`, so a forecast can now have more days to read, or come from other figures.
+- Activity granted again brings back the days of `/daily` that hold heart figures alone. They went with the refusal,
+  though their records stayed.
+- Two devices of one Fitbit account that send the same minute, a tracker and a phone, no longer count twice in the
+  steps, distance and energy of the day.
+- A sample sent again with another `summary_date` alone goes to that day. It kept the first one.
+- A figure of a day sent again under another start replaces the first copy. Both were stored, and `/daily` added or
+  averaged them: the HRV of a Garmin night whose start changed, a Withings day that comes back in another time zone, the
+  resting heart rate of a Polar profile edited twice in a day. Copies already stored go when the day is read again.
+- Eight Sleep and Ultrahuman send the HRV of the night as an `hrv_rmssd` sample too, beside its readings.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.
 - Disconnecting or erasing a user no longer cuts another user linked to the same provider account.
@@ -37,6 +106,31 @@ release may change the API, the configuration or the database schema.
 - Oura webhook subscriptions are created and renewed by the server. An instance with Oura users and a public https
   address starts receiving Oura notifications after the upgrade; `OHS_OURA_SUBSCRIPTIONS=off` keeps the manual way
   ([oura.md](docs/connectors/oura.md#5-webhooks)).
+- Sleep recorded without stages is no longer called light sleep. It has a phase of its own, `asleep`, which
+  counts in `total_sleep_seconds` alone, so `light_sleep_seconds` falls for these sources, and
+  `/sleep/{session_id}/phases` can answer `asleep`. A Health Connect sleep without stages now has a total; sent
+  again without its stages, a night keeps the ones it had as long as they fit its times. Stored nights of Apple Health and Health Connect are
+  read the same way when their source has neither deep nor REM sleep in the 28 days around, and so are the phases
+  of stored Fitbit nights without stages.
+- Sleep stages keep the application that wrote them. Two applications that score one night in Apple Health
+  make two sessions, each with its source and time zone, and the merged view keeps the better ranked one:
+  their minutes were added together before. The watch comes first, also when its stages are in a time in bed the
+  phone wrote. A time in bed that holds no sleep no longer hides the session that has the stages, for which `/sleep`
+  gave 0 hours, and a session that is left out no longer hides a third one. That holds for stored nights too; under
+  the vault, once a file of the night is read again, since migration `0068` adds the column `has_sleep` that says it
+  for a sealed row. An export of the Health app and the iOS SDK store a night of the watch once. A Health Connect sleep or
+  workout names its application, so the merged view can tell two of them apart. The application is kept for new records only.
+- A workout that the merged view leaves out no longer hides a third one, whose time the better ranked workout does
+  not cover.
+- A stored order of sources that names `health_connect` for `sleep` or `workouts` no longer matches the new Health Connect
+  sleeps and workouts of an application the server knows: their source is that application (`samsung_health`, for
+  instance). Add it to the order with `PUT /v1/users/{id}/source-priorities`.
+- One sport has one name. A workout stored as `rowing_machine`, `stairs` or `mixed_metabolic_cardio_training`
+  is served as `rowing`, `stair_climbing` or `mixed_cardio`, and `/workouts?type=` finds a sport under each
+  of its old names. Apple's transition between two sports was served as `swimming_open_water`: it is
+  `transition`. Open water swimming from intervals.icu and Wahoo is `swimming_open_water`, no longer
+  `swimming`, for new workouts and those read again. `apple_stand_hour` carried the opposite label: value 0 is `stood`, 1 is `idle`. Other
+  stored records are read the new way at once.
 - Garmin epochs of a ride, a swim and other sports no longer count as walking and running distance. Rows stored
   before stay; [the recipe](docs/connectors/garmin.md#data-produced) removes them.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
@@ -46,6 +140,13 @@ release may change the API, the configuration or the database schema.
 - The contract and the docs now say that coverage figures are those of the largest upload or pull of a day, not counts
   of stored records. The figures did not change.
 - User tokens are deleted 30 days after they expire.
+- The totals and nightly figures that Polar, Fitbit, intervals.icu, Oura (SpO2, stress) and Ultrahuman send
+  with a date and no time zone belong to that date in the user's zone. West of UTC they were read a day
+  early. A background pass moves the stored ones. A day of Ultrahuman or Oura that comes first without its UTC
+  offset and later with it is stored once.
+- A day Ultrahuman sends with a UTC offset of a half or quarter hour (India, Nepal) belongs to its date for a user
+  without a time zone too. It was read a day early. The figures stored for a day follow when they are read again;
+  the readings within a day (heart rate, HRV, temperature, steps, glucose) keep the day they were stored under.
 
 ## [0.6.0] - 2026-12-23
 

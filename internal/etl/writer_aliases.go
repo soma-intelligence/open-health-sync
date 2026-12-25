@@ -45,10 +45,10 @@ const tAliases = "record_aliases"
 // clause of their aliased delete. The table name of an alias row is checked
 // against this list before it reaches SQL text.
 var aliasTables = map[string]string{
-	tQuantity:  "quantity_type, start_date, tz, NULL::bigint",
-	tCategory:  "NULL::text, start_date, NULL::text, NULL::bigint",
-	tNutrition: "NULL::text, start_date, NULL::text, NULL::bigint",
-	tWorkouts:  "NULL::text, start_date, NULL::text, id",
+	tQuantity:  "to_char(summary_date, 'YYYY-MM-DD'), quantity_type, start_date, end_date, tz, NULL::bigint",
+	tCategory:  "NULL::text, NULL::text, start_date, NULL::timestamptz, NULL::text, NULL::bigint",
+	tNutrition: "NULL::text, NULL::text, start_date, NULL::timestamptz, NULL::text, NULL::bigint",
+	tWorkouts:  "NULL::text, NULL::text, start_date, NULL::timestamptz, NULL::text, id",
 }
 
 var (
@@ -136,7 +136,8 @@ func writeAliases(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult
 }
 
 // applyAliasDeletions applies the deletions of an aliased batch (see the top
-// of this file) and returns the local days of the additive samples removed.
+// of this file) and returns the days the samples it removed leave stale
+// (removedSample.addDays).
 func applyAliasDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.Deletion, c Counts) (map[dayKey]*time.Location, error) {
 	seen := map[recordKey]bool{}
 	var providers, ids []string
@@ -207,8 +208,10 @@ func applyAliasDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.
 			return nil, fmt.Errorf("delete %s: %w", table, err)
 		}
 		type removedRow struct {
+			SummaryDate  *string
 			QuantityType *string
 			StartDate    time.Time
+			EndDate      *time.Time
 			Timezone     *string
 			WorkoutID    *int64
 		}
@@ -227,17 +230,7 @@ func applyAliasDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.
 			}
 			if table == tQuantity && r.QuantityType != nil {
 				sc.hours.add(*r.QuantityType, r.StartDate)
-			}
-			if r.QuantityType != nil && isAdditive(*r.QuantityType) {
-				md := map[string]any{}
-				if r.Timezone != nil {
-					md[MetadataTimezone] = *r.Timezone
-				}
-				loc := sampleLocation(md)
-				dk := dayKey{provider: provider, day: dateOnly(r.StartDate.In(loc))}
-				if _, ok := days[dk]; !ok {
-					days[dk] = loc
-				}
+				removedSample{r.SummaryDate, *r.QuantityType, r.StartDate, r.EndDate, r.Timezone}.addDays(days, provider)
 			}
 		}
 		if len(workouts) > 0 {

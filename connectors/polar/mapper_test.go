@@ -253,6 +253,7 @@ func TestMapNightlyRecharge(t *testing.T) {
 		byType[q.QuantityType] = q
 		assert.True(t, q.Replaceable)
 		assert.Equal(t, time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), q.StartDate)
+		assert.True(t, q.DateOnly, "a date without a time zone")
 		assert.Equal(t, 1090.0, q.Metadata["beat_to_beat_avg_ms"])
 		assert.Equal(t, 55.0, q.Metadata["heart_rate_avg"])
 	}
@@ -288,10 +289,11 @@ func TestMapActivity(t *testing.T) {
 		assert.True(t, q.Replaceable)
 		assert.Equal(t, time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), q.StartDate)
 		assert.Equal(t, time.Date(2026, 3, 4, 23, 59, 59, 0, time.UTC), q.EndDate)
+		assert.True(t, q.DateOnly, "a date without a time zone")
 		assert.Equal(t, 2500.0, q.Metadata["total_calories"])
 		assert.Equal(t, 11400, q.Metadata["active_duration_s"])
 	}
-	require.Len(t, byType, 3)
+	require.Len(t, byType, 4)
 	assert.Equal(t, 10000.0, byType[model.QTStepCount].Value)
 	assert.Equal(t, "count", byType[model.QTStepCount].Unit)
 	assert.Equal(t, 700.0, byType[model.QTActiveEnergyBurned].Value)
@@ -373,4 +375,45 @@ func TestMap_MalformedIsError(t *testing.T) {
 		_, err := mapLine(t, dt, `{"date":12,"start_time":12,"id":12,"heart_rate_samples":"x","modified":5}`)
 		assert.Error(t, err, dt)
 	}
+}
+
+// The inactive time stays in the metadata: Polar does not say whether it holds sleep.
+func TestMapActivity_TotalEnergyAndInactiveTime(t *testing.T) {
+	res, err := mapLine(t, DataTypeActivity,
+		`{"start_time":"2026-03-04T00:00:00","steps":9000,"calories":2300,"inactive_duration":"PT7H30M"}`)
+	require.NoError(t, err)
+	require.Empty(t, model.CanonicalizeUnits(&res))
+	got := map[string]float64{}
+	for _, s := range res.QuantitySamples {
+		got[s.QuantityType] = s.Value
+		assert.Equal(t, 27000, s.Metadata["inactive_duration_s"])
+	}
+	assert.Equal(t, map[string]float64{model.QTStepCount: 9000, model.QTTotalEnergyBurned: 2300}, got)
+}
+
+// A day whose start has an offset is that day at the offset; an offset no zone
+// can name leaves the date to the user's zone.
+func TestMapActivity_StartWithOffset(t *testing.T) {
+	plain, err := mapLine(t, DataTypeActivity, `{"start_time":"2026-03-04T00:00:00","steps":12000}`)
+	require.NoError(t, err)
+	assert.False(t, plain.QuantitySamples[0].SupersedeMoved)
+
+	res, err := mapLine(t, DataTypeActivity, `{"start_time":"2026-03-04T00:00:00-08:00","steps":12000}`)
+	require.NoError(t, err)
+	s := res.QuantitySamples[0]
+	assert.False(t, s.DateOnly)
+	assert.True(t, s.SupersedeMoved, "it replaces the copy sent without an offset")
+	assert.Equal(t, time.Date(2026, 3, 4, 8, 0, 0, 0, time.UTC), s.StartDate)
+	assert.Equal(t, time.Date(2026, 3, 5, 7, 59, 59, 0, time.UTC), s.EndDate)
+	assert.Equal(t, "Etc/GMT+8", s.Metadata["timezone"])
+	assert.Equal(t, -480, s.Metadata["utc_offset_minutes"])
+	assert.Equal(t, plain.QuantitySamples[0].ContentHash, s.ContentHash)
+
+	res, err = mapLine(t, DataTypeActivity, `{"start_time":"2026-03-04T00:00:00+05:30","steps":12000}`)
+	require.NoError(t, err)
+	s = res.QuantitySamples[0]
+	assert.True(t, s.DateOnly)
+	assert.Equal(t, time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), s.StartDate)
+	assert.Equal(t, 330, s.Metadata["utc_offset_minutes"])
+	assert.NotContains(t, s.Metadata, "timezone")
 }

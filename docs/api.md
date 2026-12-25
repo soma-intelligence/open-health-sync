@@ -195,10 +195,10 @@ Sleep, Suunto): the daily totals take the sample's zone, then the user's, then U
   zone of its latest record becomes the user's (`learnt`), and later uploads keep it current. A
   backfill of older records does not move it, and an `explicit` zone is never replaced.
 - It applies to what is written from then on. A stored sample keeps the day it was attributed
-  to (its zone is stored with it), and the daily summaries already derived are not recomputed:
-  after a change, the days written before still follow the zone they were written in.
-- The `tz` parameter of `samples/stats` does not default to it: without `tz` the intervals are
-  UTC days, as before.
+  to (its zone is stored with it), so after a change the days written before still follow the
+  zone they were written in.
+- `samples/stats` counts in this zone when it gets no `tz`, then in UTC. The days move when the
+  zone does.
 
 `DELETE /v1/users/{id}` answers 202 with a `job_id`. The user's status becomes `deleting` at
 once: reads return 404 and the user's tokens stop working, so uploads get 401 (410 only for an
@@ -344,6 +344,35 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 `view` is `merged` (the default) or `all`; see
 [the merged view](#several-sources-of-one-metric-the-merged-view).
 
+The `phase` of a sleep phase is `deep`, `rem`, `light`, `asleep` or `awake` (a phone's `in_bed` marker
+is also kept as it comes). `asleep` is sleep the source did not split into stages: it counts in
+`total_sleep_seconds` and in none of `deep_sleep_seconds`, `rem_sleep_seconds` and `light_sleep_seconds`.
+Older versions stored it as light sleep. A night of Apple Health or Health Connect stored that way is read the
+same way as a new one when its source has neither deep nor REM sleep in the 28 days around it: its
+`light_sleep_seconds` is 0 and its light phases are served as `asleep`. So are the light phases of a Fitbit or
+Health Connect night whose session has a total and no light, deep or REM sleep.
+
+The `id` of a sleep session is stable while its night is. HealthKit sends a night in pieces, and an Apple
+Health session can get another `id` when more of the night arrives: its stages then moved to another
+session. Read the night again by its dates rather than keep the `id` of a recent one.
+
+The `type` of `workouts` is the listed name of a sport: `american_football`, `archery`,
+`australian_football`, `badminton`, `barre`, `baseball`, `basketball`, `bowling`, `boxing`,
+`climbing`, `cooldown`, `core_training`, `cricket`, `cross_country_skiing`, `cross_training`,
+`curling`, `cycling`, `dance`, `disc_sports`, `downhill_skiing`, `elliptical`, `equestrian_sports`,
+`fencing`, `fishing`, `fitness_gaming`, `flexibility`, `functional_strength_training`, `golf`,
+`gymnastics`, `hand_cycling`, `handball`, `high_intensity_interval_training`, `hiking`, `hockey`,
+`hunting`, `jump_rope`, `kickboxing`, `lacrosse`, `martial_arts`, `mind_and_body`, `mixed_cardio`,
+`other`, `paddle_sports`, `pickleball`, `pilates`, `play`, `preparation_and_recovery`,
+`racquetball`, `rowing`, `rugby`, `running`, `sailing`, `skating_sports`, `snow_sports`,
+`snowboarding`, `soccer`, `social_dance`, `softball`, `squash`, `stair_climbing`, `step_training`,
+`surfing_sports`, `swim_bike_run`, `swimming`, `swimming_open_water`, `table_tennis`, `tai_chi`,
+`tennis`, `track_and_field`, `traditional_strength_training`, `transition`, `underwater_diving`,
+`volleyball`, `walking`, `water_fitness`, `water_polo`, `water_sports`, `wheelchair_run_pace`,
+`wheelchair_walk_pace`, `wrestling`, `yoga`. A workout stored under an older name (`rowing_machine`,
+`stairs`, `mixed_metabolic_cardio_training` and the like) is served under the listed one, and a
+filter on either name finds it. A name that is not listed is kept as it comes, lowercased.
+
 `order` is `asc` (the default, oldest first) or `desc` (newest first; records that share a time
 come by id, descending). The cursor follows the order, so keep the same `order` when you pass
 `next_cursor` back. The latest 8 workouts of November:
@@ -360,10 +389,29 @@ curl -s "$OHS/v1/users/$USER_ID/workouts?start=2026-11-01&end=2026-12-01&order=d
 `heartrate`), so a wrong name is not mistaken for missing data. The names are listed in
 [data-model.md](data-model.md) and by the MCP tool `list_quantity_types`.
 
-`samples/stats` gives count, sum, mean, min and max per `hour` or per local `day` (the default)
-in the IANA zone `tz` (default UTC), one series per provider, source and unit. A phone and a
-watch that both count steps stay two series: pick one, or the largest, rather than adding
-them up. A year of daily heart rate is one call:
+`samples/stats` gives count, sum, mean, min and max per `hour` or per local `day` (the default) in
+the IANA zone `tz` (default the user's time zone, then UTC). In the merged view (the default) there
+is one row per interval and nothing counts twice:
+
+- The days of `step_count`, `active_energy_burned`, `total_energy_burned`,
+  `distance_walking_running` and `flights_climbed` use `/daily` when both boundaries of
+  that date match the user's zone. `provider` is the source that `/daily` names,
+  `source` is empty, and `count`, `min` and
+  `max` are those of the records behind the total. A day that the provider summed up itself, or whose
+  records are not known, counts as one value.
+- The days of the other types that add up (minutes of activity, other distances, intraday counts,
+  insulin), and of those five when either boundary differs, are the sum of the merged records, those
+  `samples` lists, by the day they start in. `provider` and `source` are the best ranked of the day.
+  Only samples of the requested type count here. A summary alone cannot be split across new
+  boundaries. For Fitbit data stored only as intervals, request `step_count_intraday` rather
+  than `step_count` when the boundaries differ.
+- Everything else, and every hour, comes from one source per interval, as `samples` ranks them, with
+  one exception when the statistics come from the hourly aggregate. On an instance without the vault,
+  or for rows it has not sealed yet, a ring or a band known by its device type alone (Health Connect)
+  does not count as worn in that aggregate, so a phone of the same source can be kept instead.
+
+With `view=all` there is one series per provider, source and unit. A phone and a watch that both
+count steps stay two series: do not add them up. A year of daily heart rate is one call:
 
 ```sh
 curl -s "$OHS/v1/users/$USER_ID/samples/stats?type=heart_rate&interval=day&tz=Europe/Paris&start=2026-01-01&end=2027-01-01" \
@@ -381,9 +429,11 @@ curl -s "$OHS/v1/users/$USER_ID/samples/stats?type=heart_rate&interval=day&tz=Eu
 }
 ```
 
-With TimescaleDB's continuous aggregates (the default image) it reads an hourly aggregate, so
-long ranges stay fast; without them it computes the same answer from the samples. Data written
-for a past hour, such as an imported history, shows in the statistics within about 5 minutes.
+With TimescaleDB's continuous aggregates (the default image) the rows of one source come from an
+hourly aggregate, so long ranges stay fast; without them it computes the same answer from the
+samples. Data written for a past hour, such as an imported history, then shows in the statistics
+within about 5 minutes. The days that are a sum of merged records read those records, so a long
+range of an intraday type takes longer.
 
 ```sh
 curl -s "$OHS/v1/users/$USER_ID/samples?type=heart_rate&start=2026-03-01&end=2026-03-02&limit=500" \
@@ -435,7 +485,8 @@ vendor that produced it, when known), `device` and `ingested_at`. The quantity n
 units are listed in [data-model.md](data-model.md). The ETL derives step, energy and distance
 totals per provider and local day from samples when a provider sends no daily summary of its
 own. The local day is the day in the sample's own time zone, else in the [user's](#users), else
-in UTC. `rr-intervals` serves the beat-to-beat intervals of heartbeat series and `hrv` the HRV
+in UTC. Several sources of one provider are merged record by record, as below, and never added:
+the watch, then the phone where the watch has nothing. `rr-intervals` serves the beat-to-beat intervals of heartbeat series and `hrv` the HRV
 derived from each series; the rules are in [hrv.md](hrv.md).
 
 ### Several sources of one metric: the merged view
@@ -459,11 +510,19 @@ Two records of one metric match when they are close in time, judged per kind of 
 | anything else | | the intervals overlap |
 
 Sources are ranked by their `source` (the vendor; the provider when unknown). Inside one source,
-a stream worn on the body (a watch) ranks before the others (a phone); a remaining tie goes to
-the provider name, so a sample seen twice is listed once. The order of sources is resolved per
-metric, most specific first: the user's order for the metric, for its group (`activity`,
-`heart`, `recovery`, `body`, `sleep`, `workouts`), for every metric (`*`), then the built-in
-order of the group. A source missing from an order ranks after every listed one.
+a stream worn on the body (a watch, a ring, a band) ranks before the others (a phone); a remaining
+tie goes to the provider name, so a sample seen twice is listed once. The device type says what is worn
+when the source sends one (`device_type` in `metadata`); without it, a name with "watch" in it is, and so is
+everything from Garmin, Oura, Polar, Ultrahuman and WHOOP. Oura and WHOOP are known as worn when
+they are the record's own source. The same data that reaches the server through Apple Health has the
+source `apple_health`, and only a name with "watch" in it is worn there. A sleep session that holds
+no sleep, such as the time in bed of a phone, ranks after every one that holds some, whatever the
+order of sources. A sleep session or a workout that is left out covers no other one. The order of
+sources is resolved per metric, most specific first: the user's order for the metric, for its group
+(`activity`, `heart`, `recovery`, `body`, `sleep`, `workouts`), for every metric (`*`), then the
+built-in order of the group, which names every connector of a device or a service. A source missing
+from an order, such as a Health Connect application the server does not know, ranks after every
+listed one.
 
 ```bash
 curl -s -X PUT "$OHS/v1/users/$USER_ID/source-priorities" -H "Authorization: Bearer $OHS_KEY" \
@@ -483,7 +542,37 @@ ranked source that has it, and `sources` names that source per figure:
 ```
 
 `id`, the provenance and `metadata` are those of the day's best ranked row. With `view=all`,
-`daily` holds one row per provider and day.
+`daily` holds one row per provider and day, and a second one when the server fills the resting heart
+rate or the HRV that the provider's own summary lacks.
+
+A row the server added up itself has `derived: true` in `metadata`, and `totals` there says what each
+total is made of, by quantity type:
+
+| Field | What |
+|---|---|
+| `value` | the total, in the unit of the type |
+| `records` | how many records it counts |
+| `min`, `max` | the smallest and the largest of them |
+| `sources` | each source with `source`, `source_name`, `source_bundle_id`, `device_id`, `product_type`, `device_type`, `worn` and `share`, its part of the total from 0 to 1, the largest first. What a source did not send is left out |
+| `measured` | the total without what a person typed by hand. Left out when nothing typed bears on the day |
+| `unknown` | true when a counted record does not say whether it was typed |
+
+Some sources send steps, active energy and walking distance by the interval (`step_count_intraday`,
+`active_energy_burned_intraday`, `distance_walking_running_intraday`). A day for which a provider sent no
+total of the type is the sum of its interval records, under the name of the total (`step_count`) in `totals`.
+The two are never added.
+
+`resting_hr` and `hrv_avg_ms` of a row the server wrote are the mean of the `resting_heart_rate` and
+`hrv_rmssd` records of the day, those of the best ranked source of the provider alone. `figures` in
+`metadata` says for each how many `records` it is the mean of and from which `source`. A record belongs to
+the date its provider gives it, else to the local day it ends on, so a night belongs to the day of waking.
+`hrv_avg_ms` is an RMSSD: `hrv_sdnn` never fills it ([hrv.md](hrv.md)). When that source has an `hrv_rmssd`
+record of three hours or more on the day, the figure of a night or of a day, `hrv_avg_ms` is the mean of such
+records alone, not of the readings of a few minutes. A reading inside such a record, or within three hours of
+it, makes no figure on another day either, unless its provider names its date.
+
+The order of sources is applied when the row is written. A new order writes the user's days again, in the
+background, and sends no webhook for them.
 
 `menstrual-cycles` is derived at read time from the `menstrual_flow` category samples of every
 provider: each cycle's start day, its period's flow days (the heaviest flow of each local day,

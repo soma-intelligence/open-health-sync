@@ -67,6 +67,15 @@ type QuantitySample struct {
 	// starts (a day's heart rate series under one id, per-day figures keyed
 	// by a device): the writer would keep only one of them.
 	SupersedeMoved bool
+
+	// DateOnly is an instruction to the writer, not a column. It says that the
+	// source gave a calendar date and no time zone: StartDate is midnight UTC
+	// of that date, and EndDate is counted from it. The writer moves both to
+	// the same clock time in the user's zone, when the user has one, and
+	// deletes the stored copy of the day under another start. Requires
+	// Replaceable, and a ContentHash that holds the date and not the start.
+	// Never set it on a sample whose instant is known.
+	DateOnly bool
 }
 
 // CategorySample represents a categorical health event.
@@ -94,9 +103,12 @@ type CategorySample struct {
 
 // SleepSession represents a structured sleep record with duration breakdowns.
 type SleepSession struct {
-	TenantID          string // owning tenant; set by the pipeline, not part of any content hash
-	UserID            string
-	Provider          string
+	TenantID string // owning tenant; set by the pipeline, not part of any content hash
+	UserID   string
+	Provider string
+	// SourceSlug is the upstream that recorded the sleep, as for a
+	// QuantitySample. Empty means the provider itself.
+	SourceSlug        string
 	ExternalID        string
 	BedtimeStart      time.Time
 	BedtimeEnd        time.Time
@@ -128,12 +140,23 @@ type SleepPhase struct {
 	TenantID string // owning tenant; set by the pipeline, not part of any content hash
 	// SessionID is set by the writer after the parent row is inserted.
 	UserID            string
-	Phase             string // "deep", "rem", "light", "awake", "in_bed", "asleep_core", etc.
+	Phase             string // "deep", "rem", "light", "asleep" (no stage), "awake" or "in_bed"
 	StartDate         time.Time
 	EndDate           time.Time
 	DurationS         int
 	ParentContentHash string // Matches parent SleepSession.ContentHash; empty if orphan
 	ContentHash       string // Set by the writer via SleepPhaseContentHash for dedup
+	// Source is what wrote a phase that names no session: the writer builds
+	// one session per source. No column and no part of the content hash.
+	Source SleepSource
+}
+
+// SleepSource names what wrote a sleep phase. The zero value is unknown.
+type SleepSource struct {
+	Name     string // the application's name ("Lea's Apple Watch")
+	BundleID string // its identifier
+	Device   string // the device's name, when the record gives one
+	Zone     string // IANA time zone of the record, when it gives one
 }
 
 // Workout represents a workout session with performance metrics.

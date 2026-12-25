@@ -197,7 +197,7 @@ var textSports = map[string]string{
 	"hike":                 "hiking",
 	"swimming":             "swimming",
 	"swim":                 "swimming",
-	"open_water":           "swimming",
+	"open_water":           "swimming_open_water",
 	"rowing":               "rowing",
 	"cross_country_skiing": "cross_country_skiing",
 	"nordicski":            "cross_country_skiing",

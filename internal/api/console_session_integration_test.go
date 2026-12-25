@@ -75,6 +75,22 @@ func (e *env) sessionAs(key string, readOnly bool) (cookie, csrf string) {
 
 func ck(cookie string) string { return auth.SessionCookie + "=" + cookie }
 
+// userRefs are the external references in a list of users. The body also holds
+// random ids, which can contain a short reference by chance.
+func userRefs(t *testing.T, r resp) []string {
+	var page struct {
+		Data []struct {
+			ExternalRef string `json:"external_ref"`
+		} `json:"data"`
+	}
+	r.json(t, &page)
+	var out []string
+	for _, u := range page.Data {
+		out = append(out, u.ExternalRef)
+	}
+	return out
+}
+
 func TestConsoleSessionAuthenticatesTenantRoutes(t *testing.T) {
 	e := newEnv(t, withConsole)
 	e.user(e.tenantA, "a-1")
@@ -82,8 +98,7 @@ func TestConsoleSessionAuthenticatesTenantRoutes(t *testing.T) {
 	cookie, _ := e.session(e.keyA)
 	r := e.do("GET", "/v1/users", "", nil, "Cookie", ck(cookie))
 	require.Equal(t, http.StatusOK, r.code, string(r.body))
-	assert.Contains(t, string(r.body), "a-1")
-	assert.NotContains(t, string(r.body), "b-1")
+	assert.Equal(t, []string{"a-1"}, userRefs(t, r))
 	assert.Equal(t, http.StatusUnauthorized, e.do("GET", "/v1/users", "", nil, "Cookie", ck("nope")).code)
 	assert.Equal(t, http.StatusUnauthorized, e.do("GET", "/v1/users", "", nil).code)
 }
@@ -475,8 +490,7 @@ func TestConsoleTenantSwitch(t *testing.T) {
 
 	r = e.do("GET", "/v1/users", "", nil, "Cookie", ck(cookie))
 	require.Equal(t, http.StatusOK, r.code)
-	assert.Contains(t, string(r.body), "b-1")
-	assert.NotContains(t, string(r.body), "a-1")
+	assert.Equal(t, []string{"b-1"}, userRefs(t, r))
 	r = e.do("GET", "/v1/tenant", "", nil, "Cookie", ck(cookie))
 	require.Equal(t, http.StatusOK, r.code)
 	assert.Contains(t, string(r.body), e.tenantB.String())

@@ -60,14 +60,47 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
    A Replaceable sleep, workout or (opted in with `SupersedeMoved`) quantity sample whose start
    moved replaces the stored copy of the same provider record instead of adding a second one. Records go to the `ohs_data` hypertables. Daily totals for step count, energy,
    distance and flights are derived per user, provider and local day when the provider sent no
-   daily summary of its own. The local day comes from the sample's `timezone` metadata (UTC when
-   absent). Where several sources report the same day, the largest per-source sum wins, so a
-   phone and a watch are not added together.
+   daily summary of its own; steps, energy and distance a provider sends by the interval only are added up
+   the same way, and never on top of a total of the day. The resting heart rate and the HRV (RMSSD) of a day
+   are the mean of the records of the provider's best ranked source, dated by the day they end on; for HRV, a
+   record of three hours or more counts alone and takes the shorter ones within three hours of it; a daily
+   summary of the provider that lacks one of them gets a derived row with that figure alone. The local day comes from the sample's `timezone` metadata, else from the
+   user's time zone, else it is the UTC day. A figure the provider sends with a date and no time
+   zone (`DateOnly`) is moved to that date in the user's zone, from local midnight. The day sent
+   again once the zone is known, or after it changed, replaces the stored copy, unless that copy
+   came from a newer file. Several sources of one provider are merged record
+   by record, by the rule of the merged view and the user's order of sources: the watch, then the
+   phone where the watch has nothing. Two devices of one source that both count the day give the
+   larger total, not their sum. Each record counts in its own local day; one that runs past
+   midnight also hides those it overlaps on the other side, so a write derives the day beside it
+   again when that changes. `metadata.totals` of a derived day holds, by quantity type, the total,
+   how many records it counts and each source with its share. Sleep stages that come without a session (Apple
+   Health) are grouped by the application that wrote them, then by night: a time in bed takes the
+   stages of one application, every other one gets a session of its own, and two applications
+   never share a session ([rules](connectors/apple-health.md#sleep)). The merged view lists a session
+   without sleep only where no session with sleep covers it.
 6. **Read.** The REST API and the MCP server read through one query layer that always filters on
    `tenant_id` and `user_id`.
 
 Because the raw payload is the source of truth, a user can be re-processed from the raw store
 after a mapper fix ([self-hosting](self-hosting.md#operating-notes) has the requeue recipe).
+
+Some corrections need no raw file: the stored records hold what the new rule reads. A background
+pass of the `etl` role applies those, the way old rows are sealed: one process at a time, one user
+after another, resting so that it works half of the time at most. It works in transactions of one
+month of a user (one day when the month is dense), under the locks the writer takes, and each one
+stores how far it got (`ohs_sync.restates`) with its changes, so a pass that is cut goes on from
+there and an upload can come at any moment. A user gets a pass when the rules of the binary are
+newer than those applied last, when the order of sources is set, when a first time zone is set or
+learnt, and when an operator runs `ohs admin restate --all`. It has three steps. `dates` moves the
+figures stored for a date without a time zone to that date in the user's zone of today, computes the hours
+and the days they leave and reach again, and keeps the copy captured last when a date is stored twice. The same `dates`
+step repairs Withings activity spans around skipped midnights in the provider's zone. `worn` corrects the
+clear mark that says a Health Connect record comes from a device worn on the body, and the sealed hourly
+statistics of those hours. `days` derives the daily summaries again, one provider and month at a time, and
+writes only those that change; it sends no webhook. With a data retention set, it leaves the oldest two or
+three days as they are, since part of their samples may be gone; `dates` leaves the figures of those days too.
+The code is `internal/etl/restate.go` and `internal/etl/restate_dates.go`.
 
 ## Storage
 
@@ -75,7 +108,8 @@ Three schemas:
 
 - `ohs_core`: tenants, API keys, end users, user tokens, idempotency keys, deletion jobs.
 - `ohs_sync`: connections with encrypted OAuth tokens, OAuth states, pull jobs and coverage,
-  the sync log, inbound subscriptions, raw object registry, ETL jobs.
+  the sync log, inbound subscriptions, raw object registry, ETL jobs, how far the background pass
+  over stored records got.
 - `ohs_data`: the canonical tables (hypertables for time series, plain tables for sleep phases,
   workout tracks and the reference tables `quantity_codes` and `device_aliases`), plus
   `failed_records`.
@@ -91,7 +125,11 @@ table uncompressed and everything else works the same. One continuous aggregate,
 `quantity_hourly` (same license), keeps count, sum, min and max of quantity samples per user,
 type, provider, source, unit and hour; `GET /v1/users/{id}/samples/stats` sums its hours into
 local days and falls back to the samples when it is absent or the time zone has a
-half-hour offset. Daily summaries are still written by the ETL (they do not need it).
+half-hour offset. The merged days of the types that add up do not read it: they come from the
+daily summaries or from the merged samples. For steps, active and total energy, walking and
+running distance and flights climbed, each day whose start and end match the user's zone uses
+`/daily`. On other days it groups merged samples by the day they start in. Sealing stored
+rows changes how the query opens the records, not which day or source it uses.
 
 Duplicates are dropped on write. Most tables do it with a unique index on `(tenant_id,
 user_id, content_hash, <time>)`. `quantity_samples` has no such index, because checking a unique

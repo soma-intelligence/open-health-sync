@@ -92,10 +92,17 @@ event never has that field. See [Debugging (sandbox)](#debugging-sandbox).
 ```
 
 `first_day` and `last_day` are calendar days (the user's local day where the source gives a time
-zone), so the natural follow-up is a read of that window:
+zone). They cover the days the records start on and every day whose daily figures changed: a record
+that crosses midnight can change the day beside its own, and a night counts for the day of waking. So the natural follow-up is a read of that window:
 `GET /v1/users/{user_id}/sleep?start=2026-10-11&end=2026-10-13`. One sync can produce several
 `data.written` events (one per raw object: a provider pull is one object per data type). An
 upload that only repeats stored records sends nothing.
+
+The background pass sends no event. The server writes stored data again by itself after an upgrade that
+corrects a rule, and after a new [order of sources](api.md#several-sources-of-one-metric-the-merged-view)
+or a first time zone for a user. The daily totals of past days can then change, and hourly statistics too:
+if you keep a copy of them, read the user's days again after you set an order, and everyone's after such an
+upgrade (the [changelog](../CHANGELOG.md) says which).
 
 Events are written in the same database transaction as the change they announce: a change that
 rolls back sends nothing, and a committed one is never lost by a restart.

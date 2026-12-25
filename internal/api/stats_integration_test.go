@@ -109,19 +109,19 @@ func TestSampleStatsDailyInTimeZone(t *testing.T) {
 		{"2026-03-02T00:00:00+05:30", "watch", 1, 7},
 	}, daySums(k))
 
-	// The merged view (the default) keeps one stream per day: the watch,
-	// worn on the body, ranks before the phone of the same provider.
+	// The merged view (the default) sums the merged records of the day: the watch and
+	// the phone counted at other moments. The watch, worn on the body, names the day.
 	merged := e.stats("/v1/users/" + u.String() + "/samples/stats?type=step_count&tz=Europe/Paris&start=2026-03-01&end=2026-03-03")
 	assert.Equal(t, "merged", merged.View)
 	assert.Equal(t, []daySum{
-		{"2026-03-01T00:00:00+01:00", "watch", 1, 120},
-		{"2026-03-02T00:00:00+01:00", "watch", 1, 7},
+		{"2026-03-01T00:00:00+01:00", "watch", 3, 270},
+		{"2026-03-02T00:00:00+01:00", "watch", 2, 37},
 	}, daySums(merged))
 	mk := e.stats("/v1/users/" + u.String() + "/samples/stats?type=step_count&tz=Asia/Kolkata&start=2026-03-01&end=2026-03-03")
 	assert.Equal(t, []daySum{
-		{"2026-03-01T00:00:00+05:30", "watch", 1, 120},
-		{"2026-03-02T00:00:00+05:30", "watch", 1, 7},
-	}, daySums(mk), "the samples path ranks the same way")
+		{"2026-03-01T00:00:00+05:30", "watch", 2, 220},
+		{"2026-03-02T00:00:00+05:30", "watch", 3, 87},
+	}, daySums(mk))
 
 	// Late data in a materialized hour shows once the aggregate refreshes
 	// (the policy does it every 5 minutes); a deletion likewise.
@@ -135,6 +135,34 @@ func TestSampleStatsDailyInTimeZone(t *testing.T) {
 		{"2026-03-01T00:00:00+01:00", "phone", 3, 151},
 		{"2026-03-02T00:00:00+01:00", "phone", 1, 30},
 	}, daySums(e.stats(path)))
+}
+
+// Without tz the intervals and the dates of the range are in the user's own zone, in UTC when there is none.
+func TestSampleStatsInTheUsersZone(t *testing.T) {
+	e := newEnv(t)
+	u := e.user(e.tenantA, "stats-zone")
+	e.statSample(e.tenantA, u, "heart_rate", "watch", 60, "2026-03-01T22:30:00Z")
+	e.statSample(e.tenantA, u, "heart_rate", "watch", 80, "2026-03-01T23:30:00Z") // March 2 in Paris
+	e.refreshHourly()
+	path := "/v1/users/" + u.String() + "/samples/stats?type=heart_rate&start=2026-03-02&end=2026-03-03"
+
+	utc := e.stats(path)
+	assert.Equal(t, "UTC", utc.TZ)
+	assert.Empty(t, utc.Buckets)
+
+	require.Equal(t, http.StatusOK, e.do("PATCH", "/v1/users/"+u.String(), e.keyA, map[string]any{"timezone": "Europe/Paris"}).code)
+	own := e.stats(path)
+	assert.Equal(t, "Europe/Paris", own.TZ)
+	assert.Equal(t, "2026-03-02T00:00:00+01:00", own.Start.Format(time.RFC3339))
+	assert.Equal(t, []daySum{{"2026-03-02T00:00:00+01:00", "watch", 1, 80}}, daySums(own))
+	hours := e.stats(path + "&interval=hour")
+	assert.Equal(t, []daySum{{"2026-03-02T00:00:00+01:00", "watch", 1, 80}}, daySums(hours))
+
+	asked := e.stats(path + "&tz=UTC")
+	assert.Equal(t, "UTC", asked.TZ)
+	assert.Empty(t, asked.Buckets)
+	gap := e.stats("/v1/users/" + u.String() + "/samples/stats?type=heart_rate&start=2026-09-06&end=2026-09-07&tz=America/Santiago")
+	assert.Equal(t, "2026-09-06T01:00:00-03:00", gap.Start.Format(time.RFC3339))
 }
 
 func TestSampleStatsHourlyFigures(t *testing.T) {

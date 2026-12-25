@@ -219,6 +219,8 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 	// leaving it to the job queue's own retries.
 	writeObject := func() (Counts, string, bool, error) {
 		dt := cloneDetails(st.details)
+		sc := sc
+		sc.derived = &window{}
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			return nil, "", false, fmt.Errorf("begin transaction: %w", err)
@@ -262,7 +264,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 				return nil, "", false, fmt.Errorf("write records: %w", err)
 			}
 			counts = c
-			if days := bw.touched(rest); len(days) > 0 {
+			if days := bw.days; len(days) > 0 {
 				n, k, err := deriveDailySummaries(ctx, tx, sc, days)
 				if err != nil {
 					return nil, "", false, fmt.Errorf("derive daily summaries: %w", err)
@@ -316,7 +318,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		if err := writeCoverage(ctx, tx, sc, covEntries); err != nil {
 			return nil, "", false, err
 		}
-		if err := enqueueWebhooks(ctx, tx, sc, counts, covEntries); err != nil {
+		if err := enqueueWebhooks(ctx, tx, sc, counts, covEntries, *sc.derived); err != nil {
 			return nil, "", false, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -574,6 +576,8 @@ func (b *coverageBuilder) addAt(metric string, ts time.Time, md map[string]any) 
 
 func (b *coverageBuilder) add(mr *model.MapResult) {
 	for _, s := range mr.QuantitySamples {
+		// A date without a zone counts on its date (dates.go).
+		s = scope{zone: b.zone}.anchored(s)
 		b.addAt(s.QuantityType, s.StartDate, s.Metadata)
 	}
 	for _, s := range mr.CategorySamples {
