@@ -46,13 +46,15 @@ curl -s "$OHS/v1/deletions/$JOB_ID" -H "Authorization: Bearer $KEY"
 <Callout type="warn" title="Provider grants are revoked on a best effort basis">
   If a provider is down during the deletion, the user's data is still deleted and the revocation
   is logged as failed. The grant may then stay valid at the provider until the user removes it
-  there.
+  there. A grant that another user of this server shares through the same provider account is kept
+  until the last of them is disconnected or erased.
 </Callout>
 
 ## Disconnecting a provider
 
 `DELETE /v1/users/{id}/connections/{provider}` revokes the grant (best effort) and stops pulling.
-Data already collected is kept. Add `?delete_data=true`, or call
+If another user of this server uses the same provider account, the grant stays until the last of
+them is disconnected, and that last disconnection revokes it. Data already collected is kept. Add `?delete_data=true`, or call
 `DELETE /v1/users/{id}/data/{provider}`, to remove what came from that provider.
 
 ## Retention

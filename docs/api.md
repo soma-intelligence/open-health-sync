@@ -204,7 +204,8 @@ Sleep, Suunto): the daily totals take the sample's zone, then the user's, then U
 once: reads return 404 and the user's tokens stop working, so uploads get 401 (410 only for an
 upload whose token was accepted just before the deletion started). A stored `Idempotency-Key`
 response that created the user is deleted with them. A background job then revokes provider connections (best
-effort), deletes the user's raw files and every row, then the user.
+effort; a grant that another user of this server shares through the same provider account is kept
+until the last of them goes), deletes the user's raw files and every row, then the user.
 
 `GET /v1/deletions/{job_id}` reads that job with the same tenant key (another tenant's job is a
 404). Poll it until `status` is `done`:

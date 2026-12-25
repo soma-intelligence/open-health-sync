@@ -209,10 +209,14 @@ WAL archives, replicas and backups taken before keep the clear values until they
   queued: HMAC signatures over the body (and a timestamp where the provider sends one, refused
   outside a tolerance window), a shared secret compared in constant time, or a signed callback
   URL for providers that sign nothing (`connectors/*/inbound.go`). A rejected request is 401 and
-  enqueues nothing. An accepted event only schedules a pull with the user's own token for a user
-  who already has an active connection. Only deletion notices are stored from the event itself:
-  from Oura and WHOOP, which sign them, and from Strava only when `OHS_STRAVA_SUBSCRIPTION_ID`
-  is set.
+  enqueues nothing. An accepted event schedules a pull with the user's own token for a user
+  who already has an active connection. Two things are done from the event itself. Deletion
+  notices are stored: from Oura and WHOOP, which sign them, and from Strava only when
+  `OHS_STRAVA_SUBSCRIPTION_ID` is set. And a Garmin notice about the grant (deregistration or a
+  permission change) can end, pause or resume a connection. Garmin signs nothing, and its push
+  bodies are stored as received. So the holder of `OHS_GARMIN_INBOUND_TOKEN` who knows a Garmin
+  user id can disconnect that person: keep the token secret and long (see
+  [Garmin notifications](connectors/garmin.md#notifications)).
 - **Slow or large bodies.** Inbound bodies are capped at 1 MiB and must arrive within 30 seconds
   (`internal/collect/inbound.go`).
 - **Request floods.** The notification and callback routes take no credential, and the
