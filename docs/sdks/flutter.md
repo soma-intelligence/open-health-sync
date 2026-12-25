@@ -115,9 +115,14 @@ Your backend asks for the consent URL with the tenant key and returns it to the 
 it in the browser, for example with the `url_launcher` plugin. After consent the provider sends the user to your
 `redirect_uri` with `?status=connected|error&provider=<slug>`.
 
+The `redirect_uri` must be https (http only for localhost): the server refuses a custom scheme such
+as `myapp://` with a 400 ([present limits](../connect-page.md#present-limits)). To come back into the
+app, register the address as a universal link (iOS) and an App Link (Android) in the platform
+projects; no plugin is prescribed for receiving it.
+
 ```dart
 // Backend (tenant key)
-final url = await ohs.startConnection(userId, 'oura', redirectUri: 'myapp://ohs/connected');
+final url = await ohs.startConnection(userId, 'oura', redirectUri: 'https://app.example.com/ohs/connected');
 // App, with the URL from your backend
 await launchUrl(url, mode: LaunchMode.externalApplication);
 ```

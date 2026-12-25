@@ -134,19 +134,24 @@ It sends `Accept: application/fhir+json`. See [FHIR](../fhir.md) for the mapping
 ## Connect a provider
 
 Your backend starts the connection with the tenant key and returns the URL to the app through
-your own API; the app opens it in the browser:
+your own API; the app opens it in the browser.
+
+The return address must be https (http only for localhost): the server refuses a custom scheme such
+as `myapp://` with a 400 ([present limits](../connect-page.md#present-limits)). To come back into the
+app, register the address as a universal link (iOS) and an App Link (Android).
 
 ```ts
 // On your backend (tenant key)
-const url = await backend.startConnection(userId, "oura", "myapp://ohs/connected");
+const url = await backend.startConnection(userId, "oura", "https://app.example.com/ohs/connected");
 
 // In the app, with the URL your backend returned
 import { Linking } from "react-native";
 await Linking.openURL(url);
 ```
 
-After consent the browser lands on `myapp://ohs/connected?status=connected&provider=oura` (or
-`status=error`). Without a `redirectUri` the server shows its own result page.
+After consent the browser lands on `https://app.example.com/ohs/connected?status=connected&provider=oura`
+(or `status=error`), which the system hands to your app once the link is registered: listen with
+`Linking.addEventListener("url", ...)`. Without a `redirectUri` the server shows its own result page.
 `listConnections` and `getFreshness` tell how each connection is doing.
 
 ## Upload

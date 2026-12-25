@@ -37,6 +37,8 @@ release may change the API, the configuration or the database schema.
   before stay; [the recipe](docs/connectors/garmin.md#data-produced) removes them.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
   anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
+- The Swift, Kotlin, React Native and Flutter guides show a return address the server accepts (https), not a
+  `myapp://` one that it answered with a 400.
 
 ## [0.6.0] - 2026-12-23
 
