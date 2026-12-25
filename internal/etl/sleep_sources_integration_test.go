@@ -16,6 +16,8 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth"
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
+	"github.com/soma-intelligence/open-health-sync/internal/connector"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
@@ -385,5 +387,38 @@ func TestNightAcrossAClockChange(t *testing.T) {
 				assert.Contains(t, e.sleepMeta("timezone"), "Europe/Paris")
 			})
 		})
+	}
+}
+
+// The nights of another provider are none of the job's business: they are left out where they start near, so
+// they are not looked for in every chunk of the history.
+func TestNightsOfAnotherProviderAreLeftOut(t *testing.T) {
+	e := newEnv(t)
+	e.reg.Register(applehealth.New())
+	e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", watchFile...))
+	e.register("other", func(r connector.RawRecord) (model.MapResult, error) {
+		from, to := utc("2026-02-03T23:00:00Z"), utc("2026-02-04T06:00:00Z")
+		return model.MapResult{
+			SleepSessions: []model.SleepSession{{Provider: "other", BedtimeStart: from, BedtimeEnd: to, ContentHash: "other-night"}},
+			SleepPhases: []model.SleepPhase{{ParentContentHash: "other-night", Phase: model.SleepStageDeep, StartDate: from,
+				EndDate: to, DurationS: int(to.Sub(from).Seconds())}},
+		}, nil
+	})
+	e.process(e.upload(e.tenant, e.user, "other", "x", line(map[string]any{"a": 1})))
+	require.Equal(t, 2, e.count("sleep_sessions"))
+
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	from, to := utc("2026-02-03T22:00:00Z"), utc("2026-02-04T08:00:00Z")
+	for _, provider := range []string{applehealth.Slug, "other"} {
+		sc := scope{tenant: e.tenant, user: e.user, provider: provider}
+		_, ids, err := phaseSpans(ctx, tx, sc, from, to, from.Add(-sleepReach), to.Add(sleepReach))
+		require.NoError(t, err)
+		require.Len(t, ids, 1, provider)
+		var got string
+		require.NoError(t, tx.QueryRow(ctx, `SELECT provider FROM ohs_data.sleep_sessions WHERE id = $1`, ids[0]).Scan(&got))
+		assert.Equal(t, provider, got)
 	}
 }

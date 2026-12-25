@@ -52,11 +52,17 @@ var (
 	sleepNightLock = `SELECT pg_advisory_xact_lock(hashtextextended('ohs_data.sleep_nights:' || $1, 0))`
 	// sleepPhaseSpans gives the sessions with a phase in [$3, $4], and the
 	// times of those phases: a time in bed can hold stages outside its own
-	// times. A stage lasts less than a day.
-	sleepPhaseSpans = `SELECT session_id, min(start_date), max(coalesce(end_date, start_date)) FROM ohs_data.sleep_phases
+	// times. A stage lasts less than a day. The sessions of a provider other
+	// than $5 are left out, which is known of those that start in [$6, $7]:
+	// sleepNightsFar would look for each of them in every chunk.
+	sleepPhaseSpans = `SELECT * FROM (
+		SELECT session_id, min(start_date), max(coalesce(end_date, start_date)) FROM ohs_data.sleep_phases
 		WHERE tenant_id = $1 AND user_id = $2 AND start_date BETWEEN $3::timestamptz - interval '1 day' AND $4
 		  AND coalesce(end_date, start_date) >= $3
-		GROUP BY session_id`
+		GROUP BY session_id) p
+		WHERE NOT EXISTS (SELECT 1 FROM ohs_data.sleep_sessions s
+			WHERE s.tenant_id = $1 AND s.user_id = $2 AND s.id = p.session_id AND s.provider <> $5
+			  AND s.bedtime_start BETWEEN $6 AND $7)`
 	// sleepNightsAround selects, on the alias r, the provider's sessions that
 	// start in [$7, $8] and reach into [$4, $5] or are of the ids $6.
 	sleepNightsAround = `r.provider = $3 AND r.bedtime_start BETWEEN $7 AND $8
@@ -362,7 +368,7 @@ func storedNightSessions(ctx context.Context, tx TxLike, sc scope, stages []slee
 	for {
 		wantLo, wantHi := lo, hi
 		from, to := lo.Add(-sleepSessionGap), hi.Add(sleepSessionGap)
-		spans, ids, err := phaseSpans(ctx, tx, sc, from, to)
+		spans, ids, err := phaseSpans(ctx, tx, sc, from, to, floor, ceil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -540,9 +546,10 @@ func storedStage(r Row) sleepStage {
 type timeSpan struct{ from, to time.Time }
 
 // phaseSpans returns the times of the phases that reach into [from, to] by
-// session, and the ids of those sessions.
-func phaseSpans(ctx context.Context, tx TxLike, sc scope, from, to time.Time) (map[int64]timeSpan, []int64, error) {
-	rows, err := tx.Query(ctx, sleepPhaseSpans, sc.tenant, sc.user, from, to)
+// session, and the ids of those sessions, without those of another provider
+// that start in [floor, ceil].
+func phaseSpans(ctx context.Context, tx TxLike, sc scope, from, to, floor, ceil time.Time) (map[int64]timeSpan, []int64, error) {
+	rows, err := tx.Query(ctx, sleepPhaseSpans, sc.tenant, sc.user, from, to, sc.provider, floor, ceil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sessions of stored sleep stages: %w", err)
 	}
