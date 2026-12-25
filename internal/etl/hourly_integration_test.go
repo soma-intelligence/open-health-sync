@@ -247,18 +247,19 @@ func TestHourlyBucketsOfAnImportedYear(t *testing.T) {
 	assert.Equal(t, bucketStats{2, 110, 50, 60}, got[bucket{"heart_rate", "dev", "iPhone", "dev", false, "bpm", last}])
 }
 
-// stepsBucketNotWorn turns the one stored bucket, of one sample of steps, into the same bucket not worn, as it
-// was written before the device type or the slug said so. worn is in the identity a bucket is sealed under.
-func (e *env) stepsBucketNotWorn(provider, slug, source string, at time.Time, steps float64) {
+// breathsBucketNotWorn turns the one stored bucket, of one respiratory rate, into the same bucket not worn, as it
+// was written before the device type or the slug said so. worn is in the identity a bucket is sealed under. A type
+// that adds up would not do: its merged days are not read from the buckets.
+func (e *env) breathsBucketNotWorn(provider, slug, source string, at time.Time, rate float64) {
 	e.t.Helper()
 	require.Equal(e.t, 1, e.count("quantity_hourly_sealed"))
 	uv, table := e.keys(e.tenant, e.user), vault.Schema["quantity_hourly_sealed"]
 	id, err := rowIdentity(table, func(c string) any {
-		return map[string]any{"quantity_type": model.QTStepCount, "provider": provider, "source_key": uv.SourceKey(source),
-			"slug": slug, "worn": false, "unit": "count", "bucket": at}[c]
+		return map[string]any{"quantity_type": model.QTRespiratoryRate, "provider": provider, "source_key": uv.SourceKey(source),
+			"slug": slug, "worn": false, "unit": "bpm", "bucket": at}[c]
 	})
 	require.NoError(e.t, err)
-	sealed, err := uv.SealRow(table, id, []any{int64(1), steps, steps, steps})
+	sealed, err := uv.SealRow(table, id, []any{int64(1), rate, rate, rate})
 	require.NoError(e.t, err)
 	e.exec(`UPDATE ohs_data.quantity_hourly_sealed SET worn = false, sealed = $3 WHERE tenant_id = $1 AND user_id = $2`,
 		e.tenant, e.user, sealed)
@@ -271,20 +272,20 @@ func TestHourlyBucketFromBeforeTheWornRule(t *testing.T) {
 	e := newEnv(t)
 	e.register("oura", hourMap)
 	at := time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
-	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTStepCount, 300, "count", at, "source", "Ring")))
-	e.stepsBucketNotWorn("oura", "oura", "Ring", at, 300)
+	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTRespiratoryRate, 18, "bpm", at, "source", "Ring")))
+	e.breathsBucketNotWorn("oura", "oura", "Ring", at, 18)
 
 	// Later the same day, the ring again: one stream, although its two buckets differ in worn.
-	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTStepCount, 50, "count", at.Add(2*time.Hour), "source", "Ring")))
+	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTRespiratoryRate, 14, "bpm", at.Add(2*time.Hour), "source", "Ring")))
 	var before, after int
 	require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT worn), count(*) FILTER (WHERE worn)
 		FROM ohs_data.quantity_hourly_sealed WHERE tenant_id = $1 AND user_id = $2`, e.tenant, e.user).Scan(&before, &after))
 	require.Equal(t, [2]int{1, 1}, [2]int{before, after})
-	st, err := read.SampleStats(vault.NewContext(ctx, e.v), e.pool, e.tenant, e.user, read.StatsQuery{Type: model.QTStepCount,
+	st, err := read.SampleStats(vault.NewContext(ctx, e.v), e.pool, e.tenant, e.user, read.StatsQuery{Type: model.QTRespiratoryRate,
 		Interval: read.IntervalDay, Start: at, End: at.Add(time.Hour)})
 	require.NoError(t, err)
 	require.Len(t, st.Buckets, 1)
-	assert.Equal(t, 350.0, st.Buckets[0].Sum)
+	assert.Equal(t, 32.0, st.Buckets[0].Sum)
 }
 
 // Without a vault nothing is written: the continuous aggregate serves the

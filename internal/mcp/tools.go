@@ -119,7 +119,7 @@ type statsArgs struct {
 	userArgs
 	Type     string `json:"type" jsonschema:"canonical quantity type, for example heart_rate or step_count (see list_quantity_types)"`
 	Interval string `json:"interval,omitempty" jsonschema:"hour or day (the default)"`
-	TZ       string `json:"tz,omitempty" jsonschema:"IANA time zone of the intervals, for example Europe/Paris; default UTC"`
+	TZ       string `json:"tz,omitempty" jsonschema:"IANA time zone of the intervals, for example Europe/Paris; default the user's time zone, then UTC"`
 	Start    string `json:"start" jsonschema:"inclusive lower bound, RFC 3339 or YYYY-MM-DD (midnight in tz)"`
 	End      string `json:"end" jsonschema:"exclusive upper bound, RFC 3339 or YYYY-MM-DD (midnight in tz)"`
 	Provider string `json:"provider,omitempty" jsonschema:"filter on one provider, for example apple_health"`
@@ -267,7 +267,7 @@ func addTools(s *sdk.Server, t *tools) {
 		"(the device's own label, passed through as recorded, not computed by this server). With recording_id, a summary "+
 		"of that recording's stored voltage samples (count, first and last offset, lowest and highest voltage); "+
 		"the voltage samples themselves are served by the REST API and FHIR, not here.", t.ecg)
-	add(s, "get_sample_stats", "Count, sum, mean, min and max of one quantity type per hour or per local day, by default from the best ranked source of each interval so nothing counts twice; view all gives one series per provider and source. Prefer it to get_samples for trends over weeks or months.", t.sampleStats)
+	add(s, "get_sample_stats", "Count, sum, mean, min and max of one quantity type per hour or per day of the user's time zone (or of tz). By default nothing counts twice: the days of steps, active and total energy, walking and running distance and floors are those of get_daily, the days of other types that add up (such as minutes of activity) are the sum of the merged records, and anything else comes from the best ranked source of each interval. view all gives one series per provider and source. Prefer it to get_samples for trends over weeks or months.", t.sampleStats)
 	add(s, "get_coverage", "What has been synced: for each provider and local day, the size of the largest upload or pull, per metric, and the processing jobs and provider pulls still pending. Without start, the last 30 days.", t.coverage)
 	add(s, "get_tags", "Time tags of the user: intervals that give context to the data (illness, injury, travel, jet lag, "+
 		"vaccination, medication, alcohol), by start time. With start and end, the tags that overlap that window, "+
@@ -525,13 +525,20 @@ func (t *tools) sampleStats(ctx context.Context, a statsArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := read.StatsQuery{Type: a.Type, Interval: a.Interval, Provider: a.Provider, Location: time.UTC, View: read.View(a.View)}
+	q := read.StatsQuery{Type: a.Type, Interval: a.Interval, Provider: a.Provider, View: read.View(a.View)}
 	if q.Interval == "" {
 		q.Interval = read.IntervalDay
 	}
 	if a.TZ != "" {
 		if q.Location, err = time.LoadLocation(a.TZ); err != nil || a.TZ == "Local" {
 			return nil, toolError("tz is not an IANA time zone name such as Europe/Paris")
+		}
+	}
+	// The dates of the range are in the zone of the intervals.
+	loc := q.Location
+	if loc == nil {
+		if loc, err = read.UserLocation(ctx, t.d.DB, t.p.TenantID, id); err != nil {
+			return nil, readErr(err, errUserNotFound)
 		}
 	}
 	for _, f := range []struct {
@@ -541,7 +548,7 @@ func (t *tools) sampleStats(ctx context.Context, a statsArgs) (any, error) {
 		if f.v == "" {
 			continue
 		}
-		if day, err := time.ParseInLocation(time.DateOnly, f.v, q.Location); err == nil {
+		if day, err := time.ParseInLocation(time.DateOnly, f.v, loc); err == nil {
 			*f.dst = day
 		} else if *f.dst, err = parseTime(f.name, f.v); err != nil {
 			return nil, err

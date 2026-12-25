@@ -132,8 +132,9 @@ It prints one column per provider, the typical gap and which one reads higher
 
 ## Where nothing is merged
 
-- `samples/stats` returns one series per provider, source and unit. A phone and a watch that both
-  count steps stay two series: pick one, or the largest, rather than adding them up.
+- `samples/stats` with `view=all` returns one series per provider, source and unit. A phone and a
+  watch that both count steps stay two series: do not add them up. The default view is merged, and
+  its days of steps are those of `/daily`.
 - Nutrition logs and ECG recordings have no merge: two apps logging one meal are two entries.
 - A full backup export should pass `view=all`:
 

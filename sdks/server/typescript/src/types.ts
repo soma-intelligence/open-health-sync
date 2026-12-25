@@ -1569,7 +1569,7 @@ export interface SampleStatsBucket {
   /** Start of the interval, with the offset of tz. */
   start: string;
   provider: string;
-  /** App, bundle or device that recorded the samples; empty when the provider names none. */
+  /** App, bundle or device that recorded the samples; empty when the provider names none, and in a day taken from `/daily`. */
   source: string;
   unit: string | null;
   count: number;

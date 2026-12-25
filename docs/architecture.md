@@ -124,7 +124,8 @@ table uncompressed and everything else works the same. One continuous aggregate,
 `quantity_hourly` (same license), keeps count, sum, min and max of quantity samples per user,
 type, provider, source, unit and hour; `GET /v1/users/{id}/samples/stats` sums its hours into
 local days and falls back to the samples when it is absent or the time zone has a
-half-hour offset. Daily summaries are still written by the ETL (they do not need it).
+half-hour offset. The merged days of the types that add up do not read it: they come from the
+daily summaries or from the merged samples. Daily summaries are still written by the ETL (they do not need it).
 
 Duplicates are dropped on write. Most tables do it with a unique index on `(tenant_id,
 user_id, content_hash, <time>)`. `quantity_samples` has no such index, because checking a unique

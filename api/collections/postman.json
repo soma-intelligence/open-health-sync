@@ -1462,7 +1462,7 @@
           "name": "Statistics of one quantity type per hour or per local day",
           "request": {
             "method": "GET",
-            "description": "Statistics of one quantity type per hour or per local day.\n\n`GET /v1/users/{id}/samples/stats`\n\nCount, sum, mean, min and max of the samples whose start falls in each interval. With\n`view=merged` (the default) each interval holds one row, from the best ranked source\nthat recorded something in it (see source-priorities), so nothing counts twice; the\nchoice is made per interval, not per record. With `view=all` there is one series per\nprovider, source and unit: a phone and a watch counting the same steps stay apart.\nNot paged.\n\nServed from a continuous aggregate when the database has one and `tz` has a whole-hour\noffset over the range, else computed from the samples (same answer). Data written for a\npast hour (an imported history, a provider deletion) shows within about 5 minutes.",
+            "description": "Statistics of one quantity type per hour or per local day.\n\n`GET /v1/users/{id}/samples/stats`\n\nCount, sum, mean, min and max of the samples whose start falls in each interval. With\n`view=merged` (the default) each interval holds one row and nothing counts twice (see\nsource-priorities). Where the row comes from:\n\n- Days of `step_count`, `active_energy_burned`, `total_energy_burned`,\n  `distance_walking_running` and `flights_climbed`, in the user's own time zone: the\n  figures of `/daily`. `provider` is then the source that `/daily` names for the figure\n  and `source` is empty. `count`, `min` and `max` are those of the records behind the\n  total; a day the provider summed up itself, or whose records are not known, counts as\n  one value.\n- Days of the other types that add up (minutes of activity, other distances, intraday\n  counts, insulin), and of the five above in another time zone: the sum of the merged\n  records, those `/samples` lists, by the day they start in. `provider` and `source` are\n  the best ranked ones of the day.\n- Everything else, and every hour: the best ranked source that recorded something in the\n  interval. The choice is made per interval, not per record.\n\nWith `view=all` there is one series per provider, source and unit: a phone and a watch\ncounting the same steps stay apart. Not paged.\n\nThe rows of one source are served from a continuous aggregate when the database has one\nand `tz` has a whole-hour offset over the range, else computed from the samples (same\nanswer). Data written for a past hour (an imported history, a provider deletion) then\nshows within about 5 minutes.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/samples/stats?type=&start=2026-01-01T00:00:00Z&end=2026-01-01T00:00:00Z",
@@ -1501,7 +1501,7 @@
                 {
                   "key": "tz",
                   "value": "Europe/Paris",
-                  "description": "IANA time zone of the intervals; a day runs from local midnight to local midnight.",
+                  "description": "IANA time zone of the intervals; a day runs from local midnight to local midnight.\nDefault the user's time zone (`timezone`), then UTC.",
                   "disabled": true
                 },
                 {

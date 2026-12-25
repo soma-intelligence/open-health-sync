@@ -56,6 +56,10 @@ release may change the API, the configuration or the database schema.
   `metadata.totals` of a derived day then names the sources of each total.
 - `first_day` and `last_day` of `data.written` also cover the days whose daily totals changed beside those of
   the records: a record that crosses midnight can change the next day.
+- `/samples/stats` and the MCP tool `get_sample_stats` use the user's stored time zone when `tz` is absent,
+  then UTC. The merged days of steps, energy, distance and floors are those of `/daily`, and the other types
+  that add up are summed from the merged records instead of one source per day. `view=all` still gives one
+  row per source. The limits of a day move for users who have a time zone.
 - The Python server SDK types an object that can hold other keys as `Dict[str, Any]`: `DailyMetadata`, and also
   `FHIRLabUpload`, `FHIRClinicalResource` and `FHIRClinicalResourceMeta`, which were `TypedDict` classes. A class
   made from one of them, or a call such as `FHIRLabUpload(...)`, still runs; a type checker no longer names the keys.

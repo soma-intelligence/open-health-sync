@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/db"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/twin"
 )
@@ -192,4 +193,21 @@ func TestTwinReadsADerivedHRVDay(t *testing.T) {
 	assert.InDelta(t, 58, day(2)[twin.RestingHeartRate], 0)
 	assert.InDelta(t, 43, day(1)[twin.HRV], 0)
 	assert.True(t, math.IsNaN(day(0)[twin.HRV]))
+}
+
+// The minutes of activity of a day are the watch's, then the phone's where the watch has none.
+func TestTwinAddsTheMinutesOfADay(t *testing.T) {
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
+		write("apple_health", &model.MapResult{QuantitySamples: []model.QuantitySample{
+			appleSample(t, "apple_exercise_time", "min", statsWatch, "2026-05-04 10:00", "2026-05-04 10:30", 30),
+			appleSample(t, "apple_exercise_time", "min", statsPhone, "2026-05-04 10:10", "2026-05-04 10:20", 10),
+			appleSample(t, "apple_exercise_time", "min", statsPhone, "2026-05-04 16:00", "2026-05-04 16:25", 25)}})
+		q := TwinQuery{Now: localTime(t, "2026-05-05 09:00")}
+		ctx, err := q.begin(ctx, f.pool, f.tenant, user)
+		require.NoError(t, err)
+		require.Equal(t, statsHome, q.Location.String())
+		frame, err := twinDays(ctx, f.pool, f.tenant, user, q)
+		require.NoError(t, err)
+		assert.InDelta(t, 55, frame.days[twinDaysBack-2][twin.ActiveMinutes], 0)
+	})
 }

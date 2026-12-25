@@ -84,18 +84,9 @@ func (q *TwinQuery) begin(ctx context.Context, db Querier, tenantID, userID uuid
 	if err := userExists(ctx, db, tenantID, userID); err != nil || q.Location != nil {
 		return ctx, err
 	}
-	var name string
-	if err := db.QueryRow(ctx, `SELECT coalesce(timezone, '') FROM ohs_core.end_users WHERE tenant_id = $1 AND id = $2`,
-		tenantID, userID).Scan(&name); err != nil {
-		return ctx, fmt.Errorf("read: twin: time zone: %w", err)
-	}
-	// An empty name is UTC, as is one this server's zone data does not hold.
-	if loc, err := time.LoadLocation(name); err == nil {
-		q.Location = loc
-	} else {
-		q.Location = time.UTC
-	}
-	return ctx, nil
+	loc, err := UserLocation(ctx, db, tenantID, userID)
+	q.Location = loc
+	return ctx, err
 }
 
 // TwinInterval is a forecast value: its median and the central intervals that

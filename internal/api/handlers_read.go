@@ -181,7 +181,7 @@ func (s *server) sampleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	qs := r.URL.Query()
-	q := read.StatsQuery{Type: qs.Get("type"), Interval: qs.Get("interval"), Provider: qs.Get("provider"), Location: time.UTC}
+	q := read.StatsQuery{Type: qs.Get("type"), Interval: qs.Get("interval"), Provider: qs.Get("provider")}
 	if q.Interval == "" {
 		q.Interval = read.IntervalDay
 	}
@@ -193,9 +193,18 @@ func (s *server) sampleStats(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Location = loc
 	}
+	// The dates of the range are in the zone of the intervals.
+	loc := q.Location
+	if loc == nil {
+		var err error
+		if loc, err = read.UserLocation(r.Context(), s.d.Pool, p.TenantID, user); err != nil {
+			readError(w, r, err, "user")
+			return
+		}
+	}
 	for name, dst := range map[string]*time.Time{"start": &q.Start, "end": &q.End} {
 		if v := qs.Get(name); v != "" {
-			t, err := parseTimeIn(v, q.Location)
+			t, err := parseTimeIn(v, loc)
 			if err != nil {
 				badRequest(w, name+": "+err.Error())
 				return

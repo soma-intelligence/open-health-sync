@@ -197,8 +197,8 @@ Sleep, Suunto): the daily totals take the sample's zone, then the user's, then U
 - It applies to what is written from then on. A stored sample keeps the day it was attributed
   to (its zone is stored with it), so after a change the days written before still follow the
   zone they were written in.
-- The `tz` parameter of `samples/stats` does not default to it: without `tz` the intervals are
-  UTC days, as before.
+- `samples/stats` counts in this zone when it gets no `tz`, then in UTC. The days move when the
+  zone does.
 
 `DELETE /v1/users/{id}` answers 202 with a `job_id`. The user's status becomes `deleting` at
 once: reads return 404 and the user's tokens stop working, so uploads get 401 (410 only for an
@@ -390,12 +390,24 @@ curl -s "$OHS/v1/users/$USER_ID/workouts?start=2026-11-01&end=2026-12-01&order=d
 [data-model.md](data-model.md) and by the MCP tool `list_quantity_types`.
 
 `samples/stats` gives count, sum, mean, min and max per `hour` or per local `day` (the default) in
-the IANA zone `tz` (default UTC), one series per provider, source and unit. A phone and a watch that
-both count steps stay two series: pick one, or the largest, rather than adding them up. In the
-merged view (the default) one stream is kept per interval, as `samples` ranks them, with one
-exception: on an instance without the vault, or for rows it has not sealed yet, a ring or a band
-known by its device type alone (Health Connect) does not count as worn here, so a phone of the same
-source can be kept instead. A year of daily heart rate is one call:
+the IANA zone `tz` (default the user's time zone, then UTC). In the merged view (the default) there
+is one row per interval and nothing counts twice:
+
+- The days of `step_count`, `active_energy_burned`, `total_energy_burned`,
+  `distance_walking_running` and `flights_climbed`, in the user's own time zone, are the figures of
+  `/daily`. `provider` is the source that `/daily` names, `source` is empty, and `count`, `min` and
+  `max` are those of the records behind the total. A day that the provider summed up itself, or whose
+  records are not known, counts as one value.
+- The days of the other types that add up (minutes of activity, other distances, intraday counts,
+  insulin), and of those five in another time zone, are the sum of the merged records, those
+  `samples` lists, by the day they start in. `provider` and `source` are the best ranked of the day.
+- Everything else, and every hour, comes from one source per interval, as `samples` ranks them, with
+  one exception: on an instance without the vault, or for rows it has not sealed yet, a ring or a
+  band known by its device type alone (Health Connect) does not count as worn here, so a phone of the
+  same source can be kept instead.
+
+With `view=all` there is one series per provider, source and unit. A phone and a watch that both
+count steps stay two series: do not add them up. A year of daily heart rate is one call:
 
 ```sh
 curl -s "$OHS/v1/users/$USER_ID/samples/stats?type=heart_rate&interval=day&tz=Europe/Paris&start=2026-01-01&end=2027-01-01" \
@@ -413,9 +425,11 @@ curl -s "$OHS/v1/users/$USER_ID/samples/stats?type=heart_rate&interval=day&tz=Eu
 }
 ```
 
-With TimescaleDB's continuous aggregates (the default image) it reads an hourly aggregate, so
-long ranges stay fast; without them it computes the same answer from the samples. Data written
-for a past hour, such as an imported history, shows in the statistics within about 5 minutes.
+With TimescaleDB's continuous aggregates (the default image) the rows of one source come from an
+hourly aggregate, so long ranges stay fast; without them it computes the same answer from the
+samples. Data written for a past hour, such as an imported history, then shows in the statistics
+within about 5 minutes. The days that are a sum of merged records read those records, so a long
+range of an intraday type takes longer.
 
 ```sh
 curl -s "$OHS/v1/users/$USER_ID/samples?type=heart_rate&start=2026-03-01&end=2026-03-02&limit=500" \

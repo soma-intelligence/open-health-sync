@@ -77,11 +77,14 @@ func TestRingRanksBeforeThePhone(t *testing.T) {
 			if zoneName == "UTC" && user == f.clear {
 				want = 200 // quantity_hourly has its own watch test and no device type (migration 0035)
 			}
-			st, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: IntervalDay,
-				Location: zone(t, zoneName), Start: at, End: at.Add(time.Hour)})
-			require.NoError(t, err)
-			require.Len(t, st.Buckets, 1)
-			assert.Equal(t, want, st.Buckets[0].Sum, zoneName)
+			// By the hour: a merged day of steps is summed from the merged records.
+			for interval, want := range map[string]float64{IntervalHour: want, IntervalDay: 300} {
+				st, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: interval,
+					Location: zone(t, zoneName), Start: at, End: at.Add(30 * time.Minute)})
+				require.NoError(t, err)
+				require.Len(t, st.Buckets, 1)
+				assert.Equal(t, want, st.Buckets[0].Sum, "%s, %s", zoneName, interval)
+			}
 		}
 	})
 }
@@ -110,11 +113,13 @@ func TestSourceWornByItsSlug(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, pg.Records, 1, when)
 			assert.Equal(t, 300.0, pg.Records[0].Value, when)
-			st, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: IntervalDay,
-				Start: at, End: at.Add(time.Hour)})
-			require.NoError(t, err)
-			require.Len(t, st.Buckets, 1, when)
-			assert.Equal(t, 300.0, st.Buckets[0].Sum, when)
+			for _, interval := range []string{IntervalHour, IntervalDay} {
+				st, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: interval,
+					Start: at, End: at.Add(time.Hour)})
+				require.NoError(t, err)
+				require.Len(t, st.Buckets, 1, when)
+				assert.Equal(t, 300.0, st.Buckets[0].Sum, "%s, %s", when, interval)
+			}
 		}
 		check("as written")
 		if user == f.sealed {

@@ -118,24 +118,26 @@ func TestRestateWornJoinsTheDayOfARing(t *testing.T) {
 	e := newEnv(t)
 	e.reg.Register(healthconnect.New())
 	at := time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
-	e.process(e.upload(e.tenant, e.user, "health_connect", "records",
-		hcSteps("s-1", "2026-03-02T10:00:00Z", "2026-03-02T10:10:00Z", 300, "com.example.ring", "ring")))
+	breaths := func(id, at string, rate float64) string {
+		return line(map[string]any{"recordType": "RespiratoryRate", "time": at, "rate": rate, "metadata": map[string]any{"id": id,
+			"dataOrigin": "com.example.ring", "lastModifiedTime": at, "device": map[string]any{"type": "ring"}}})
+	}
+	e.process(e.upload(e.tenant, e.user, "health_connect", "records", breaths("r-1", "2026-03-02T10:00:00Z", 18)))
 	e.exec(`UPDATE ohs_data.quantity_samples SET worn = false WHERE user_id = $1`, e.user)
-	e.stepsBucketNotWorn("health_connect", "com_example_ring", "com.example.ring", at, 300)
-	e.process(e.upload(e.tenant, e.user, "health_connect", "records",
-		hcSteps("s-2", "2026-03-02T12:00:00Z", "2026-03-02T12:10:00Z", 50, "com.example.ring", "ring")))
+	e.breathsBucketNotWorn("health_connect", "com_example_ring", "com.example.ring", at, 18)
+	e.process(e.upload(e.tenant, e.user, "health_connect", "records", breaths("r-2", "2026-03-02T12:00:00Z", 14)))
 	require.Equal(t, "false true", e.wornOf(tQuantity))
 
-	steps := func() float64 {
-		st, err := read.SampleStats(vault.NewContext(ctx, e.v), e.pool, e.tenant, e.user, read.StatsQuery{Type: model.QTStepCount,
+	sum := func() float64 {
+		st, err := read.SampleStats(vault.NewContext(ctx, e.v), e.pool, e.tenant, e.user, read.StatsQuery{Type: model.QTRespiratoryRate,
 			Interval: read.IntervalDay, Start: at, End: at.Add(time.Hour)})
 		require.NoError(t, err)
 		require.Len(t, st.Buckets, 1)
 		return st.Buckets[0].Sum
 	}
-	require.EqualValues(t, 50, steps(), "before the pass, the half that is worn")
+	require.EqualValues(t, 14, sum(), "before the pass, the half that is worn")
 	assert.Equal(t, 1, e.pass())
-	assert.EqualValues(t, 350, steps())
+	assert.EqualValues(t, 32, sum())
 }
 
 // Records of several months and of the three tables, clear and sealed, in chunks

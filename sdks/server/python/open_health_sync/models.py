@@ -1581,7 +1581,7 @@ class SampleStatsBucket(TypedDict):
     # Start of the interval, with the offset of tz.
     start: str
     provider: str
-    # App, bundle or device that recorded the samples; empty when the provider names none.
+    # App, bundle or device that recorded the samples; empty when the provider names none, and in a day taken from `/daily`.
     source: str
     unit: Optional[str]
     count: int

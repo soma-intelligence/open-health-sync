@@ -161,6 +161,36 @@ func TestGetSamplesMatchesREST(t *testing.T) {
 	assert.Equal(t, 2, count(t, r))
 }
 
+// The days of get_sample_stats are the user's own when tz is absent, and so are the dates of the range.
+func TestSampleStatsInTheUsersZone(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`UPDATE ohs_core.end_users SET timezone = 'Asia/Tokyo', timezone_source = 'explicit' WHERE id = $1`, e.userA)
+	cs := Connect(t, e.srv.URL+"/mcp", e.keyA)
+	// The heart rates of 08:00 to 12:00 UTC are those of 17:00 to 21:00 in Tokyo.
+	stats := func(args map[string]any) (out struct {
+		TZ      string    `json:"tz"`
+		Start   time.Time `json:"start"`
+		Buckets []struct {
+			Start time.Time `json:"start"`
+			Count int       `json:"count"`
+		} `json:"buckets"`
+	}) {
+		args["user_id"], args["type"], args["start"], args["end"] = e.userA.String(), "heart_rate", "2026-03-01", "2026-03-02"
+		msg, isErr := call(t, cs, "get_sample_stats", args)
+		require.False(t, isErr, msg)
+		require.NoError(t, json.Unmarshal([]byte(msg), &out))
+		return out
+	}
+	own := stats(map[string]any{})
+	assert.Equal(t, "Asia/Tokyo", own.TZ)
+	require.Len(t, own.Buckets, 1)
+	assert.Equal(t, "2026-03-01T00:00:00+09:00", own.Buckets[0].Start.Format(time.RFC3339))
+	assert.Equal(t, 5, own.Buckets[0].Count)
+	asked := stats(map[string]any{"tz": "UTC"})
+	assert.Equal(t, "UTC", asked.TZ)
+	assert.Equal(t, "2026-03-01T00:00:00Z", asked.Start.Format(time.RFC3339))
+}
+
 func TestTenantIsolation(t *testing.T) {
 	e := newEnv(t)
 	csB := Connect(t, e.srv.URL+"/mcp", e.keyB)

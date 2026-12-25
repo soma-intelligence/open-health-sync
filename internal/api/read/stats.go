@@ -37,7 +37,7 @@ type StatsQuery struct {
 	// are widened to whole intervals in Location.
 	Start, End time.Time
 	// Location is the time zone of the intervals (a day is local midnight to
-	// local midnight). Nil means UTC.
+	// local midnight). Nil means the user's own (UserLocation).
 	Location *time.Location
 	// Provider keeps one provider when set.
 	Provider string
@@ -68,12 +68,13 @@ type Stats struct {
 // source and unit whose start falls in [Start, Start + interval). Streams are
 // never added up, so a phone and a watch counting the same steps do not
 // count twice: the merged view keeps the best ranked one per interval, the
-// all view returns each.
+// all view returns each. A merged day of a type that adds up (AddsUp) is the
+// exception: it holds the merged records of every source (stats_days.go).
 type StatsBucket struct {
 	Start    time.Time `json:"start"`
 	Provider string    `json:"provider"`
 	// Source is the app, bundle or device that recorded the samples, empty
-	// when the provider names none.
+	// when the provider names none and in a day taken from Daily.
 	Source string  `json:"source"`
 	Unit   *string `json:"unit"`
 	Count  int64   `json:"count"`
@@ -117,11 +118,10 @@ var hourlyWorn = wearRank(model.StoredWornSQL("provider", "slug", "worn = 0"))
 // quantity_hourly continuous aggregate for the hours that hold only rows
 // not converted yet. Without one SQL computes them, as before the vault,
 // from the continuous aggregate or the samples.
+//
+// The merged days of a type that adds up are not computed here but in
+// stats_days.go, from the daily summaries or the merged samples.
 func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q StatsQuery) (Stats, error) {
-	loc := q.Location
-	if loc == nil {
-		loc = time.UTC
-	}
 	var step time.Duration
 	switch q.Interval {
 	case IntervalHour:
@@ -140,6 +140,16 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 	if q.Start.IsZero() || q.End.IsZero() {
 		return Stats{}, &QueryError{Msg: "start and end are required"}
 	}
+	if err := userExists(ctx, db, tenantID, userID); err != nil {
+		return Stats{}, err
+	}
+	loc := q.Location
+	if loc == nil {
+		var err error
+		if loc, err = UserLocation(ctx, db, tenantID, userID); err != nil {
+			return Stats{}, err
+		}
+	}
 	start, end := floorInterval(q.Start, q.Interval, loc), ceilInterval(q.End, q.Interval, loc)
 	if !start.Before(end) {
 		return Stats{}, &QueryError{Msg: "start must be before end"}
@@ -147,13 +157,13 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 	if n := end.Sub(start) / step; n > time.Duration(MaxStatsBuckets) {
 		return Stats{}, &QueryError{Msg: fmt.Sprintf("the range spans %d intervals, more than %d: narrow start and end or use a longer interval", n, MaxStatsBuckets)}
 	}
-	if err := userExists(ctx, db, tenantID, userID); err != nil {
-		return Stats{}, err
-	}
 	if err := knownQuantityType(ctx, db, tenantID, userID, q.Type); err != nil {
 		return Stats{}, err
 	}
 
+	if q.Interval == IntervalDay && q.View != ViewAll && AddsUp(q.Type) {
+		return dayStats(ctx, db, tenantID, userID, q, start, end, loc)
+	}
 	if vault.FromContext(ctx) != nil {
 		return sealedStats(ctx, db, tenantID, userID, q, start, end, step, loc)
 	}

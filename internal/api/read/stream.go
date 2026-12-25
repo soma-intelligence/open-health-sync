@@ -71,11 +71,7 @@ func EachSample(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Q
 	if err != nil {
 		return err
 	}
-	s := newSweep(p, n, fn)
-	if err := s.catalog(ctx, db, tenantID, userID); err != nil {
-		return err
-	}
-	return s.run(ctx, db, tenantID, userID)
+	return newSweep(p, n, fn).all(ctx, db, tenantID, userID)
 }
 
 // sweepRule is the rule and order of sources of one metric, as the SQL view
@@ -118,9 +114,11 @@ type sweepItem struct {
 }
 
 type sweep struct {
-	p        fusion.Policy
-	q        normalized
-	fn       func([]Sample) error
+	p  fusion.Policy
+	q  normalized
+	fn func([]Sample) error
+	// provider keeps the records of one provider, before the merge, when set.
+	provider string
 	metrics  map[string]bool
 	reach    time.Duration
 	rules    map[string]*sweepRule
@@ -143,6 +141,14 @@ func newSweep(p fusion.Policy, q normalized, fn func([]Sample) error) *sweep {
 		rules: map[string]*sweepRule{}, classes: map[string][]*sweepClass{}, keys: map[string]int{},
 		open: map[string][]*sweepItem{},
 	}
+}
+
+// all runs the pass.
+func (s *sweep) all(ctx context.Context, db Querier, tenantID, userID uuid.UUID) error {
+	if err := s.catalog(ctx, db, tenantID, userID); err != nil {
+		return err
+	}
+	return s.run(ctx, db, tenantID, userID)
 }
 
 func (s *sweep) rule(metric string) *sweepRule {
@@ -175,6 +181,9 @@ func (s *sweep) bounds(arg func(any) string) []string {
 	where := []string{"tenant_id = $1", "user_id = $2"}
 	if s.q.Type != "" {
 		where = append(where, "quantity_type = "+arg(s.q.Type))
+	}
+	if s.provider != "" {
+		where = append(where, "provider = "+arg(s.provider))
 	}
 	if !s.q.Start.IsZero() {
 		where = append(where, "start_date >= "+arg(s.q.Start.Add(-s.reach)))

@@ -121,7 +121,9 @@ new subscriptions carry on.
 | ECG | ECG recordings with the waveform when Withings returns one |
 
 Two Withings trackers worn on one day give two totals for it. Both are stored, each with its
-device, and the daily summary and `samples/stats` add them up for now.
+device. The daily summary keeps the larger total, and so do the days of `samples/stats` that come
+from it: steps, energy and distance in the user's time zone. `samples/stats` still adds up the two
+devices for the minutes of activity, and for every type in another time zone.
 
 Withings measure codes the connector does not know are skipped with a warning in the log.
 Rate limits (HTTP 429) defer the connection's job until `Retry-After`.

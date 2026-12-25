@@ -903,15 +903,29 @@ export interface paths {
         /**
          * Statistics of one quantity type per hour or per local day
          * @description Count, sum, mean, min and max of the samples whose start falls in each interval. With
-         *     `view=merged` (the default) each interval holds one row, from the best ranked source
-         *     that recorded something in it (see source-priorities), so nothing counts twice; the
-         *     choice is made per interval, not per record. With `view=all` there is one series per
-         *     provider, source and unit: a phone and a watch counting the same steps stay apart.
-         *     Not paged.
+         *     `view=merged` (the default) each interval holds one row and nothing counts twice (see
+         *     source-priorities). Where the row comes from:
          *
-         *     Served from a continuous aggregate when the database has one and `tz` has a whole-hour
-         *     offset over the range, else computed from the samples (same answer). Data written for a
-         *     past hour (an imported history, a provider deletion) shows within about 5 minutes.
+         *     - Days of `step_count`, `active_energy_burned`, `total_energy_burned`,
+         *       `distance_walking_running` and `flights_climbed`, in the user's own time zone: the
+         *       figures of `/daily`. `provider` is then the source that `/daily` names for the figure
+         *       and `source` is empty. `count`, `min` and `max` are those of the records behind the
+         *       total; a day the provider summed up itself, or whose records are not known, counts as
+         *       one value.
+         *     - Days of the other types that add up (minutes of activity, other distances, intraday
+         *       counts, insulin), and of the five above in another time zone: the sum of the merged
+         *       records, those `/samples` lists, by the day they start in. `provider` and `source` are
+         *       the best ranked ones of the day.
+         *     - Everything else, and every hour: the best ranked source that recorded something in the
+         *       interval. The choice is made per interval, not per record.
+         *
+         *     With `view=all` there is one series per provider, source and unit: a phone and a watch
+         *     counting the same steps stay apart. Not paged.
+         *
+         *     The rows of one source are served from a continuous aggregate when the database has one
+         *     and `tz` has a whole-hour offset over the range, else computed from the samples (same
+         *     answer). Data written for a past hour (an imported history, a provider deletion) then
+         *     shows within about 5 minutes.
          *
          */
         get: operations["sampleStats"];
@@ -6166,7 +6180,7 @@ export interface components {
                  */
                 start: string;
                 provider: string;
-                /** @description App, bundle or device that recorded the samples; empty when the provider names none. */
+                /** @description App, bundle or device that recorded the samples; empty when the provider names none, and in a day taken from `/daily`. */
                 source: string;
                 unit: string | null;
                 count: number;
@@ -8825,7 +8839,9 @@ export interface operations {
                 type: string;
                 /** @description Width of the intervals. */
                 interval?: "hour" | "day";
-                /** @description IANA time zone of the intervals; a day runs from local midnight to local midnight. */
+                /** @description IANA time zone of the intervals; a day runs from local midnight to local midnight.
+                 *     Default the user's time zone (`timezone`), then UTC.
+                 *      */
                 tz?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD (midnight in tz). Widened to a whole interval. */
                 start: string;
@@ -12841,7 +12857,9 @@ export interface operations {
                 type: string;
                 /** @description Width of the intervals. */
                 interval?: "hour" | "day";
-                /** @description IANA time zone of the intervals; a day runs from local midnight to local midnight. */
+                /** @description IANA time zone of the intervals; a day runs from local midnight to local midnight.
+                 *     Default the user's time zone (`timezone`), then UTC.
+                 *      */
                 tz?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD (midnight in tz). Widened to a whole interval. */
                 start: string;
