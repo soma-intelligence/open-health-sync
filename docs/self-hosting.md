@@ -476,7 +476,8 @@ command, works half of the time at most and goes on where it was after a restart
 [demo data](demo.md) (34,000 samples) took 0.1 seconds to correct what is worn; a user with 210,000 Health
 Connect samples, all to correct, took 7 seconds of work, so about 15 with the rests. Writing the daily
 summaries again took 8 seconds of work for three years of a watch and a phone (790,000 samples of steps and
-energy). The log says
+energy). Moving five years of days sent without a time zone (16,000 figures among 540,000 samples) to the user's
+zone took 15 seconds, at most 1.5 in a row. The log says
 [`restate: pass done`](observability.md#logs) at the end.
 
 What an old process stores after a user had their pass keeps the old rule, and nothing corrects it by

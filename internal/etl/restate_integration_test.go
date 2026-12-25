@@ -411,7 +411,7 @@ func TestRestateGoesOnPastAUserWithoutKeys(t *testing.T) {
 	assert.Equal(t, "true", e.wornOf(tQuantity))
 	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("restate: user failed")))
 	assert.Contains(t, logs.String(), broken.String())
-	assert.Contains(t, logs.String(), "step=worn", "the step they are at, although nothing could start")
+	assert.Contains(t, logs.String(), "step="+restateSteps[0].name, "the step they are at, although nothing could start")
 	assert.NotContains(t, logs.String(), "41234")
 	assert.NotContains(t, logs.String(), "com.example.band")
 }

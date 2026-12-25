@@ -30,7 +30,7 @@ import (
 // (Restater.Share).
 
 // restateRules is the version of the rules the pass applies. A release that adds or changes a step raises it.
-const restateRules = 4
+const restateRules = 5
 
 // restateLock is the advisory lock of the process that makes the pass. Losing it
 // (its connection dropped) is harmless: see restateStore.
@@ -92,8 +92,9 @@ func asideOnOpen(err error, part, next string) error {
 	return err
 }
 
-// restateSteps are the steps of a pass, in order.
-var restateSteps = []restateStep{{"worn", restateWorn}, {"days", restateDays}}
+// restateSteps are the steps of a pass, in order. The dates come first (restate_dates.go):
+// the days are derived from the samples in their place.
+var restateSteps = []restateStep{{"dates", restateDates}, {"worn", restateWorn}, {"days", restateDays}}
 
 // errRestateUsers is a pass that reached every user and failed for some, each
 // already logged.

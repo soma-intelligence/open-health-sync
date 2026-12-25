@@ -455,11 +455,16 @@ func (s scope) keptDays(days map[dayKey]*time.Location) map[dayKey]*time.Locatio
 	}
 	out := map[dayKey]*time.Location{}
 	for k, loc := range days {
-		if !k.day.Add(-zoneAhead - dayMaxSpan).Before(s.kept) {
+		if s.keepsDay(k.day) {
 			out[k] = loc
 		}
 	}
 	return out
+}
+
+// keepsDay reports whether day is one keptDays keeps.
+func (s scope) keepsDay(day time.Time) bool {
+	return s.kept.IsZero() || !day.Add(-zoneAhead-dayMaxSpan).Before(s.kept)
 }
 
 // rewrite runs a statement that returns the day of every derived row it wrote or

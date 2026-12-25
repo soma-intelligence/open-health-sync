@@ -3,12 +3,19 @@
 package etl
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/connectors/fitbit"
+	"github.com/soma-intelligence/open-health-sync/connectors/intervalsicu"
+	"github.com/soma-intelligence/open-health-sync/connectors/oura"
+	"github.com/soma-intelligence/open-health-sync/connectors/polar"
+	"github.com/soma-intelligence/open-health-sync/connectors/ultrahuman"
+	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -68,4 +75,65 @@ func TestAnchorDatesLeavesOtherSamples(t *testing.T) {
 	assert.True(t, day.Equal(acc.QuantitySamples[1].StartDate))
 	assert.True(t, day.Add(7*time.Hour).Equal(acc.QuantitySamples[2].StartDate))
 	assert.True(t, acc.QuantitySamples[2].EndDate.IsZero(), "a missing end stays missing")
+}
+
+// The background pass has no DateOnly flag to read: it knows a date by the row alone. For every
+// connector that sends dates, it takes the samples the mapper flags and no other.
+func TestSentByDateAgreesWithTheMappers(t *testing.T) {
+	uh := func(dayStart string) string {
+		return `{"date":"2026-05-10","body":{"data":{"metric_data":[
+			{"type":"steps","object":{` + dayStart + `"total":9000,"values":[{"value":60,"timestamp":1778400000}]}},
+			{"type":"night_rhr","object":{"avg":57,"values":[]}}]}}}`
+	}
+	for name, c := range map[string]struct {
+		conn     connector.Connector
+		dataType string
+		line     string
+		dates    int
+	}{
+		"polar activity":            {polar.New(polar.Options{}), polar.DataTypeActivity, `{"start_time":"2026-05-10T00:00:00","steps":9000,"calories":2100}`, 2},
+		"polar half hour offset":    {polar.New(polar.Options{}), polar.DataTypeActivity, `{"start_time":"2026-05-10T00:00:00+05:30","steps":9000}`, 1},
+		"polar offset":              {polar.New(polar.Options{}), polar.DataTypeActivity, `{"start_time":"2026-05-10T00:00:00-07:00","steps":9000}`, 0},
+		"polar recharge":            {polar.New(polar.Options{}), polar.DataTypeNightlyRecharge, `{"date":"2026-05-10","heart_rate_variability_avg":42,"breathing_rate_avg":14}`, 2},
+		"fitbit resting heart rate": {fitbit.New(fitbit.Options{}), fitbit.DataTypeDailyRestingHR, `{"dailyRestingHeartRate":{"date":{"year":2026,"month":5,"day":10},"beatsPerMinute":"55"}}`, 1},
+		"intervals.icu":             {intervalsicu.New(intervalsicu.Options{}), intervalsicu.DataTypeWellness, `{"id":"2026-05-10","restingHR":55,"steps":9000}`, 2},
+		"oura spo2":                 {oura.New(oura.Options{}), oura.DataTypeDailySpO2, `{"id":"o1","day":"2026-05-10","spo2_percentage":{"average":97},"breathing_disturbance_index":3}`, 2},
+		"oura stress":               {oura.New(oura.Options{}), oura.DataTypeDailyStress, `{"id":"o2","day":"2026-05-10","stress_high":600,"recovery_high":1200}`, 2},
+		"oura activity":             {oura.New(oura.Options{}), oura.DataTypeDailyActivity, `{"id":"o3","day":"2026-05-10","timestamp":"","steps":9000,"active_calories":500,"total_calories":2100,"equivalent_walking_distance":7000,"high_activity_time":60,"medium_activity_time":600,"low_activity_time":6000,"sedentary_time":30000}`, 8},
+		"oura activity, offset":     {oura.New(oura.Options{}), oura.DataTypeDailyActivity, `{"id":"o3","day":"2026-05-10","timestamp":"2026-05-10T04:00:00-07:00","steps":9000}`, 0},
+		"oura activity, odd offset": {oura.New(oura.Options{}), oura.DataTypeDailyActivity, `{"id":"o3","day":"2026-05-10","timestamp":"2026-05-10T04:00:00+05:20","steps":9000}`, 0},
+		"oura readiness":            {oura.New(oura.Options{}), oura.DataTypeDailyReadiness, `{"id":"o4","day":"2026-05-10","timestamp":null,"score":80,"temperature_deviation":0.1,"contributors":{"hrv_balance":70}}`, 3},
+		"oura sleep score":          {oura.New(oura.Options{}), oura.DataTypeDailySleep, `{"id":"o5","day":"2026-05-10","timestamp":"","score":80}`, 1},
+		"oura vo2 max":              {oura.New(oura.Options{}), oura.DataTypeVO2Max, `{"id":"o6","day":"2026-05-10","timestamp":"","vo2_max":45}`, 1},
+		"ultrahuman":                {ultrahuman.New(ultrahuman.Options{}), ultrahuman.DataTypeMetrics, uh(""), 2},
+		"ultrahuman offset":         {ultrahuman.New(ultrahuman.Options{}), ultrahuman.DataTypeMetrics, uh(`"day_start_timestamp":1778396400,`), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal([]byte(c.line), &fields))
+			res, err := c.conn.Map(connector.RawRecord{Provider: c.conn.Slug(), DataType: c.dataType, UserID: "u", Fields: fields})
+			require.NoError(t, err)
+			require.NotEmpty(t, res.QuantitySamples)
+			var dates int
+			for _, s := range res.QuantitySamples {
+				day, named := namedDate(s.ExternalID)
+				whole := s.EndDate.Sub(s.StartDate) > 22*time.Hour
+				assert.Equal(t, s.DateOnly, whole && named && sentByDate(s.Provider, s.QuantityType, s.Metadata), "%s %s", s.QuantityType, s.ExternalID)
+				if s.DateOnly {
+					dates++
+					assert.Equal(t, time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), day)
+					md, err := json.Marshal(s.Metadata)
+					require.NoError(t, err)
+					assert.True(t, sentByDate(s.Provider, s.QuantityType, json.RawMessage(md)), "as an opened row holds it")
+				}
+			}
+			assert.Equal(t, c.dates, dates)
+		})
+	}
+	assert.False(t, sentByDate("apple_health", model.QTStepCount, nil))
+	assert.False(t, sentByDate("oura", model.QTRestingHeartRate, nil), "a figure of a night has its times")
+	for _, id := range []string{"", "a1b2", "2026-13-40_step_count", "2026-05-101", "x2026-05-10"} {
+		_, ok := namedDate(id)
+		assert.False(t, ok, id)
+	}
 }

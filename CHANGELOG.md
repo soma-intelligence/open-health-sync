@@ -118,7 +118,10 @@ release may change the API, the configuration or the database schema.
 - User tokens are deleted 30 days after they expire.
 - The totals and nightly figures that Polar, Fitbit, intervals.icu, Oura (SpO2, stress) and Ultrahuman send
   with a date and no time zone belong to that date in the user's zone. West of UTC they were read a day
-  early. A day of Ultrahuman that comes first without its UTC offset and later with it is stored once.
+  early. A background pass moves the stored ones. A day of Ultrahuman or Oura that comes first without its UTC
+  offset and later with it is stored once.
+- A day Ultrahuman sends with a UTC offset of a half or quarter hour (India, Nepal) belongs to its date for a user
+  without a time zone too. It was read a day early. Stored days follow when they are read again.
 
 ## [0.6.0] - 2026-12-23
 

@@ -465,12 +465,17 @@ func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResul
 // The quantity lock is also taken for a batch with deletions only: removing a
 // sample recomputes its hourly bucket (RecomputeHours), which takes that lock,
 // and taking it there, after the daily lock of a figure clearing, would break
-// the order. Without keys the merge is one SQL statement and needs no lock.
+// the order. Without keys the merge is one SQL statement and needs no lock, but a
+// deletion does: a row the background pass moves to another start at the same time
+// (restateDates) is a new row, which a DELETE that waited for the old one misses.
 // bulk counts the samples of the batch acc does not hold (the chunks of a large
 // object).
 func lockMerged(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) error {
 	if sc.uv == nil {
-		return nil
+		if len(acc.Deletions) == 0 {
+			return nil
+		}
+		return lockUserTable(ctx, tx, tQuantity, sc)
 	}
 	replaceable := func(n int, f func(int) bool) bool {
 		for i := range n {

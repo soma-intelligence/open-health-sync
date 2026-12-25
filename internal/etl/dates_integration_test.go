@@ -32,7 +32,7 @@ func dayMap(r connector.RawRecord) (model.MapResult, error) {
 	instant, _ := r.Fields["instant"].(bool)
 	return model.MapResult{QuantitySamples: []model.QuantitySample{{UserID: r.UserID, Provider: r.Provider,
 		QuantityType: model.QTStepCount, Value: r.Fields["value"].(float64), Unit: "count",
-		StartDate: at, EndDate: at.Add(24*time.Hour - time.Second),
+		StartDate: at, EndDate: at.Add(24*time.Hour - time.Second), ExternalID: date + "_step_count",
 		Replaceable: true, DateOnly: !instant, ContentHash: "polar-" + date}}}, nil
 }
 
