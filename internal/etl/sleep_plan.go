@@ -107,10 +107,11 @@ func (s *nightSession) unknown() bool {
 // (parentSource). A source known by its device alone has none.
 func (s *nightSession) stream() string { return firstNonEmpty(s.source.BundleID, s.source.Name) }
 
-// worn reports whether the merged view takes the session for a watch's
-// (parentWorn).
+// worn reports whether the merged view takes the session for one of a device
+// worn on the body (parentWorn), as far as the names say it: the providers whose
+// stages come without a session send one slug and no device type.
 func (s *nightSession) worn() bool {
-	return namesWatch(firstNonEmpty(s.given.Name, s.added.Name, sourceKey(s.given), s.source.Name))
+	return model.Worn("", "", firstNonEmpty(s.given.Name, s.added.Name, sourceKey(s.given), s.source.Name))
 }
 
 // span is the time the session takes in its night, with its stages.
@@ -468,7 +469,7 @@ func secondsAsleep(ps []sleepStage) (n int) {
 // betterStages reports whether a time in bed takes the stages of a before
 // those of b, the seconds being their time asleep.
 func betterStages(a, b model.SleepSource, aSeconds, bSeconds int) bool {
-	if aw, bw := namesWatch(a.Name), namesWatch(b.Name); aw != bw {
+	if aw, bw := model.Worn("", "", a.Name), model.Worn("", "", b.Name); aw != bw {
 		return aw
 	}
 	if aSeconds != bSeconds {

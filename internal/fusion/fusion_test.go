@@ -34,7 +34,7 @@ func TestScoresRankOnlyUnorderedMetrics(t *testing.T) {
 		"step_count": {"oura": 0.99},
 	}
 	p := NewPolicy(Priorities{"step_count": {"apple_health"}}, scores)
-	assert.Equal(t, []string{"garmin", "oura", "polar", "apple_health", "whoop", "withings"}, p.Order("heart_rate"),
+	assert.Equal(t, []string{"garmin", "oura", "polar", "apple_health", "whoop", "fitbit"}, p.Order("heart_rate")[:6],
 		"scored sources first by score, then the default order")
 	assert.Equal(t, []string{"apple_health"}, p.Order("step_count"), "the user's order wins over scores")
 }
@@ -117,8 +117,37 @@ func TestEveryActivityTypeFollowsTheActivityOrder(t *testing.T) {
 		model.QTVigorousActivityTime, model.QTSedentaryTime} {
 		assert.Equal(t, GroupActivity, Group(m), m)
 		assert.Zero(t, RuleFor(m).Tolerance, m)
-		assert.Equal(t, []string{"apple_health", "polar", "withings", "whoop", "oura", "strava"}, NewPolicy(nil, nil).Order(m), m)
+		assert.Equal(t, Defaults()[GroupActivity], NewPolicy(nil, nil).Order(m), m)
 		p := NewPolicy(Priorities{All: {"garmin"}, GroupActivity: {"oura", "polar"}}, nil)
 		assert.Equal(t, []string{"oura", "polar"}, p.Order(m), "the user's order of the group comes before '*': %s", m)
+	}
+}
+
+func TestEverySourceHasAPlace(t *testing.T) {
+	want := []string{"activity_files", "apple_health", "bluetooth", "coros", "dexcom", "eight_sleep", "fitbit",
+		"freestyle_libre", "garmin", "google_fit", "health_connect", "intervals_icu", "omron", "oura", "polar",
+		"ringconn", "samsung_health", "strava", "suunto", "ultrahuman", "wahoo", "whoop", "withings", "xiaomi",
+		"zepp", "zwift"}
+	assert.Len(t, Defaults(), len(Groups())+1)
+	for g, order := range Defaults() {
+		got := slices.Clone(order)
+		slices.Sort(got)
+		assert.Equal(t, want, got, "order of %q", g)
+	}
+}
+
+// The sources that had a place before every source got one keep their relative order.
+func TestPlacedSourcesKeepTheirOrder(t *testing.T) {
+	for g, was := range map[string][]string{
+		All:           {"apple_health", "oura", "whoop", "polar", "withings", "strava"},
+		GroupActivity: {"apple_health", "polar", "withings", "whoop", "oura", "strava"},
+		GroupHeart:    {"apple_health", "polar", "whoop", "oura", "withings"},
+		GroupRecovery: {"oura", "whoop", "polar", "apple_health", "withings"},
+		GroupBody:     {"withings", "apple_health", "oura", "whoop", "polar"},
+		GroupSleep:    {"oura", "whoop", "withings", "polar", "apple_health"},
+		GroupWorkouts: {"polar", "garmin", "coros", "wahoo", "suunto", "zwift", "strava", "apple_health", "whoop", "oura", "withings"},
+	} {
+		got := slices.DeleteFunc(slices.Clone(Defaults()[g]), func(s string) bool { return !slices.Contains(was, s) })
+		assert.Equal(t, was, got, "order of %q", g)
 	}
 }

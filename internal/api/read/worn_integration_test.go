@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//go:build integration
+
+package read
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/etl"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
+)
+
+// eachWornUser runs check under the clear and the sealed user of a stats fixture, each with write to store
+// records as the ETL does.
+func eachWornUser(t *testing.T, at time.Time, check func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write func(provider string, mr *model.MapResult))) {
+	t.Helper()
+	f := newStatsFixture(t, [2]time.Time{at, at.Add(time.Hour)})
+	for name, user := range map[string]uuid.UUID{"clear": f.clear, "sealed": f.sealed} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var v *vault.Vault
+			if user == f.sealed {
+				v, ctx = f.v, WithVault(ctx, f.v)
+			}
+			check(t, ctx, f, user, func(provider string, mr *model.MapResult) {
+				_, err := etl.WriteSynthetic(context.Background(), f.pool, v, f.tenant, user, provider, mr)
+				require.NoError(t, err)
+			})
+		})
+	}
+}
+
+// A ring says what it is by its device type, not by its name: it counts the steps before the phone whose
+// name comes first.
+func TestRingRanksBeforeThePhone(t *testing.T) {
+	at := time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC)
+	eachWornUser(t, at, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write func(string, *model.MapResult)) {
+		steps := func(app, device string, v float64) model.QuantitySample {
+			s := model.QuantitySample{Provider: "health_connect", SourceSlug: "samsung_health", SourceName: app, SourceBundleID: app,
+				QuantityType: model.QTStepCount, Value: v, Unit: "count", StartDate: at, EndDate: at.Add(10 * time.Minute),
+				Metadata: map[string]any{"device_type": device}}
+			s.ContentHash = model.ComputeContentHash(map[string]string{"app": app})
+			return s
+		}
+		write("health_connect", &model.MapResult{QuantitySamples: []model.QuantitySample{
+			steps("com.a.phone", "phone", 200), steps("com.b.ring", "ring", 300)}})
+		_, err := f.pool.Exec(ctx, `CALL refresh_continuous_aggregate('ohs_data.quantity_hourly', NULL, NULL)`)
+		require.NoError(t, err)
+
+		pg, err := Samples(ctx, f.pool, f.tenant, user, Query{Type: model.QTStepCount})
+		require.NoError(t, err)
+		require.Len(t, pg.Records, 1)
+		assert.Equal(t, 300.0, pg.Records[0].Value)
+
+		var swept []float64
+		require.NoError(t, EachSample(ctx, f.pool, f.tenant, user, Query{Type: model.QTStepCount}, func(ss []Sample) error {
+			for _, s := range ss {
+				swept = append(swept, s.Value)
+			}
+			return nil
+		}))
+		assert.Equal(t, []float64{300}, swept)
+
+		for zoneName, want := range map[string]float64{"Asia/Kolkata": 300, "UTC": 300} {
+			if zoneName == "UTC" && user == f.clear {
+				want = 200 // quantity_hourly has its own watch test and no device type (migration 0035)
+			}
+			st, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: IntervalDay,
+				Location: zone(t, zoneName), Start: at, End: at.Add(time.Hour)})
+			require.NoError(t, err)
+			require.Len(t, st.Buckets, 1)
+			assert.Equal(t, want, st.Buckets[0].Sum, zoneName)
+		}
+	})
+}
+
+// A ring that sends no device type is worn by its source, also on the sealed rows stored before that rule,
+// whose column says it is not.
+func TestSourceWornByItsSlug(t *testing.T) {
+	at := time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC)
+	eachWornUser(t, at, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write func(string, *model.MapResult)) {
+		steps := func(provider, slug, name string, v float64) *model.MapResult {
+			s := model.QuantitySample{Provider: provider, SourceSlug: slug, SourceName: name, QuantityType: model.QTStepCount, Value: v,
+				Unit: "count", StartDate: at, EndDate: at.Add(10 * time.Minute)}
+			s.ContentHash = model.ComputeContentHash(map[string]string{"name": name})
+			return &model.MapResult{QuantitySamples: []model.QuantitySample{s}}
+		}
+		// The phone's row in the application of the ring ranks first by its provider's name.
+		phone := steps("health_connect", "oura", "phone", 200)
+		phone.QuantitySamples[0].Metadata = map[string]any{"device_type": "phone"}
+		write("health_connect", phone)
+		write("oura", steps("oura", "oura", "Ring", 300))
+		_, err := f.pool.Exec(ctx, `CALL refresh_continuous_aggregate('ohs_data.quantity_hourly', NULL, NULL)`)
+		require.NoError(t, err)
+
+		check := func(when string) {
+			pg, err := Samples(ctx, f.pool, f.tenant, user, Query{Type: model.QTStepCount})
+			require.NoError(t, err)
+			require.Len(t, pg.Records, 1, when)
+			assert.Equal(t, 300.0, pg.Records[0].Value, when)
+			st, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: IntervalDay,
+				Start: at, End: at.Add(time.Hour)})
+			require.NoError(t, err)
+			require.Len(t, st.Buckets, 1, when)
+			assert.Equal(t, 300.0, st.Buckets[0].Sum, when)
+		}
+		check("as written")
+		if user == f.sealed {
+			_, err := f.pool.Exec(ctx, `UPDATE ohs_data.quantity_samples SET worn = false WHERE tenant_id = $1 AND user_id = $2`, f.tenant, user)
+			require.NoError(t, err)
+			// The hourly buckets of that time are in TestHourlyBucketFromBeforeTheWornRule (internal/etl).
+			pg, err := Samples(ctx, f.pool, f.tenant, user, Query{Type: model.QTStepCount})
+			require.NoError(t, err)
+			require.Len(t, pg.Records, 1)
+			assert.Equal(t, 300.0, pg.Records[0].Value, "stored before the rule")
+		}
+	})
+}
+
+// A night is worn by its source, by the device type it sends, or by the source of the stages it holds, which
+// decides alone: a phone's time in bed with the watch's stages is the watch's. Clear and sealed rows agree.
+func TestWornNights(t *testing.T) {
+	day := time.Date(2026, 5, 4, 22, 0, 0, 0, time.UTC)
+	stages := func(source, of string) map[string]any {
+		return map[string]any{"sourceName": source, "stages_source": "com.example.stages", "stages_source_name": of}
+	}
+	eachWornUser(t, day, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write func(string, *model.MapResult)) {
+		for i, tc := range []struct {
+			provider, slug string
+			md             map[string]any
+			want           bool
+		}{
+			{"health_connect", "samsung_health", map[string]any{"device_type": "ring", "sourceName": "com.b.ring"}, true},
+			{"health_connect", "garmin", map[string]any{"device_type": "phone", "sourceName": "Watch companion"}, false},
+			{"oura", "oura", map[string]any{}, true},
+			{"fitbit", "fitbit", map[string]any{}, false},
+			{"apple_health", "apple_health", map[string]any{"sourceName": "Lea's Apple Watch"}, true},
+			{"apple_health", "apple_health", map[string]any{"sourceName": "iPhone"}, false},
+			{"apple_health", "apple_health", stages("iPhone", "Lea's Apple Watch"), true},
+			{"apple_health", "apple_health", stages("Lea's Apple Watch", "Dormir"), false},
+		} {
+			start := day.AddDate(0, 0, i)
+			s := model.SleepSession{Provider: tc.provider, SourceSlug: tc.slug, BedtimeStart: start, BedtimeEnd: start.Add(8 * time.Hour),
+				Metadata: tc.md, ContentHash: model.ComputeContentHash(map[string]string{"night": start.String()})}
+			write(tc.provider, &model.MapResult{SleepSessions: []model.SleepSession{s}})
+			var wear int
+			require.NoError(t, f.pool.QueryRow(ctx, `SELECT `+parentWear("s")+` FROM ohs_data.sleep_sessions s
+				WHERE tenant_id = $1 AND user_id = $2 AND bedtime_start = $3`, f.tenant, user, start).Scan(&wear))
+			assert.Equal(t, tc.want, wear == 0, "%+v", tc)
+		}
+	})
+}

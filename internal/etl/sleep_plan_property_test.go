@@ -101,7 +101,7 @@ func (st *sleepStore) merged(keys func(a, b string) int) []nightSession {
 	}
 	rank := func(a, b nightSession) int {
 		worn := func(s nightSession) bool {
-			return namesWatch(cmp.Or(s.given.Name, sourceKey(s.given), s.added.Name, s.source.Name))
+			return model.Worn("", "", cmp.Or(s.given.Name, sourceKey(s.given), s.added.Name, s.source.Name))
 		}
 		return cmp.Or(cmp.Compare(first(sleeps(a)), first(sleeps(b))), cmp.Compare(first(worn(a)), first(worn(b))), keys(a.stream(), b.stream()))
 	}
@@ -402,7 +402,7 @@ func (st *sleepStore) requireFigures(t *testing.T, n inventedNights, keys func(a
 			continue
 		}
 		nights = append(nights, figures(ps))
-		if namesWatch(ps[0].Source.Name) {
+		if model.Worn("", "", ps[0].Source.Name) {
 			watches = append(watches, figures(ps))
 		}
 		if _, nobodys := n.sources[""]; k == "com.apple.health.W" && !nobodys && len(n.sources["zzz"])+len(n.sources["com.apple.health.A"]) == 0 {

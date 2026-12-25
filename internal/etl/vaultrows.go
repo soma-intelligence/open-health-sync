@@ -3,6 +3,7 @@
 package etl
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -814,6 +815,10 @@ func metaValue(md any, key string) any {
 	case map[string]any:
 		return m[key]
 	case json.RawMessage:
+		// The hourly buckets ask every sample of an hour for a key few have.
+		if !bytes.Contains(m, []byte(key)) {
+			return nil
+		}
 		var v map[string]any
 		if json.Unmarshal(m, &v) == nil {
 			return v[key]
@@ -877,14 +882,13 @@ func firstNonEmpty(vals ...any) string {
 	return ""
 }
 
-// namesWatch is the ILIKE '%watch%' test of the merged view.
-func namesWatch(vals ...any) bool {
-	for _, v := range vals {
-		if strings.Contains(strings.ToLower(textOf(v)), "watch") {
-			return true
-		}
-	}
-	return false
+// metaDeviceType is the kind of device a source says a record comes from
+// (model.Worn).
+const metaDeviceType = "device_type"
+
+// recordSlug is the source of a row, the provider when it names none.
+func recordSlug(get func(string) any) string {
+	return firstNonEmpty(get("source_slug"), get("provider"))
 }
 
 var (
@@ -899,10 +903,17 @@ func deriveQuantity(sc scope, get func(string) any) []any {
 	md := get("metadata")
 	return []any{
 		sc.sourceKey(firstNonEmpty(get("source_bundle_id"), get("source_name"), get("device_id"))),
-		namesWatch(get("product_type"), get("device_model"), get("source_name")),
+		quantityWorn(recordSlug(get), md, get),
 		sc.tzColumn(md, get("tz")), metaTrue(md, "derived"), metaTrue(md, "synthesized"),
 		metaDate(md, model.MetadataSummaryDate),
 	}
+}
+
+// quantityWorn reports whether a quantity sample comes from a device worn on the
+// body (api/read/merge.go quantityFamily).
+func quantityWorn(slug string, md any, get func(string) any) bool {
+	return model.Worn(slug, textOf(metaText(md, metaDeviceType)),
+		textOf(get("product_type")), textOf(get("device_model")), textOf(get("source_name")))
 }
 
 // parentSource is the stream key of a sleep session or a workout
@@ -914,14 +925,18 @@ func parentSource(get func(string) any) string {
 }
 
 func deriveWorkout(sc scope, get func(string) any) []any {
-	return []any{sc.sourceKey(parentSource(get)), parentWorn(get("metadata"))}
+	return []any{sc.sourceKey(parentSource(get)), parentWorn(recordSlug(get), get("metadata"))}
 }
 
-// parentWorn reports whether a sleep session or a workout comes from a watch
-// (api/read/merge.go parentWear). For a session that took the stages of another
-// source, that source decides, by its key when it has no name.
-func parentWorn(md any) bool {
-	return namesWatch(firstNonEmpty(metaText(md, metaStagesSourceName), metaText(md, metaStagesSource), metaText(md, "sourceName")))
+// parentWorn reports whether a sleep session or a workout comes from a device
+// worn on the body (api/read/merge.go parentWear). For a session that took the
+// stages of another source, that source decides, by its key when it has no name,
+// and the device of the session itself says nothing.
+func parentWorn(slug string, md any) bool {
+	if stages := firstNonEmpty(metaText(md, metaStagesSourceName), metaText(md, metaStagesSource)); stages != "" {
+		return model.Worn(slug, "", stages)
+	}
+	return model.Worn(slug, textOf(metaText(md, metaDeviceType)), textOf(metaText(md, "sourceName")))
 }
 
 func deriveSleep(sc scope, get func(string) any) []any {

@@ -5,17 +5,18 @@ package read
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
@@ -34,7 +35,7 @@ var (
 	// statSampleSel reads what the statistics take from a sample: its
 	// value and the columns that name its stream.
 	statSampleSel = vault.Select("quantity_samples", `start_date, provider, source_slug, unit, value, source_name,
-		source_bundle_id, device_id, device_model, product_type`)
+		source_bundle_id, device_id, device_model, product_type, metadata`)
 	// sourceSel reads the columns a sample's source string is made of.
 	sourceSel = vault.Select("quantity_samples", `source_name, source_bundle_id, device_id`)
 )
@@ -194,7 +195,7 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 			delete(unsealed, r.Bucket.Unix())
 			r.Source = sources[r.Provider+"|"+string(sourceKey)]
 			r.StreamKey = streamKeyOf(r.Provider, r.Source, sourceKey, true)
-			if !worn {
+			if !model.StoredWorn(r.Provider, r.Slug, worn) {
 				r.Worn = 1
 			}
 			// The sealed table keeps a missing unit as ''.
@@ -235,7 +236,7 @@ func hourRows(ctx context.Context, db Querier, keys *vault.Reader, args []any, p
 		}
 		args := slices.Clone(args)
 		args[3], args[4] = time.Unix(first, 0).UTC(), time.Unix(last, 0).UTC().Add(time.Hour)
-		rows, err = db.Query(ctx, `SELECT bucket, provider, source, slug, worn, unit, n, total, low, high
+		rows, err = db.Query(ctx, `SELECT bucket, provider, source, slug, `+hourlyWorn+`, unit, n, total, low, high
 			FROM ohs_data.quantity_hourly WHERE `+where+provider+` ORDER BY bucket`, args...)
 		if err != nil {
 			yield(HourRow{}, fmt.Errorf("read: stats: %w", err))
@@ -364,15 +365,15 @@ func firstText(vals ...*string) string {
 	return ""
 }
 
-// namesWatch is the watch test of the merged view and of quantity_hourly:
-// one of the texts holds "watch", in any case.
-func namesWatch(vals ...*string) bool {
-	for _, v := range vals {
-		if v != nil && strings.Contains(strings.ToLower(*v), "watch") {
-			return true
-		}
+// deviceTypeOf is metadata->>'device_type', "" when the record has none.
+func deviceTypeOf(metadata json.RawMessage) string {
+	var md struct {
+		DeviceType string `json:"device_type"`
 	}
-	return false
+	if json.Unmarshal(metadata, &md) != nil {
+		return ""
+	}
+	return md.DeviceType
 }
 
 // sampleRows yields the samples of the range, opened, by start then id.
@@ -390,11 +391,12 @@ func sampleRows(ctx context.Context, db Querier, keys *vault.Reader, args []any,
 		defer rows.Close()
 		for rows.Next() {
 			var r SampleRow
-			var slug, name, bundle, device, model, product *string
+			var slug, name, bundle, device, deviceModel, product *string
+			var metadata json.RawMessage
 			var sourceKey []byte
 			var sealed bool
 			if err := statSampleSel.Scan(ctx, keys, rows, []any{&r.Start, &r.Provider, &slug, &r.Unit, &r.Value, &name,
-				&bundle, &device, &model, &product}, &sourceKey, &sealed); err != nil {
+				&bundle, &device, &deviceModel, &product, &metadata}, &sourceKey, &sealed); err != nil {
 				yield(SampleRow{}, fmt.Errorf("read: stats: scan: %w", err))
 				return
 			}
@@ -403,7 +405,7 @@ func sampleRows(ctx context.Context, db Querier, keys *vault.Reader, args []any,
 				r.Slug = *slug
 			}
 			r.Source = firstText(bundle, name, device)
-			if !namesWatch(product, model, name) {
+			if !model.Worn(r.Slug, deviceTypeOf(metadata), firstText(product), firstText(deviceModel), firstText(name)) {
 				r.Worn = 1
 			}
 			r.StreamKey = streamKeyOf(r.Provider, r.Source, sourceKey, sealed && sourceKey != nil)

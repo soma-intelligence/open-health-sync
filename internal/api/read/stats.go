@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
@@ -94,10 +95,17 @@ type StatsBucket struct {
 // quantity_hourly aggregate name it.
 const statsSource = `COALESCE(NULLIF(source_bundle_id, ''), NULLIF(source_name, ''), NULLIF(device_id, ''), '')`
 
-// statsWorn is 0 for a sample a watch recorded and 1 otherwise, as the
-// merged view ranks streams and quantity_hourly stores it.
-const statsWorn = `CASE WHEN (coalesce(product_type, '') || ' ' || coalesce(device_model, '') || ' ' ||
-	coalesce(source_name, '')) ILIKE '%watch%' THEN 0 ELSE 1 END`
+// statsWorn is 0 for a sample of a device worn on the body and 1 otherwise,
+// as the merged view ranks streams.
+var statsWorn = wearRank(model.WornSQL("coalesce(source_slug, provider)", "metadata->>'device_type'",
+	"product_type", "device_model", "source_name"))
+
+// hourlyWorn is statsWorn over quantity_hourly. The aggregate only knows the
+// word "watch" (migration 0035) and holds clear rows: the slug of the source is
+// tested here, but a device type, which Health Connect sends, is not in it. A
+// Health Connect ring stored clear is therefore not worn in the statistics read
+// from the aggregate, until the vault seals it.
+var hourlyWorn = wearRank(model.StoredWornSQL("provider", "slug", "worn = 0"))
 
 // SampleStats returns count, sum, mean, min and max of a quantity type per
 // hour or per local day. It reads hourly statistics when the database has
@@ -168,7 +176,7 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 	// the stream's rank keys in the merged view.
 	var g string
 	if useAggregate {
-		g = `SELECT time_bucket($6::interval, bucket, $7) AS b, provider, source, slug, worn, unit,
+		g = `SELECT time_bucket($6::interval, bucket, $7) AS b, provider, source, slug, ` + hourlyWorn + ` AS worn, unit,
 				sum(n)::bigint AS n, sum(total) AS total, min(low) AS low, max(high) AS high
 			FROM ohs_data.quantity_hourly
 			WHERE ` + where + ` AND bucket >= $4 AND bucket < $5`

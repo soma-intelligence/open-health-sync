@@ -12,8 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 // hourMap maps one line to one quantity sample with its attribution (source,
@@ -69,9 +71,9 @@ type bucketStats struct {
 	sum, min, max float64
 }
 
-// expectedBuckets groups the user's opened samples as migration 0035 does:
-// the same source, slug, worn and unit expressions, worn true where the
-// aggregate's rank is 0, a NULL unit as the empty string.
+// expectedBuckets groups the user's opened samples as migration 0035 does: the
+// same source, slug and unit expressions, a NULL unit as the empty string. worn
+// is the rule of the merged view.
 func (e *env) expectedBuckets() map[bucket]bucketStats {
 	e.t.Helper()
 	ctx := context.Background()
@@ -79,8 +81,7 @@ func (e *env) expectedBuckets() map[bucket]bucketStats {
 		SELECT quantity_type, provider,
 		       COALESCE(NULLIF(source_bundle_id, ''), NULLIF(source_name, ''), NULLIF(device_id, ''), '') AS source,
 		       coalesce(source_slug, provider) AS slug,
-		       (coalesce(product_type, '') || ' ' || coalesce(device_model, '') || ' ' ||
-		        coalesce(source_name, '')) ILIKE '%watch%' AS worn,
+		       `+model.WornSQL("coalesce(source_slug, provider)", "metadata->>'device_type'", "product_type", "device_model", "source_name")+` AS worn,
 		       coalesce(unit, '') AS unit,
 		       time_bucket(INTERVAL '1 hour', start_date) AS bucket,
 		       count(*), sum(value), min(value), max(value)
@@ -244,6 +245,38 @@ func TestHourlyBucketsOfAnImportedYear(t *testing.T) {
 	assert.Equal(t, e.expectedBuckets(), got)
 	require.Len(t, got, 3)
 	assert.Equal(t, bucketStats{2, 110, 50, 60}, got[bucket{"heart_rate", "dev", "iPhone", "dev", false, "bpm", last}])
+}
+
+// An hour that no job touches keeps the bucket written before a ring counted as worn. The statistics read it
+// by its source, so a day with an old and a new hour is one stream, not the half of it that ranks first.
+func TestHourlyBucketFromBeforeTheWornRule(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.register("oura", hourMap)
+	at := time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
+	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTStepCount, 300, "count", at, "source", "Ring")))
+	uv, table := e.keys(e.tenant, e.user), vault.Schema["quantity_hourly_sealed"]
+	id, err := rowIdentity(table, func(c string) any {
+		return map[string]any{"quantity_type": model.QTStepCount, "provider": "oura", "source_key": uv.SourceKey("Ring"),
+			"slug": "oura", "worn": false, "unit": "count", "bucket": at}[c]
+	})
+	require.NoError(t, err)
+	sealed, err := uv.SealRow(table, id, []any{int64(1), 300.0, 300.0, 300.0})
+	require.NoError(t, err)
+	e.exec(`UPDATE ohs_data.quantity_hourly_sealed SET worn = false, sealed = $3 WHERE tenant_id = $1 AND user_id = $2`,
+		e.tenant, e.user, sealed)
+
+	// Later the same day, the ring again: one stream, although its two buckets differ in worn.
+	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTStepCount, 50, "count", at.Add(2*time.Hour), "source", "Ring")))
+	var before, after int
+	require.NoError(t, e.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE NOT worn), count(*) FILTER (WHERE worn)
+		FROM ohs_data.quantity_hourly_sealed WHERE tenant_id = $1 AND user_id = $2`, e.tenant, e.user).Scan(&before, &after))
+	require.Equal(t, [2]int{1, 1}, [2]int{before, after})
+	st, err := read.SampleStats(vault.NewContext(ctx, e.v), e.pool, e.tenant, e.user, read.StatsQuery{Type: model.QTStepCount,
+		Interval: read.IntervalDay, Start: at, End: at.Add(time.Hour)})
+	require.NoError(t, err)
+	require.Len(t, st.Buckets, 1)
+	assert.Equal(t, 350.0, st.Buckets[0].Sum)
 }
 
 // Without a vault nothing is written: the continuous aggregate serves the

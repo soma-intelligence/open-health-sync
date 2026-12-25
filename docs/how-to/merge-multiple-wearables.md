@@ -34,7 +34,9 @@ when it holds those. A time in bed that holds no sleep never stands in for a ses
 
 A session is left out when it shares at least half of the shorter one with a better ranked session. A piece
 of a sleep application's night that sticks out of the watch's night, cut off by a gap of more than an hour, can
-therefore be listed beside it, with the minutes that both recorded.
+therefore be listed beside it, with the minutes that both recorded. The reverse holds too: a watch that stops
+early, taken off or out of battery, hides an application's longer night when they share half of the watch's.
+Two sources that a file names only by their device, without an application, can both be listed.
 
 Every record carries `provider`, `source`, `device` and `ingested_at`, so you always know where a
 value came from. Two records of one metric match when they are close in time:
@@ -59,10 +61,24 @@ curl -s -X PUT "$OHS_URL/v1/users/$OHS_USER/source-priorities" -H "Authorization
 Keys are a metric (a quantity type, `sleep` or `workouts`), a group (`activity`, `heart`,
 `recovery`, `body`, `sleep`, `workouts`) or `*` for every metric. The most specific order wins:
 the metric, then its group, then `*`, then the built-in order of the group. A source missing from
-an order ranks after every listed one. Within one source, a stream worn on the body (a watch)
-ranks before the others (a phone).
+an order ranks after every listed one. Within one source, a stream worn on the body (a watch, a ring, a band,
+a chest strap) ranks before the others (a phone). The device type tells them apart when the source sends one,
+as Health Connect does. Otherwise a name with "watch" in it is worn, and so is everything from Garmin, Oura,
+Polar, Ultrahuman and WHOOP.
 
-`GET .../source-priorities` returns your `priorities` and the built-in `defaults`;
+The built-in orders name every source. They start with:
+
+| Order | First sources |
+|---|---|
+| `activity` | `apple_health`, `polar`, `garmin`, `fitbit`, `samsung_health`, `withings` |
+| `heart` | `apple_health`, `polar`, `garmin`, `whoop`, `oura`, `fitbit` |
+| `recovery` | `oura`, `whoop`, `ultrahuman`, `polar`, `garmin`, `fitbit` |
+| `body` | `withings`, `garmin`, `fitbit`, `xiaomi`, `samsung_health`, `zepp` |
+| `sleep` | `oura`, `whoop`, `eight_sleep`, `withings`, `ultrahuman`, `polar` |
+| `workouts` | `polar`, `garmin`, `coros`, `wahoo`, `suunto`, `zwift` |
+| `*` | `apple_health`, `oura`, `whoop`, `polar`, `garmin`, `fitbit` |
+
+`GET .../source-priorities` returns your `priorities` and the built-in `defaults`, in full;
 `{"priorities": {}}` goes back to the defaults. Stored records never change: the order only
 decides what the merged view shows, so you can change it at any time.
 

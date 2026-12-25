@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 // View says whether a read merges overlapping sources.
@@ -226,8 +227,8 @@ var (
 				x+".device_id, ''), '')", sourceKeyText(x))
 		},
 		wear: func(x string) string {
-			return sealedOr(x, "CASE WHEN concat_ws(' ', "+x+".product_type, "+x+".device_model, "+x+
-				".source_name) ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
+			return sealedOr(x, wearRank(model.WornSQL(slugOf(x), x+".metadata->>'device_type'",
+				x+".product_type", x+".device_model", x+".source_name")), storedWear(x))
 		},
 	}
 	categoryFamily = family{
@@ -272,13 +273,15 @@ func parentStream(x string) string {
 		x+".metadata->>'sourceName', ''), '')", sourceKeyText(x))
 }
 
-// parentWear puts a watch's record first among the streams of one source. For
-// a time in bed that holds the stages of another source (stages_source_name,
-// etl/sleep_plan.go), that source decides, by its key when it has no name:
-// the phone's time in bed with the watch's stages is the watch's night.
+// parentWear puts the record of a worn device first among the streams of one
+// source. For a time in bed that holds the stages of another source
+// (stages_source_name, etl/sleep_plan.go), that source decides, by its key when
+// it has no name: the phone's time in bed with the watch's stages is the watch's
+// night. The device of the time in bed itself then says nothing.
 func parentWear(x string) string {
-	return sealedOr(x, "CASE WHEN coalesce(nullif("+x+".metadata->>'stages_source_name', ''), nullif("+x+
-		".metadata->>'stages_source', ''), "+x+".metadata->>'sourceName') ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
+	stages := "coalesce(nullif(" + x + ".metadata->>'stages_source_name', ''), nullif(" + x + ".metadata->>'stages_source', ''))"
+	return sealedOr(x, wearRank(model.WornSQL(slugOf(x), "CASE WHEN "+stages+" IS NULL THEN "+x+".metadata->>'device_type' END",
+		"coalesce("+stages+", "+x+".metadata->>'sourceName')")), storedWear(x))
 }
 
 // holdsSleep puts the sessions that hold sleep first: a phone's time in bed
@@ -295,8 +298,8 @@ func holdsSleep(x string) string {
 // The source and device columns the merged view ranks streams by are sealed
 // on a sealed row. The writer leaves two clear columns in their place
 // (docs/specs/vault.md, "What stays in clear"): source_key, the keyed hash
-// of the same stream string, and worn, the watch test. A sealed row ranks by
-// those, a row still clear by its own columns as before.
+// of the same stream string, and worn (model.Worn). A sealed row ranks by
+// those, a row still clear by its own columns.
 //
 // source_key keeps streams apart exactly as the clear string does; what it
 // changes is the order of two streams of one source that are both worn or
@@ -315,15 +318,21 @@ func sourceKeyText(x string) string {
 	return "coalesce(encode(" + x + ".source_key, 'hex'), '')"
 }
 
-// wornRank is the wear rank of a sealed row of alias x.
-func wornRank(x string) string {
-	return "(CASE WHEN " + x + ".worn THEN 0 ELSE 1 END)"
+// wearRank is 0 where the condition worn holds, 1 otherwise.
+func wearRank(worn string) string { return "(CASE WHEN " + worn + " THEN 0 ELSE 1 END)" }
+
+// storedWear is the wear rank of a sealed row of alias x.
+func storedWear(x string) string {
+	return wearRank(model.StoredWornSQL(x+".provider", slugOf(x), x+".worn"))
 }
+
+// slugOf is the source of x, the provider when the record names none.
+func slugOf(x string) string { return "coalesce(" + x + ".source_slug, " + x + ".provider)" }
 
 // rank is the SQL rank of x's source in an order (lower is better); a
 // source missing from it ranks after every listed one.
 func rank(order, x string) string {
-	return "coalesce(array_position(" + order + ", coalesce(" + x + ".source_slug, " + x + ".provider)), 1000000)"
+	return "coalesce(array_position(" + order + ", " + slugOf(x) + "), 1000000)"
 }
 
 // orderBy is the order of sources (text[]) of the SQL expression metric: a

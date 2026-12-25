@@ -87,7 +87,7 @@ var quantityFigures = []string{"value", "unit"}
 
 // quantityFollowMetadata are the promoted columns read from metadata, which a
 // clear update replaces with it.
-var quantityFollowMetadata = []string{"tz", "derived", "synthesized", "summary_date"}
+var quantityFollowMetadata = []string{"worn", "tz", "derived", "synthesized", "summary_date"}
 
 // writeQuantitySamples writes quantity samples. quantity_samples has no dedup
 // unique, because it is compressed after a while: duplicates are found in the

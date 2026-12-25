@@ -488,13 +488,15 @@ Two records of one metric match when they are close in time, judged per kind of 
 | anything else | | the intervals overlap |
 
 Sources are ranked by their `source` (the vendor; the provider when unknown). Inside one source,
-a stream worn on the body (a watch) ranks before the others (a phone); a remaining tie goes to
-the provider name, so a sample seen twice is listed once. A sleep session that holds no sleep, such as
-the time in bed of a phone, ranks after every one that holds some, whatever the order of sources, and a
+a stream worn on the body (a watch, a ring, a band) ranks before the others (a phone); a remaining
+tie goes to the provider name, so a sample seen twice is listed once. The device type says what is worn
+when the source sends one (`device_type` in `metadata`); without it, a name with "watch" in it is, and so is
+everything from Garmin, Oura, Polar, Ultrahuman and WHOOP. A sleep session that holds no sleep, such as
+the time in bed of a phone, ranks after every one that holds some, whatever the order of sources. A
 sleep session that is left out covers no other one. The order of sources is resolved per
 metric, most specific first: the user's order for the metric, for its group (`activity`,
 `heart`, `recovery`, `body`, `sleep`, `workouts`), for every metric (`*`), then the built-in
-order of the group. A source missing from an order ranks after every listed one.
+order of the group, which names every source. A source missing from an order ranks after every listed one.
 
 ```bash
 curl -s -X PUT "$OHS/v1/users/$USER_ID/source-priorities" -H "Authorization: Bearer $OHS_KEY" \

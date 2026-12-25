@@ -127,19 +127,31 @@ func Groups() []string {
 // Defaults is the built-in order of each group and of '*'. The order is a
 // starting point, not a verdict on any vendor: a device worn all day counts
 // steps and daytime heart rate better than one worn at night, and the
-// reverse for sleep and overnight recovery figures.
+// reverse for sleep and overnight recovery figures. Every source has a place;
+// a new one goes after the sources of its kind, so that nobody who does not
+// have it sees a change.
 func Defaults() map[string][]string {
-	return map[string][]string{
-		All:           {"apple_health", "oura", "whoop", "polar", "withings", "strava"},
-		GroupActivity: {"apple_health", "polar", "withings", "whoop", "oura", "strava"},
-		GroupHeart:    {"apple_health", "polar", "whoop", "oura", "withings"},
-		GroupRecovery: {"oura", "whoop", "polar", "apple_health", "withings"},
-		GroupBody:     {"withings", "apple_health", "oura", "whoop", "polar"},
-		GroupSleep:    {"oura", "whoop", "withings", "polar", "apple_health"},
+	orders := map[string][]string{
+		All:           {"apple_health", "oura", "whoop", "polar", "garmin", "fitbit", "samsung_health", "ultrahuman", "withings", "suunto", "coros", "zepp", "xiaomi", "ringconn", "eight_sleep", "google_fit", "health_connect", "wahoo", "intervals_icu", "zwift", "strava"},
+		GroupActivity: {"apple_health", "polar", "garmin", "fitbit", "samsung_health", "withings", "suunto", "coros", "zepp", "xiaomi", "whoop", "oura", "ultrahuman", "ringconn", "google_fit", "health_connect", "eight_sleep", "wahoo", "intervals_icu", "zwift", "strava"},
+		GroupHeart:    {"apple_health", "polar", "garmin", "whoop", "oura", "fitbit", "samsung_health", "ultrahuman", "withings", "suunto", "coros", "zepp", "xiaomi", "ringconn", "eight_sleep", "google_fit", "health_connect", "wahoo", "intervals_icu", "zwift", "strava"},
+		GroupRecovery: {"oura", "whoop", "ultrahuman", "polar", "garmin", "fitbit", "eight_sleep", "apple_health", "samsung_health", "ringconn", "withings", "zepp", "xiaomi", "suunto", "coros", "google_fit", "health_connect", "intervals_icu", "wahoo", "zwift", "strava"},
+		GroupBody:     {"withings", "garmin", "fitbit", "xiaomi", "samsung_health", "zepp", "apple_health", "oura", "whoop", "polar", "google_fit", "health_connect", "ultrahuman", "ringconn", "eight_sleep", "intervals_icu", "suunto", "coros", "wahoo", "zwift", "strava"},
+		GroupSleep:    {"oura", "whoop", "eight_sleep", "withings", "ultrahuman", "polar", "garmin", "fitbit", "samsung_health", "ringconn", "apple_health", "zepp", "xiaomi", "suunto", "coros", "google_fit", "health_connect", "intervals_icu", "wahoo", "zwift", "strava"},
 		// The vendors whose activity files carry the full streams come
 		// before the services that keep summary figures only.
-		GroupWorkouts: {"polar", "garmin", "coros", "wahoo", "suunto", "zwift", "strava", "apple_health", "whoop", "oura", "withings"},
+		GroupWorkouts: {"polar", "garmin", "coros", "wahoo", "suunto", "zwift", "fitbit", "samsung_health", "zepp", "xiaomi", "strava", "apple_health", "whoop", "oura", "ultrahuman", "withings", "intervals_icu", "google_fit", "health_connect", "ringconn", "eight_sleep"},
 	}
+	for g, order := range orders {
+		orders[g] = withSingleMeasures(order)
+	}
+	return orders
+}
+
+// withSingleMeasures ends an order with the sources of a single kind of
+// record: sensors without an account, meters, and files.
+func withSingleMeasures(order []string) []string {
+	return append(order, "bluetooth", "omron", "dexcom", "freestyle_libre", "activity_files")
 }
 
 // Priorities is a set of source orders keyed by metric, group or '*'.
