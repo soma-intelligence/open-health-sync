@@ -247,6 +247,23 @@ func TestHourlyBucketsOfAnImportedYear(t *testing.T) {
 	assert.Equal(t, bucketStats{2, 110, 50, 60}, got[bucket{"heart_rate", "dev", "iPhone", "dev", false, "bpm", last}])
 }
 
+// stepsBucketNotWorn turns the one stored bucket, of one sample of steps, into the same bucket not worn, as it
+// was written before the device type or the slug said so. worn is in the identity a bucket is sealed under.
+func (e *env) stepsBucketNotWorn(provider, slug, source string, at time.Time, steps float64) {
+	e.t.Helper()
+	require.Equal(e.t, 1, e.count("quantity_hourly_sealed"))
+	uv, table := e.keys(e.tenant, e.user), vault.Schema["quantity_hourly_sealed"]
+	id, err := rowIdentity(table, func(c string) any {
+		return map[string]any{"quantity_type": model.QTStepCount, "provider": provider, "source_key": uv.SourceKey(source),
+			"slug": slug, "worn": false, "unit": "count", "bucket": at}[c]
+	})
+	require.NoError(e.t, err)
+	sealed, err := uv.SealRow(table, id, []any{int64(1), steps, steps, steps})
+	require.NoError(e.t, err)
+	e.exec(`UPDATE ohs_data.quantity_hourly_sealed SET worn = false, sealed = $3 WHERE tenant_id = $1 AND user_id = $2`,
+		e.tenant, e.user, sealed)
+}
+
 // An hour that no job touches keeps the bucket written before a ring counted as worn. The statistics read it
 // by its source, so a day with an old and a new hour is one stream, not the half of it that ranks first.
 func TestHourlyBucketFromBeforeTheWornRule(t *testing.T) {
@@ -255,16 +272,7 @@ func TestHourlyBucketFromBeforeTheWornRule(t *testing.T) {
 	e.register("oura", hourMap)
 	at := time.Date(2026, 10, 20, 8, 0, 0, 0, time.UTC)
 	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTStepCount, 300, "count", at, "source", "Ring")))
-	uv, table := e.keys(e.tenant, e.user), vault.Schema["quantity_hourly_sealed"]
-	id, err := rowIdentity(table, func(c string) any {
-		return map[string]any{"quantity_type": model.QTStepCount, "provider": "oura", "source_key": uv.SourceKey("Ring"),
-			"slug": "oura", "worn": false, "unit": "count", "bucket": at}[c]
-	})
-	require.NoError(t, err)
-	sealed, err := uv.SealRow(table, id, []any{int64(1), 300.0, 300.0, 300.0})
-	require.NoError(t, err)
-	e.exec(`UPDATE ohs_data.quantity_hourly_sealed SET worn = false, sealed = $3 WHERE tenant_id = $1 AND user_id = $2`,
-		e.tenant, e.user, sealed)
+	e.stepsBucketNotWorn("oura", "oura", "Ring", at, 300)
 
 	// Later the same day, the ring again: one stream, although its two buckets differ in worn.
 	e.process(e.upload(e.tenant, e.user, "oura", "x", hs(model.QTStepCount, 50, "count", at.Add(2*time.Hour), "source", "Ring")))

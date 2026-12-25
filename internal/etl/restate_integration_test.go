@@ -19,7 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/connectors/healthconnect"
+	"github.com/soma-intelligence/open-health-sync/internal/api/read"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/restate"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 func (e *env) restater() *Restater {
@@ -106,6 +109,33 @@ func TestRestateWorn(t *testing.T) {
 	assert.Equal(t, want, e.storedBuckets("com.example.band", "com.example.phone"))
 
 	assert.Zero(t, e.pass(), "a user who is up to date is not visited")
+}
+
+// A ring's day stored half before and half after the ring counted as worn is two streams, of which the merged
+// statistics list one. The pass makes them one again.
+func TestRestateWornJoinsTheDayOfARing(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.reg.Register(healthconnect.New())
+	at := time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
+	e.process(e.upload(e.tenant, e.user, "health_connect", "records",
+		hcSteps("s-1", "2026-03-02T10:00:00Z", "2026-03-02T10:10:00Z", 300, "com.example.ring", "ring")))
+	e.exec(`UPDATE ohs_data.quantity_samples SET worn = false WHERE user_id = $1`, e.user)
+	e.stepsBucketNotWorn("health_connect", "com_example_ring", "com.example.ring", at, 300)
+	e.process(e.upload(e.tenant, e.user, "health_connect", "records",
+		hcSteps("s-2", "2026-03-02T12:00:00Z", "2026-03-02T12:10:00Z", 50, "com.example.ring", "ring")))
+	require.Equal(t, "false true", e.wornOf(tQuantity))
+
+	steps := func() float64 {
+		st, err := read.SampleStats(vault.NewContext(ctx, e.v), e.pool, e.tenant, e.user, read.StatsQuery{Type: model.QTStepCount,
+			Interval: read.IntervalDay, Start: at, End: at.Add(time.Hour)})
+		require.NoError(t, err)
+		require.Len(t, st.Buckets, 1)
+		return st.Buckets[0].Sum
+	}
+	require.EqualValues(t, 50, steps(), "before the pass, the half that is worn")
+	assert.Equal(t, 1, e.pass())
+	assert.EqualValues(t, 350, steps())
 }
 
 // Records of several months and of the three tables, clear and sealed, in chunks
