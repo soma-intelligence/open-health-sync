@@ -48,6 +48,11 @@ func TestDB(t testing.TB) string {
 			postgres.WithDatabase("ohs"),
 			postgres.WithUsername("ohs"),
 			postgres.WithPassword("ohs"),
+			// Postgres keeps statistics of every database in shared memory, and
+			// the databases stay until the process ends: a package with some
+			// hundreds of them fills the 64 MB a container has by default, and
+			// the server crashes.
+			testcontainers.WithTmpfs(map[string]string{"/dev/shm": "rw,size=512m"}),
 			testcontainers.WithWaitStrategy(
 				wait.ForLog("database system is ready to accept connections").
 					WithOccurrence(2).WithStartupTimeout(2*time.Minute)),
