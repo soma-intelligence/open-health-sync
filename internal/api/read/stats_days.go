@@ -110,7 +110,7 @@ func dayStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Sta
 				return Stats{}, err
 			}
 		}
-		own = home.String() == loc.String()
+		own = sameStatsDays(start, end, home, loc)
 	}
 	s := Stats{Type: q.Type, Interval: q.Interval, TimeZone: loc.String(), View: ViewMerged, Start: start, End: end}
 	if own {
@@ -128,6 +128,26 @@ func dayStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Sta
 		s.Buckets[i].Avg = s.Buckets[i].Sum / float64(s.Buckets[i].Count)
 	}
 	return s, nil
+}
+
+// sameStatsDays compares every boundary, including the exclusive end. Two zones
+// can agree at both ends of a range but have different summer time rules.
+func sameStatsDays(start, end time.Time, home, loc *time.Location) bool {
+	if home == loc {
+		return true
+	}
+	// Walk calendar dates in UTC so a missing local midnight cannot stall the loop.
+	y, m, d := start.Add(12 * time.Hour).In(loc).Date()
+	for date := time.Date(y, m, d, 0, 0, 0, 0, time.UTC); ; date = date.AddDate(0, 0, 1) {
+		y, m, d := date.Date()
+		boundary := time.Date(y, m, d, 0, 0, 0, 0, loc)
+		if !boundary.Equal(time.Date(y, m, d, 0, 0, 0, 0, home)) {
+			return false
+		}
+		if !boundary.Before(end) {
+			return true
+		}
+	}
 }
 
 // summaryDays reads one figure (a position in dailyFields) of the merged daily summaries.
@@ -198,6 +218,26 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 	before := func(a, b *StatsBucket) bool {
 		return cmp.Or(cmp.Compare(sourceRank(order, a.slug), sourceRank(order, b.slug)), cmp.Compare(a.worn, b.worn), cmp.Compare(a.key, b.key)) < 0
 	}
+	add := func(one *StatsBucket) {
+		k := dayUnit{one.Start, firstText(one.Unit)}
+		b := days[k]
+		if b == nil {
+			days[k] = one
+			return
+		}
+		b.Count, b.Sum, b.Min, b.Max = b.Count+one.Count, b.Sum+one.Sum, min(b.Min, one.Min), max(b.Max, one.Max)
+		if before(one, b) {
+			b.Provider, b.Source, b.slug, b.worn, b.key = one.Provider, one.Source, one.slug, one.worn, one.key
+		}
+	}
+	// The sweep keeps all records of one source. Compare only day totals
+	// starting together, even when a batch ends between the two devices.
+	type totalKey struct {
+		start                        int64
+		provider, slug, source, unit string
+	}
+	totals := map[totalKey]int{}
+	var winners []*StatsBucket
 	s := newSweep(p, n, func(samples []Sample) error {
 		for i := range samples {
 			r := &samples[i]
@@ -208,15 +248,16 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 				one.worn = 1
 			}
 			one.key = one.Provider + "|" + one.Source
-			k := dayUnit{one.Start, firstText(r.Unit)}
-			b := days[k]
-			if b == nil {
-				days[k] = &one
+			if !deviceDayTotal(r) {
+				add(&one)
 				continue
 			}
-			b.Count, b.Sum, b.Min, b.Max = b.Count+1, b.Sum+one.Sum, min(b.Min, one.Min), max(b.Max, one.Max)
-			if before(&one, b) {
-				b.Provider, b.Source, b.slug, b.worn, b.key = one.Provider, one.Source, one.slug, one.worn, one.key
+			key := totalKey{r.StartDate.UnixMicro(), one.Provider, one.slug, one.Source, firstText(one.Unit)}
+			if j, ok := totals[key]; !ok {
+				totals[key] = len(winners)
+				winners = append(winners, &one)
+			} else if one.Sum > winners[j].Sum {
+				winners[j] = &one
 			}
 		}
 		return nil
@@ -224,6 +265,9 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 	s.provider = q.Provider
 	if err := s.all(ctx, db, tenantID, userID); err != nil {
 		return nil, err
+	}
+	for _, winner := range winners {
+		add(winner)
 	}
 	all := make([]*StatsBucket, 0, len(days))
 	for _, b := range days {
@@ -250,4 +294,14 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 		out = append(out, *b)
 	}
 	return out, nil
+}
+
+// A device day may include a clock change. Withings ends it one second
+// before the next midnight. Shorter samples remain separate contributions.
+func deviceDayTotal(r *Sample) bool {
+	if deref(r.Device) == "" || r.EndDate == nil {
+		return false
+	}
+	span := r.EndDate.Sub(r.StartDate)
+	return span >= 23*time.Hour-time.Second && span <= 25*time.Hour
 }

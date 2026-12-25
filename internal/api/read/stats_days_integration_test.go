@@ -245,25 +245,56 @@ func TestStatsDaysOfAProviderSummary(t *testing.T) {
 	})
 }
 
+func TestStatsDaysSummaryOnlyBoundaries(t *testing.T) {
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
+		steps := 4321
+		write("oura", &model.MapResult{DailySummaries: []model.DailySummary{{Provider: "oura", ContentHash: "summary", StepCount: &steps,
+			SummaryDate: time.Date(2026, 5, 4, 0, 0, 0, 0, time.UTC)}}})
+		query := func(name, start, end string) Stats {
+			t.Helper()
+			got, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: IntervalDay,
+				Location: zone(t, name), Start: localTime(t, start), End: localTime(t, end)})
+			require.NoError(t, err)
+			assert.Equal(t, name, got.TimeZone)
+			return got
+		}
+		const start, end = "2026-01-01 00:00", "2026-12-01 00:00"
+		home := query(statsHome, start, end)
+		require.Len(t, home.Buckets, 1)
+		alias := query("US/Pacific", start, end)
+		alias.TimeZone = statsHome
+		assert.Equal(t, asJSON(t, home), asJSON(t, alias))
+		// Same winter offsets at both ends, different midnights in summer.
+		assert.Empty(t, query("Etc/GMT+8", start, end).Buckets)
+		assert.Len(t, query("America/Phoenix", "2026-05-04 00:00", "2026-05-05 00:00").Buckets, 1)
+	})
+}
+
 // Two devices of one source, under one name, each give the total of the day: the larger one counts, not their sum.
 func TestStatsDaysOfTwoDevicesOfOneSource(t *testing.T) {
 	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
 		for _, c := range []struct {
 			qt, unit   string
 			one, other float64
-		}{{model.QTStepCount, "count", 900, 9000}, {model.QTTotalEnergyBurned, "kcal", 2500, 2100}} {
+		}{{model.QTStepCount, "count", 900, 9000}, {model.QTTotalEnergyBurned, "kcal", 2500, 2100},
+			{model.QTModerateActivityTime, "min", 30, 30}} {
 			for device, v := range map[string]float64{"dev-1": c.one, "dev-2": c.other} {
 				s := appleSample(t, c.qt, c.unit, "", "2026-05-04 00:00", "2026-05-05 00:00", v)
 				s.Provider, s.SourceName, s.ProductType, s.DeviceID = "withings", "Withings", "", device
+				if c.unit == "min" {
+					s.EndDate = s.EndDate.Add(-time.Second) // Withings includes the last second.
+				}
 				s.ContentHash = model.ComputeContentHash(map[string]string{"type": c.qt, "device": device})
 				write("withings", &model.MapResult{QuantitySamples: []model.QuantitySample{s}})
 			}
 			day := localTime(t, "2026-05-04 00:00")
-			got, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: c.qt, Interval: IntervalDay, Start: day, End: day.AddDate(0, 0, 1)})
-			require.NoError(t, err)
-			require.Len(t, got.Buckets, 1)
-			assert.Equal(t, max(c.one, c.other), got.Buckets[0].Sum, c.qt)
-			assert.EqualValues(t, 1, got.Buckets[0].Count, c.qt)
+			for _, loc := range []*time.Location{nil, zone(t, "Asia/Tokyo")} {
+				got, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: c.qt, Interval: IntervalDay, Location: loc, Start: day, End: day.AddDate(0, 0, 1)})
+				require.NoError(t, err)
+				require.Len(t, got.Buckets, 1)
+				b, want := got.Buckets[0], max(c.one, c.other)
+				assert.Equal(t, []float64{want, 1, want, want, want}, []float64{b.Sum, float64(b.Count), b.Avg, b.Min, b.Max}, "%s in %s", c.qt, got.TimeZone)
+			}
 		}
 	})
 }

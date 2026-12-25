@@ -267,7 +267,10 @@ func addTools(s *sdk.Server, t *tools) {
 		"(the device's own label, passed through as recorded, not computed by this server). With recording_id, a summary "+
 		"of that recording's stored voltage samples (count, first and last offset, lowest and highest voltage); "+
 		"the voltage samples themselves are served by the REST API and FHIR, not here.", t.ecg)
-	add(s, "get_sample_stats", "Count, sum, mean, min and max of one quantity type per hour or per day of the user's time zone (or of tz). By default nothing counts twice: the days of steps, active and total energy, walking and running distance and floors are those of get_daily, the days of other types that add up (such as minutes of activity) are the sum of the merged records, and anything else comes from the best ranked source of each interval. view all gives one series per provider and source. Prefer it to get_samples for trends over weeks or months.", t.sampleStats)
+	add(s, "get_sample_stats", "Count, sum, mean, min and max of one quantity type per hour or day in tz (default: the user's time zone, then UTC). "+
+		"Merged days of steps, active and total energy, walking and running distance and floors use get_daily unless tz changes the day boundaries. "+
+		"Daily totals come from merged records when tz changes the day boundaries or for other types that add up, such as activity minutes. "+
+		"Other intervals use the best ranked source. view all gives one series per provider and source. Prefer it to get_samples for trends over weeks or months.", t.sampleStats)
 	add(s, "get_coverage", "What has been synced: for each provider and local day, the size of the largest upload or pull, per metric, and the processing jobs and provider pulls still pending. Without start, the last 30 days.", t.coverage)
 	add(s, "get_tags", "Time tags of the user: intervals that give context to the data (illness, injury, travel, jet lag, "+
 		"vaccination, medication, alcohol), by start time. With start and end, the tags that overlap that window, "+
