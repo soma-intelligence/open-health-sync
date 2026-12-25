@@ -35,6 +35,11 @@ func (m *mapper) mapSleep(record map[string]any, userID string) (*model.MapResul
 
 	durationS := int(endDate.Sub(startDate).Seconds())
 
+	text := func(key string) string {
+		s, _ := record[key].(string)
+		return s
+	}
+
 	result := &model.MapResult{
 		SleepPhases: []model.SleepPhase{
 			{
@@ -43,6 +48,8 @@ func (m *mapper) mapSleep(record map[string]any, userID string) (*model.MapResul
 				StartDate: startDate,
 				EndDate:   endDate,
 				DurationS: durationS,
+				Source: model.SleepSource{Name: text("sourceName"), BundleID: text("sourceBundleId"),
+					Device: text("device"), Zone: tz},
 			},
 		},
 	}

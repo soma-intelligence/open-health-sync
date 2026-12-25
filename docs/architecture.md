@@ -62,7 +62,10 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
    distance and flights are derived per user, provider and local day when the provider sent no
    daily summary of its own. The local day comes from the sample's `timezone` metadata (UTC when
    absent). Where several sources report the same day, the largest per-source sum wins, so a
-   phone and a watch are not added together.
+   phone and a watch are not added together. Sleep stages that come without a session (Apple
+   Health) are grouped by the application that wrote them, then by night: a time in bed takes the
+   stages of one application, every other one gets a session of its own, and two applications
+   never share a session ([rules](connectors/apple-health.md#sleep)).
 6. **Read.** The REST API and the MCP server read through one query layer that always filters on
    `tenant_id` and `user_id`.
 

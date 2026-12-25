@@ -60,6 +60,10 @@ release may change the API, the configuration or the database schema.
   again without its stages, a night keeps the ones it had. Stored nights of Apple Health and Health Connect are
   read the same way when their source has neither deep nor REM sleep in the 28 days around, and so are the phases
   of stored Fitbit nights without stages.
+- Sleep stages keep the application that wrote them. Two applications that score one night in Apple Health
+  make two sessions, each with its source and time zone, and the merged view keeps the better ranked one:
+  their minutes were added together before. A Health Connect sleep or workout names its application, so the
+  merged view can tell two of them apart. New records only.
 - One sport has one name. A workout stored as `rowing_machine`, `stairs` or `mixed_metabolic_cardio_training`
   is served as `rowing`, `stair_climbing` or `mixed_cardio`, and `/workouts?type=` finds a sport under each
   of its old names. Apple's transition between two sports was served as `swimming_open_water`: it is

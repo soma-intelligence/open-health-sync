@@ -88,6 +88,8 @@ var notes = map[string]string{
 	"NutritionLog.Replaceable":           "Writer instruction, not a column.",
 	"NutritionLog.SupersedeMoved":        "Writer instruction, not a column: a stored copy of the log under another start is deleted.",
 	"Workout.Replaceable":                "Writer instruction, not a column: an edited workout replaces the stored figures.",
+	"SleepPhase.Source":                  "What wrote a phase that names no session: its name, identifier, device and time zone. Not a column.",
+	"SleepSession.SourceSlug":            "The vendor that recorded the sleep. Empty means the provider; the column is never null.",
 	"Workout.SourceSlug":                 "The vendor that recorded the workout. Empty means the provider; the column is never null.",
 	"Workout.DeviceID":                   "The device that recorded the workout (`Garmin edge_530`). Null when the provider does not say.",
 	"SleepSession.Replaceable":           "Writer instruction, not a column: a re-scored session replaces the stored figures and phases.",

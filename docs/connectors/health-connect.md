@@ -135,6 +135,9 @@ fails at processing.
   `2339-0`.
 - **Blood pressure**: both halves share time, source and device, so the read API and FHIR pair
   them into one panel.
+- **Applications**: a sleep and a workout name the application that wrote them (`dataOrigin`) in
+  `source`, as a slug, and in `sourceBundleId` and `sourceName` of their metadata, so the merged view
+  tells two applications apart. New records only: a stored one keeps its `source`.
 - **Sleep**: stages `awake` and `awake_in_bed` are awake, `sleeping` is the phase `asleep` (in the total, in no stage), a session without stages is one `asleep` phase, `light`,
   `deep` and `rem` keep their name; `out_of_bed` and `unknown` give no phase. A night sent again without its
   stages keeps the ones stored, and their figures.

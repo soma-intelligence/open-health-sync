@@ -87,7 +87,7 @@ var sleepFigures = []string{
 // sleepSessionRow is the base row of a session, in sleepSessionColumns order.
 func sleepSessionRow(sc scope, p string, s model.SleepSession) []any {
 	return []any{
-		sc.tenant, sc.user, p, sourceSlugOrProvider("", p), s.ExternalID, s.BedtimeStart, nullTime(s.BedtimeEnd),
+		sc.tenant, sc.user, p, sourceSlugOrProvider(model.Slug(s.SourceSlug), p), s.ExternalID, s.BedtimeStart, nullTime(s.BedtimeEnd),
 		s.TotalSleepSeconds, s.DeepSleepSeconds, s.REMSleepSeconds,
 		s.LightSleepSeconds, s.AwakeSeconds, s.SleepScore,
 		s.HRVAvgMs, s.RestingHR, s.RespiratoryRate, s.SpO2Avg,

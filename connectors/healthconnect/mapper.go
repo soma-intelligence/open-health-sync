@@ -852,18 +852,29 @@ var sleepStages = map[string]string{
 	"rem":          model.SleepStageREM,
 }
 
+// sourced is a copy of the record's metadata that also names the application
+// under the keys the merged view reads for a sleep or a workout.
+func (b *builder) sourced() map[string]any {
+	md := maps.Clone(b.md)
+	if o := b.r.Metadata.DataOrigin; o != "" {
+		md["sourceBundleId"], md["sourceName"] = o, o
+	}
+	return md
+}
+
 func (b *builder) sleep() (*model.MapResult, error) {
 	start, end, err := b.span()
 	if err != nil {
 		return nil, err
 	}
-	md := maps.Clone(b.md)
+	md := b.sourced()
 	if b.r.Title != "" {
 		md["title"] = b.r.Title
 	}
 	session := model.SleepSession{
 		UserID:       b.userID,
 		Provider:     Slug,
+		SourceSlug:   b.source,
 		ExternalID:   b.r.Metadata.ID,
 		BedtimeStart: start,
 		BedtimeEnd:   end,
@@ -945,7 +956,7 @@ func (b *builder) exercise() (*model.MapResult, error) {
 		activity = kind
 	}
 	activity = model.CanonicalActivity(Slug, activity)
-	md := maps.Clone(b.md)
+	md := b.sourced()
 	md["exercise_type"] = b.r.ExerciseType
 	if b.r.Title != "" {
 		md["title"] = b.r.Title
@@ -954,6 +965,7 @@ func (b *builder) exercise() (*model.MapResult, error) {
 	w := model.Workout{
 		UserID:       b.userID,
 		Provider:     Slug,
+		SourceSlug:   b.source,
 		ExternalID:   b.r.Metadata.ID,
 		ActivityType: activity,
 		StartDate:    start,

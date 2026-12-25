@@ -110,7 +110,7 @@ func unstagedNights(ctx context.Context, db Querier, keys *vault.Reader, tenantI
 			return nil, fmt.Errorf("read: sleep stages around: %w", err)
 		}
 		hasStages := positive(deep) || positive(rem)
-		if !hasStages && !candidates[id] {
+		if !hasStages && (!candidates[id] || stagesNameSource(metadata)) {
 			continue
 		}
 		n.of.name = sessionStream(device, metadata)
@@ -123,7 +123,8 @@ func unstagedNights(ctx context.Context, db Querier, keys *vault.Reader, tenantI
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read: sleep stages around: %w", err)
 	}
-	// A candidate that went away between the queries is not in nights: it stays as stored.
+	// A candidate that went away between the queries, or whose stages name their source, is not in nights:
+	// it stays as stored.
 	out := map[int64]bool{}
 	for id, n := range nights {
 		out[id] = true
@@ -139,7 +140,8 @@ func unstagedNights(ctx context.Context, db Querier, keys *vault.Reader, tenantI
 
 // sessionStream is the stream of a session's source, as parentStream names that of a clear row. It is read
 // from the opened row, so a source has one name while some of its rows are sealed and others are not yet:
-// the key of a sealed row is a hash.
+// the key of a sealed row is a hash. A Health Connect night stored before it named its application there has
+// the same name under data_origin.
 func sessionStream(device *string, metadata json.RawMessage) string {
 	if device != nil && *device != "" {
 		return *device
@@ -148,12 +150,28 @@ func sessionStream(device *string, metadata json.RawMessage) string {
 	if json.Unmarshal(metadata, &md) != nil {
 		return ""
 	}
-	for _, key := range []string{"sourceBundleId", "sourceName"} {
+	for _, key := range []string{"sourceBundleId", "sourceName", "data_origin"} {
 		if v, ok := md[key].(string); ok && v != "" {
 			return v
 		}
 	}
 	return ""
+}
+
+// stagesNameSource says whether the stages of an Apple Health night name the application that wrote them:
+// the night was built for one application, or took the stages of one (etl/sleep_sessionize.go). Such a night
+// was stored after the phase "asleep" existed, so its light sleep is a stage.
+func stagesNameSource(metadata json.RawMessage) bool {
+	var md struct {
+		StagesSource string `json:"stages_source"`
+		Synthesized  bool   `json:"synthesized"`
+		BundleID     string `json:"sourceBundleId"`
+		Name         string `json:"sourceName"`
+	}
+	if json.Unmarshal(metadata, &md) != nil {
+		return false
+	}
+	return md.StagesSource != "" || (md.Synthesized && (md.BundleID != "" || md.Name != ""))
 }
 
 func positive(v *int) bool { return v != nil && *v > 0 }

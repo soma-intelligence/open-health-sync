@@ -203,6 +203,26 @@ func TestMapExercise(t *testing.T) {
 	}
 }
 
+// A sleep and a workout name the application that wrote them.
+func TestMapSleepAndExerciseSource(t *testing.T) {
+	sleep, ride := lines(t)["sl-1"], lines(t)["ex-1"]
+	for _, rec := range []map[string]any{sleep, ride} {
+		rec["metadata"].(map[string]any)["dataOrigin"] = "com.sec.android.app.shealth"
+	}
+	s, w := mapOne(t, sleep).SleepSessions[0], mapOne(t, ride).Workouts[0]
+	require.Equal(t, "samsung_health", s.SourceSlug)
+	require.Equal(t, "samsung_health", w.SourceSlug)
+	for _, md := range []map[string]any{s.Metadata, w.Metadata} {
+		require.Equal(t, "com.sec.android.app.shealth", md["sourceBundleId"])
+		require.Equal(t, "com.sec.android.app.shealth", md["sourceName"])
+	}
+
+	delete(sleep["metadata"].(map[string]any), "dataOrigin")
+	s = mapOne(t, sleep).SleepSessions[0]
+	require.Equal(t, "health_connect", s.SourceSlug)
+	require.NotContains(t, s.Metadata, "sourceBundleId")
+}
+
 // A session without stages is still a sleep: Health Connect says so by its type.
 func TestMapSleepWithoutStages(t *testing.T) {
 	rec := lines(t)["sl-1"]

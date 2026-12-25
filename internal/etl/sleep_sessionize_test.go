@@ -89,3 +89,67 @@ func TestNearestSession(t *testing.T) {
 		})
 	}
 }
+
+// Which source each time in bed takes its stages from.
+func TestTimeInBedChoosesASource(t *testing.T) {
+	base := time.Date(2026, 6, 25, 22, 0, 0, 0, time.UTC)
+	phone := model.SleepSource{Name: "iPhone", BundleID: "p"}
+	watch := model.SleepSource{Name: "Lea's Apple Watch", BundleID: "w"}
+	app, other := model.SleepSource{Name: "Dormir", BundleID: "z"}, model.SleepSource{Name: "Nuit", BundleID: "a"}
+	bed := func(id int64, day int, s model.SleepSource) nightSession {
+		at := base.AddDate(0, 0, day)
+		return nightSession{id: id, start: at, end: at.Add(8 * time.Hour), inBatch: true, source: s}
+	}
+	stage := func(s model.SleepSource, day, minutes int) model.SleepPhase {
+		p := mkPhase(model.SleepStageLight, base.AddDate(0, 0, day).Add(time.Hour), minutes)
+		p.Source = s
+		return p
+	}
+	taken := bed(1, 0, phone)
+	taken.stagesSource = "z"
+	full := bed(1, 0, phone)
+	full.held = map[stageID]int{stageIDOf(model.SleepStageDeep, base, base.Add(time.Hour)): 3600}
+	early := nightSession{id: 9, start: base, end: base.Add(7 * time.Hour), synthesized: true, source: other,
+		held: map[stageID]int{stageIDOf(model.SleepStageLight, base, base.Add(7*time.Hour)): 7 * 3600}}
+
+	for _, tc := range []struct {
+		name     string
+		sessions []nightSession
+		stages   []model.SleepPhase
+		want     map[int64]string
+	}{
+		{"its own", []nightSession{bed(1, 0, app)}, []model.SleepPhase{stage(watch, 0, 300), stage(app, 0, 60)}, map[int64]string{1: "z"}},
+		{"a watch", []nightSession{bed(1, 0, phone)}, []model.SleepPhase{stage(app, 0, 300), stage(watch, 0, 60)}, map[int64]string{1: "w"}},
+		{"the most sleep", []nightSession{bed(1, 0, phone)}, []model.SleepPhase{stage(other, 0, 60), stage(app, 0, 300)}, map[int64]string{1: "z"}},
+		{"the most sleep, stored", []nightSession{bed(1, 0, phone), early}, []model.SleepPhase{stage(app, 0, 300)}, map[int64]string{1: "a"}},
+		{"the first name", []nightSession{bed(1, 0, phone)}, []model.SleepPhase{stage(other, 0, 60), stage(app, 0, 60)}, map[int64]string{1: "z"}},
+		{"the one it took", []nightSession{taken}, []model.SleepPhase{stage(watch, 0, 300)}, map[int64]string{}},
+		{"none, it holds stages of nobody knows whom", []nightSession{full}, []model.SleepPhase{stage(watch, 0, 300)}, map[int64]string{}},
+		{"not one with a time in bed of its own, that night alone", []nightSession{bed(1, 0, phone), bed(2, 0, app), bed(3, 2, phone)},
+			[]model.SleepPhase{stage(app, 0, 300), stage(app, 2, 300)}, map[int64]string{2: "z", 3: "z"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, placed := map[int64]string{}, 0
+			for _, g := range planSleepNights(tc.stages, tc.sessions).groups {
+				for _, n := range g.nights {
+					placed += len(n.stages)
+					for _, a := range n.anchors {
+						if len(n.stages)+len(n.built) > 0 {
+							got[a.id] = sourceKey(g.source)
+						}
+					}
+				}
+			}
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, len(tc.stages), placed, "every stage goes somewhere, once")
+		})
+	}
+}
+
+// Two applications that read one watch are two sources, as in the merged view.
+func TestSourceKey(t *testing.T) {
+	assert.Equal(t, "b", sourceKey(model.SleepSource{Name: "n", BundleID: "b", Device: "d"}))
+	assert.Equal(t, "n", sourceKey(model.SleepSource{Name: "n", Device: "d"}))
+	assert.Equal(t, "d", sourceKey(model.SleepSource{Device: "d"}))
+	assert.Empty(t, sourceKey(model.SleepSource{Zone: "Asia/Tokyo"}))
+}

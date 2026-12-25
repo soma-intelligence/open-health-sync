@@ -94,9 +94,12 @@ type CategorySample struct {
 
 // SleepSession represents a structured sleep record with duration breakdowns.
 type SleepSession struct {
-	TenantID          string // owning tenant; set by the pipeline, not part of any content hash
-	UserID            string
-	Provider          string
+	TenantID string // owning tenant; set by the pipeline, not part of any content hash
+	UserID   string
+	Provider string
+	// SourceSlug is the upstream that recorded the sleep, as for a
+	// QuantitySample. Empty means the provider itself.
+	SourceSlug        string
 	ExternalID        string
 	BedtimeStart      time.Time
 	BedtimeEnd        time.Time
@@ -134,6 +137,17 @@ type SleepPhase struct {
 	DurationS         int
 	ParentContentHash string // Matches parent SleepSession.ContentHash; empty if orphan
 	ContentHash       string // Set by the writer via SleepPhaseContentHash for dedup
+	// Source is what wrote a phase that names no session: the writer builds
+	// one session per source. No column and no part of the content hash.
+	Source SleepSource
+}
+
+// SleepSource names what wrote a sleep phase. The zero value is unknown.
+type SleepSource struct {
+	Name     string // the application's name ("Lea's Apple Watch")
+	BundleID string // its identifier
+	Device   string // the device's name, when the record gives one
+	Zone     string // IANA time zone of the record, when it gives one
 }
 
 // Workout represents a workout session with performance metrics.

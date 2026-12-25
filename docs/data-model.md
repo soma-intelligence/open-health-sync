@@ -90,6 +90,7 @@ Stored in `ohs_data.sleep_sessions`.
 | `TenantID` | `string` | Owning tenant. Set by the pipeline. |
 | `UserID` | `string` | Owning end user. Set by the pipeline. |
 | `Provider` | `string` |  |
+| `SourceSlug` | `string` | The vendor that recorded the sleep. Empty means the provider; the column is never null. |
 | `ExternalID` | `string` |  |
 | `BedtimeStart` | `time.Time` |  |
 | `BedtimeEnd` | `time.Time` |  |
@@ -123,6 +124,7 @@ Stored in `ohs_data.sleep_phases`.
 | `DurationS` | `int` |  |
 | `ParentContentHash` | `string` | Content hash of the parent session. Empty for an orphan phase. |
 | `ContentHash` | `string` | De-duplication identity of the source record. Part of the unique key with the time column. |
+| `Source` | `SleepSource` | What wrote a phase that names no session: its name, identifier, device and time zone. Not a column. |
 
 ### Workout
 

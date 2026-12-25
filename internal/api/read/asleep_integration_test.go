@@ -113,18 +113,23 @@ type oldNight struct {
 	at                    time.Time
 	total, light, deep    *int
 	phase                 string
-	sealed                bool // for the user of mixed rows
-	wantLight, wantServed any  // the light seconds and the phase the API serves
+	sealed                bool           // for the user of mixed rows
+	metadata              map[string]any // instead of the source's name
+	wantLight, wantServed any            // the light seconds and the phase the API serves
 }
 
 func (n oldNight) result() *model.MapResult {
 	hash := n.provider + n.source + n.at.Format(time.RFC3339)
 	p := model.SleepPhase{Phase: n.phase, StartDate: n.at, EndDate: n.at.Add(7 * time.Hour), DurationS: 7 * 3600, ParentContentHash: hash}
 	p.ContentHash = model.SleepPhaseContentHash(p)
+	md := n.metadata
+	if md == nil {
+		md = map[string]any{"sourceName": n.source, "sourceBundleId": "com.example." + n.source}
+	}
 	return &model.MapResult{
 		SleepSessions: []model.SleepSession{{Provider: n.provider, BedtimeStart: n.at, BedtimeEnd: n.at.Add(8 * time.Hour),
 			ContentHash: hash, TotalSleepSeconds: n.total, LightSleepSeconds: n.light, DeepSleepSeconds: n.deep,
-			Metadata: map[string]any{"sourceName": n.source, "sourceBundleId": "com.example." + n.source}}},
+			Metadata: md}},
 		SleepPhases: []model.SleepPhase{p},
 	}
 }
@@ -210,6 +215,23 @@ func TestWhichNightsReadAsAsleep(t *testing.T) {
 			{provider: "oura", source: "ring", at: day(0), total: secs(night), light: secs(night), phase: "light", wantLight: night, wantServed: "light"},
 			{provider: "withings", source: "mat", at: day(1), total: secs(night), light: secs(night), phase: "light", wantLight: night, wantServed: "light"},
 			{provider: "polar", source: "watch", at: day(2), total: secs(night), light: secs(night), phase: "light", wantLight: night, wantServed: "light"},
+		},
+		// Stages that name their source were stored after the phase "asleep" existed: their light is light.
+		"stages that name their source": {
+			{provider: "apple_health", source: "nap", at: day(0), total: secs(night), light: secs(night), phase: "light", wantLight: night, wantServed: "light",
+				metadata: map[string]any{"synthesized": true, "sourceName": "Dormir", "sourceBundleId": "com.example.dormir"}},
+			{provider: "apple_health", source: "bed", at: day(1), total: secs(night), light: secs(night), phase: "light", wantLight: night, wantServed: "light",
+				metadata: map[string]any{"sourceName": "iPhone", "stages_source": "com.example.dormir"}},
+			{provider: "apple_health", source: "old", at: day(2), total: secs(night), light: secs(night), phase: "light", wantLight: 0, wantServed: "asleep",
+				metadata: map[string]any{"synthesized": true}},
+		},
+		// Before a Health Connect night named its application under sourceBundleId, data_origin did.
+		"one Health Connect application, before and after": {
+			{provider: "health_connect", source: "watch", at: day(0), total: secs(night), light: secs(night), phase: "light", wantLight: night, wantServed: "light",
+				metadata: map[string]any{"data_origin": "com.example.watch"}},
+			{provider: "health_connect", source: "phone", at: day(1), total: secs(night), light: secs(night), phase: "light", wantLight: 0, wantServed: "asleep",
+				metadata: map[string]any{"data_origin": "com.example.phone"}},
+			{provider: "health_connect", source: "watch", at: day(2), total: secs(night), light: secs(0), deep: secs(night), phase: "deep", wantLight: 0, wantServed: "deep"},
 		},
 		"deep sleep 28 days later": {
 			{provider: "apple_health", source: "watch", at: day(0), total: secs(night), light: secs(night), phase: "light", wantLight: night, wantServed: "light"},

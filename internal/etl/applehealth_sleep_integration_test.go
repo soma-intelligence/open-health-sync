@@ -15,9 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth"
+	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 // HealthKit sleep analysis values, as the SDK uploads them.
@@ -341,4 +343,171 @@ func openedInt(e *env, sql string) int {
 	var n int
 	require.NoError(e.t, e.read().QueryRow(context.Background(), sql, e.tenant, e.user).Scan(&n))
 	return n
+}
+
+// sourcedSleep is one sleep analysis sample in Tokyo, with the application that wrote it.
+func sourcedSleep(value int, start, end, name, bundle string) string {
+	return line(map[string]any{
+		"categoryType": "HKCategoryTypeIdentifierSleepAnalysis", "value": value, "startDate": start, "endDate": end,
+		"metadata": map[string]any{"HKTimeZone": "Asia/Tokyo"}, "sourceName": name, "sourceBundleId": bundle,
+		"device": "Apple Watch", // both applications read the same watch
+	})
+}
+
+const (
+	watchName, watchBundle = "Lea's Apple Watch", "com.apple.health.W"
+	appName, appBundle     = "Dormir", "com.example.dormir"
+)
+
+// sleepMeta is a metadata value of each stored session, oldest first.
+func (e *env) sleepMeta(key string) []string {
+	e.t.Helper()
+	rows, err := e.read().Query(context.Background(), `SELECT coalesce(metadata->>'`+key+`', '')
+		FROM ohs_data.sleep_sessions WHERE tenant_id = $1 AND user_id = $2 ORDER BY bedtime_start`, e.tenant, e.user)
+	require.NoError(e.t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		require.NoError(e.t, rows.Scan(&v))
+		out = append(out, v)
+	}
+	require.NoError(e.t, rows.Err())
+	return out
+}
+
+// A watch and a sleep application score one night: two sessions, one night in the merged view.
+func TestTwoApplicationsMakeTwoSessions(t *testing.T) {
+	watch := []string{
+		sourcedSleep(hkCore, "2026-02-03T14:00:00Z", "2026-02-03T17:00:00Z", watchName, watchBundle),
+		sourcedSleep(hkDeep, "2026-02-03T17:00:00Z", "2026-02-03T18:00:00Z", watchName, watchBundle),
+	}
+	app := []string{
+		sourcedSleep(hkCore, "2026-02-03T14:10:00Z", "2026-02-03T18:10:00Z", appName, appBundle),
+	}
+	for name, order := range map[string][][]string{"watch first": {watch, app}, "app first": {app, watch}} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.reg.Register(applehealth.New())
+			for range 2 { // every file is read twice
+				for _, part := range order {
+					e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", part...))
+				}
+			}
+			ns := e.nights()
+			require.Len(t, ns, 2)
+			assertFigures(t, ns[0], 4*3600, 3600, 0, 3*3600, 0)
+			assertFigures(t, ns[1], 4*3600, 0, 0, 4*3600, 0)
+			assert.Equal(t, 3, e.count("sleep_phases"))
+			assert.Equal(t, []string{watchName, appName}, e.sleepMeta("sourceName"))
+			assert.Equal(t, []string{watchBundle, appBundle}, e.sleepMeta("sourceBundleId"))
+			assert.Equal(t, []string{"Asia/Tokyo", "Asia/Tokyo"}, e.sleepMeta("timezone"))
+			assert.Equal(t, []string{"true", "true"}, e.sleepMeta("synthesized"))
+			pg, err := read.Sleep(vault.NewContext(context.Background(), e.v), e.pool, e.tenant, e.user, read.Query{})
+			require.NoError(t, err)
+			require.Len(t, pg.Records, 1, "the merged view keeps the watch's night")
+			assert.Equal(t, 3600, *pg.Records[0].DeepSleepSeconds)
+		})
+	}
+}
+
+// The phone's time in bed frames the stages of one source; the other source keeps its own session,
+// whichever file comes first and however often.
+func TestTimeInBedTakesOneSource(t *testing.T) {
+	inBed := sourcedSleep(hkInBed, "2026-02-03T13:30:00Z", "2026-02-03T21:00:00Z", "iPhone", "com.apple.health.P")
+	watch := sourcedSleep(hkCore, "2026-02-03T14:00:00Z", "2026-02-03T20:00:00Z", watchName, watchBundle)
+	app := sourcedSleep(hkCore, "2026-02-03T14:10:00Z", "2026-02-03T19:10:00Z", appName, appBundle)
+	for name, files := range map[string][][]string{
+		"one file":         {{inBed, watch, app}},
+		"time in bed last": {{app}, {watch}, {inBed}},
+		"watch first":      {{watch}, {inBed}, {app}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.reg.Register(applehealth.New())
+			for range 2 {
+				for _, f := range files {
+					e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", f...))
+				}
+				ns := e.nights()
+				require.Len(t, ns, 2)
+				assert.Equal(t, utc("2026-02-03T13:30:00Z"), ns[0].start.UTC())
+				assertFigures(t, ns[0], 6*3600, 0, 0, 6*3600, 0)
+				assertFigures(t, ns[1], 5*3600, 0, 0, 5*3600, 0)
+				assert.Equal(t, []string{watchBundle, ""}, e.sleepMeta("stages_source"))
+				assert.Equal(t, []string{"iPhone", appName}, e.sleepMeta("sourceName"))
+				assert.Equal(t, 3, e.count("sleep_phases"), "no phase stored twice")
+			}
+		})
+	}
+}
+
+// The source a time in bed took stays, also when a watch sends its stages later.
+func TestTimeInBedKeepsItsSource(t *testing.T) {
+	e := newEnv(t)
+	e.reg.Register(applehealth.New())
+	files := [][]string{
+		{sourcedSleep(hkInBed, "2026-02-03T13:30:00Z", "2026-02-03T21:00:00Z", "iPhone", "com.apple.health.P"),
+			sourcedSleep(hkCore, "2026-02-03T14:10:00Z", "2026-02-03T19:10:00Z", appName, appBundle)},
+		{sourcedSleep(hkDeep, "2026-02-03T14:00:00Z", "2026-02-03T20:00:00Z", watchName, watchBundle)},
+	}
+	for range 2 {
+		for _, f := range files {
+			e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", f...))
+		}
+		ns := e.nights()
+		require.Len(t, ns, 2)
+		assertFigures(t, ns[0], 5*3600, 0, 0, 5*3600, 0)
+		assertFigures(t, ns[1], 6*3600, 6*3600, 0, 0, 0)
+		assert.Equal(t, []string{appBundle, ""}, e.sleepMeta("stages_source"))
+	}
+}
+
+// A night stored before the stages kept their source holds those of two applications together. The
+// same stages, read again with their source, add nothing; a stage it does not hold goes to its source.
+func TestNightStoredWithoutSourcesReadAgain(t *testing.T) {
+	type stage struct {
+		value                    int
+		start, end, name, bundle string
+	}
+	stages := []stage{
+		{hkCore, "2026-02-03T14:00:00Z", "2026-02-03T17:00:00Z", watchName, watchBundle},
+		{hkDeep, "2026-02-03T17:00:00Z", "2026-02-03T18:00:00Z", watchName, watchBundle},
+		{hkUnspecified, "2026-02-03T14:10:00Z", "2026-02-03T18:10:00Z", appName, appBundle},
+	}
+	inBed := stage{hkInBed, "2026-02-03T13:30:00Z", "2026-02-03T21:00:00Z", "iPhone", "com.apple.health.P"}
+	for name, night := range map[string][]stage{"built": stages, "in bed": append([]stage{inBed}, stages...)} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.reg.Register(applehealth.New())
+			var before, after []string
+			for _, s := range night {
+				after = append(after, sourcedSleep(s.value, s.start, s.end, s.name, s.bundle))
+				if s.value == hkInBed {
+					before = append(before, after[len(after)-1]) // its source was always kept
+					continue
+				}
+				before = append(before, line(map[string]any{
+					"categoryType": "HKCategoryTypeIdentifierSleepAnalysis", "value": s.value, "startDate": s.start, "endDate": s.end}))
+			}
+			e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", before...))
+			stored := e.nights()
+			require.Len(t, stored, 1)
+			for range 2 {
+				e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", after...))
+				assert.Equal(t, stored, e.nights(), "a file read again adds nothing")
+				assert.Equal(t, len(night), e.count("sleep_phases"))
+			}
+
+			late := sourcedSleep(hkREM, "2026-02-03T18:10:00Z", "2026-02-03T19:10:00Z", watchName, watchBundle)
+			for range 2 {
+				e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", append([]string{late}, after...)...))
+				ns := e.nights()
+				require.Len(t, ns, 2)
+				assert.Equal(t, stored[0], ns[0])
+				assertFigures(t, ns[1], 3600, 0, 3600, 0, 0)
+				assert.Equal(t, watchName, e.sleepMeta("sourceName")[1])
+			}
+		})
+	}
 }
