@@ -176,6 +176,69 @@ func TestGrantResumedKeepsAFinishedBackfillFinished(t *testing.T) {
 		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA), "a finished backfill stays finished")
 }
 
+// The server's clock may run ahead of the database's: a pause right after
+// the connection was made still resumes its first backfill.
+func TestGrantResumedWithAServerClockAheadOfTheDatabase(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	e.setNow(time.Now().Add(20 * time.Second))
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	e.notifyGrant(t, "pu-1", "paused")
+	require.Equal(t, 5, e.jobs(t, e.userA, "parked"))
+
+	e.notifyGrant(t, "pu-1", "resumed")
+	_, err := e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 5, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs
+		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA), "the backfill is queued again")
+}
+
+// A window that failed for good is not a window the pause parked: pausing and
+// resuming does not queue the whole history again.
+func TestGrantResumedIgnoresAFailedBackfillWindow(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	e.setNow(time.Now())
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	e.exec(t, `UPDATE ohs_sync.pull_jobs SET status = 'done', outcome = 'completed', finished_at = now()
+		WHERE user_id = $1 AND trigger = 'backfill' AND id <> (SELECT min(id) FROM ohs_sync.pull_jobs WHERE user_id = $1)`, e.userA)
+	e.exec(t, `UPDATE ohs_sync.pull_jobs SET status = 'parked', outcome = 'failed', last_error = 'x', finished_at = now()
+		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA)
+	require.Equal(t, 1, e.jobs(t, e.userA, "parked"))
+
+	e.notifyGrant(t, "pu-1", "paused")
+	e.setNow(time.Now())
+	e.notifyGrant(t, "pu-1", "resumed")
+	_, err := e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs
+		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA), "the failed window alone does not requeue the history")
+}
+
+// A second pause during the resumed backfill parks it again, and the next
+// resume queues it again.
+func TestGrantPausedAgainDuringTheResumedBackfillResumes(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	e.setNow(time.Now())
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	e.notifyGrant(t, "pu-1", "paused")
+	e.setNow(time.Now())
+	e.notifyGrant(t, "pu-1", "resumed")
+	_, err := e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 5, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs
+		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA))
+
+	e.notifyGrant(t, "pu-1", "paused")
+	e.setNow(time.Now())
+	e.notifyGrant(t, "pu-1", "resumed")
+	_, err = e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 5, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs
+		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA), "the second pause is resumed too")
+}
+
 // A subscription dropped while the connection was paused is queued again.
 func TestGrantResumedQueuesTheSubscriptionAgain(t *testing.T) {
 	e := newConnEnv(t)

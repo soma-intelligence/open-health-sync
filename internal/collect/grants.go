@@ -88,7 +88,12 @@ func (h *Handlers) applyGrants(ctx context.Context, provider string, t pushTarge
 // resume gives back a connection that a provider notice paused, and pulls what
 // happened while it was paused. A first backfill that the pause parked is
 // asked for again (initial_backfill_at is cleared, so the scheduler queues it
-// afresh), and a push subscription that was dropped meanwhile is queued again.
+// afresh). Only the jobs a pause or a refused grant parked count (their outcome
+// says so): a window that failed for good would otherwise queue the whole
+// history at each pause. initial_backfill_at comes from the server's clock and
+// finished_at from the database's, so the comparison keeps a minute of margin
+// for the two to differ. A push subscription that was dropped meanwhile is
+// queued again.
 func (h *Handlers) resume(ctx context.Context, tx pgx.Tx, o inboundOwner, provider string, now time.Time) error {
 	var since *time.Time
 	err := tx.QueryRow(ctx, `
@@ -97,7 +102,8 @@ func (h *Handlers) resume(ctx context.Context, tx pgx.Tx, o inboundOwner, provid
 				SELECT 1 FROM ohs_sync.pull_jobs j
 				WHERE j.tenant_id = c.tenant_id AND j.user_id = c.user_id AND j.provider = c.provider
 				  AND j.status = 'parked' AND j.trigger = 'backfill'
-				  AND j.finished_at >= c.initial_backfill_at)
+				  AND j.outcome IN ('`+queue.OutcomeInactive+`', '`+queue.OutcomeNeedsReauth+`', '`+queue.OutcomeMissingScope+`')
+				  AND j.finished_at >= c.initial_backfill_at - interval '1 minute')
 			THEN NULL ELSE c.initial_backfill_at END
 		WHERE c.tenant_id = $1 AND c.user_id = $2 AND c.provider = $3 AND c.status = 'needs_reauth'
 		  AND c.broken_reason = 'missing_scope' AND c.access_token_enc IS NOT NULL

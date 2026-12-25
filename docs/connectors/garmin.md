@@ -247,7 +247,9 @@ modes Garmin offers are handled:
 - `deregistrations` marks the connection for reconnection at once (`needs_reauth`). A
   `userPermissionsChange` that leaves neither `HEALTH_EXPORT` nor `ACTIVITY_EXPORT` pauses it
   (`missing_scope`); giving one of them back resumes it and pulls the time in between, on apps
-  that may pull. With one of the two left, the types not granted are skipped as before. A late
+  that may pull. A first history that the pause parked is queued again on resume, unless the pause
+  lasted more than 30 days: the parked jobs are pruned by then and the history is not asked for
+  again. With one of the two left, the types not granted are skipped as before. A late
   deregistration that arrives after the user connected again asks them to connect once more:
   Garmin's notice carries no time. A permission notice delivered late or twice can in the same way
   pause a connection until the person connects again or changes a permission again. Notices are
