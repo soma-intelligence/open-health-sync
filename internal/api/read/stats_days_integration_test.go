@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/connectors/withings"
+	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
@@ -332,6 +334,45 @@ func TestStatsDaysIndependentLongRecords(t *testing.T) {
 			require.Len(t, got.Buckets, 1, c.name)
 			b := got.Buckets[0]
 			assert.Equal(t, []float64{6, 2, 3, 2, 4}, []float64{b.Sum, float64(b.Count), b.Avg, b.Min, b.Max}, c.name)
+		}
+	})
+}
+
+func TestStatsDaysWithingsSkippedMidnight(t *testing.T) {
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
+		const sourceZone = "America/Santiago"
+		_, err := tenant.New(f.pool).SetUserTimezone(ctx, f.tenant, user, sourceZone)
+		require.NoError(t, err)
+		mapper := withings.New(withings.Options{})
+		for device, seconds := range map[string]float64{"tracker_a": 1800, "tracker_b": 2700} {
+			mr, err := mapper.Map(connector.RawRecord{
+				TenantID: f.tenant.String(), UserID: user.String(), Provider: withings.Slug, DataType: withings.DataTypeActivity,
+				Fields: map[string]any{"date": "2026-09-06", "timezone": sourceZone, "deviceid": device, "moderate": seconds},
+			})
+			require.NoError(t, err)
+			require.Len(t, mr.QuantitySamples, 1)
+			s := mr.QuantitySamples[0]
+			assert.Equal(t, "2026-09-06_moderate_activity_time_"+device, s.ExternalID)
+			assert.Equal(t, "2026-09-05T23:00:00-04:00", s.StartDate.Format(time.RFC3339))
+			assert.Equal(t, "2026-09-06T22:59:59-03:00", s.EndDate.Format(time.RFC3339))
+			write(withings.Slug, &mr)
+		}
+		for _, c := range []struct {
+			loc  *time.Location
+			want string
+		}{
+			{nil, "2026-09-06T01:00:00-03:00"},
+			{time.UTC, "2026-09-06T00:00:00Z"},
+			{zone(t, statsHome), "2026-09-05T00:00:00-07:00"},
+		} {
+			got, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTModerateActivityTime, Interval: IntervalDay,
+				Location: c.loc, Start: localTime(t, "2026-09-05 00:00"), End: localTime(t, "2026-09-07 00:00")})
+			require.NoError(t, err)
+			require.Len(t, got.Buckets, 1)
+			b := got.Buckets[0]
+			assert.Equal(t, c.want, b.Start.Format(time.RFC3339))
+			assert.Equal(t, 45.0, b.Sum)
+			assert.EqualValues(t, 1, b.Count)
 		}
 	})
 }

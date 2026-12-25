@@ -5,12 +5,40 @@ package read
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
+
+func TestWithingsDayEndChecksOriginalDateAndSpan(t *testing.T) {
+	loc := zone(t, "America/Santiago")
+	zones := map[string]*time.Location{loc.String(): loc}
+	device := "tracker_a"
+	const id = "2026-09-06_moderate_activity_time_tracker_a"
+	start := time.Date(2026, 9, 6, 3, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 9, 7, 1, 59, 59, 0, time.UTC)
+	for _, c := range []struct {
+		id         string
+		start, end time.Time
+		want       bool
+	}{
+		{id, start, end, true},
+		{id + "_other", start, end, false},
+		{"2026-09-05_moderate_activity_time_tracker_a", start, end, false},
+		{"2026-09-06_light_activity_time_tracker_a", start, end, false},
+		{id, start.Add(time.Hour), end, false},
+		{id, start, end.Add(time.Second), false},
+		{"", start, end, false},
+	} {
+		s := Sample{Provenance: Provenance{Provider: "withings", Device: &device}, Type: model.QTModerateActivityTime,
+			StartDate: c.start, EndDate: &c.end, ExternalID: &c.id, Metadata: []byte(`{"timezone":"America/Santiago"}`)}
+		_, ok := withingsDayEnd(&s, zones)
+		assert.Equal(t, c.want, ok, "%s %s %s", c.id, c.start, c.end)
+	}
+}
 
 // Every quantity type in a unit that can be a part of a total is decided on purpose, by its line in the table.
 func TestAddsUp(t *testing.T) {

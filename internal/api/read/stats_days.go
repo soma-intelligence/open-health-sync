@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -256,6 +257,16 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 				add(&one)
 				continue
 			}
+			// A skipped midnight can parse as the previous evening. In a
+			// zone with that gap, label the bucket by the first instant of
+			// the provider date. Other zones keep the recorded start.
+			if id := deref(r.ExternalID); id != "" && r.StartDate.In(loc).Hour() != 0 {
+				_, change := r.StartDate.In(loc).ZoneBounds()
+				if !change.IsZero() && change.Before(next) && strings.HasPrefix(id, change.Format(time.DateOnly)+"_") &&
+					floorInterval(change, IntervalDay, loc).Equal(r.StartDate) {
+					one.Start = change
+				}
+			}
 			key := totalKey{r.StartDate.UnixMicro(), next.UnixMicro(), one.slug, one.Source, firstText(one.Unit)}
 			if totals[key] == nil {
 				keys = append(keys, key)
@@ -334,10 +345,21 @@ func withingsDayEnd(r *Sample, zones map[string]*time.Location) (time.Time, bool
 		return time.Time{}, false
 	}
 	start := r.StartDate.In(loc)
-	if !start.Equal(floorInterval(start, IntervalDay, loc)) {
-		return time.Time{}, false
+	if id := deref(r.ExternalID); id != "" {
+		// The connector builds the ID from the original date, not the
+		// local date of the instant returned by ParseInLocation.
+		date, found := strings.CutSuffix(id, "_"+r.Type+"_"+*r.Device)
+		if !found {
+			return time.Time{}, false
+		}
+		expected, err := time.ParseInLocation(time.DateOnly, date, loc)
+		if err != nil || !expected.Equal(start) {
+			return time.Time{}, false
+		}
+		next := expected.AddDate(0, 0, 1)
+		return next, r.EndDate.Equal(next.Add(-time.Second))
 	}
-	if id := deref(r.ExternalID); id != "" && id != start.Format(time.DateOnly)+"_"+r.Type+"_"+*r.Device {
+	if !start.Equal(floorInterval(start, IntervalDay, loc)) {
 		return time.Time{}, false
 	}
 	next := start.AddDate(0, 0, 1)
