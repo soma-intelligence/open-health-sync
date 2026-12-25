@@ -159,7 +159,7 @@ func sessionStream(device *string, metadata json.RawMessage) string {
 }
 
 // stagesNameSource says whether the stages of an Apple Health night name the application that wrote them:
-// the night was built for one application, or took the stages of one (etl/sleep_sessionize.go). Such a night
+// the night was built for one application, or took the stages of one (etl/sleep_plan.go). Such a night
 // was stored after the phase "asleep" existed, so its light sleep is a stage.
 func stagesNameSource(metadata json.RawMessage) bool {
 	var md struct {

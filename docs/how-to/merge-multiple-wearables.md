@@ -29,7 +29,8 @@ curl -s "$OHS_URL/v1/users/$OHS_USER/sleep?start=2026-10-01&end=2026-10-08&view=
 Two applications inside one provider are two sources as well. A watch and a sleep application that both
 score a night in Apple Health make two sessions, each with its own stages, and so do two
 applications of Health Connect. The merged view lists one of them, first the one a watch wrote. A time in
-bed the phone wrote counts as the phone's, also when it holds the stages of the watch.
+bed the phone wrote counts as the watch's when it holds the stages of the watch, and as the sleep application's
+when it holds those.
 
 Every record carries `provider`, `source`, `device` and `ingested_at`, so you always know where a
 value came from. Two records of one metric match when they are close in time:

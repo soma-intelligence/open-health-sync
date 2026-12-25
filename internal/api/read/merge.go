@@ -255,9 +255,13 @@ func parentStream(x string) string {
 		x+".metadata->>'sourceName', ''), '')", sourceKeyText(x))
 }
 
-// parentWear puts a watch's record first among the streams of one source.
+// parentWear puts a watch's record first among the streams of one source. For
+// a time in bed that holds the stages of another source (stages_source_name,
+// etl/sleep_plan.go), that source decides: the phone's time in bed with the
+// watch's stages is the watch's night.
 func parentWear(x string) string {
-	return sealedOr(x, "CASE WHEN "+x+".metadata->>'sourceName' ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
+	return sealedOr(x, "CASE WHEN coalesce(nullif("+x+".metadata->>'stages_source_name', ''), "+x+
+		".metadata->>'sourceName') ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
 }
 
 // The source and device columns the merged view ranks streams by are sealed

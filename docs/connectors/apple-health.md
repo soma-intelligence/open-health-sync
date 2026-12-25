@@ -199,18 +199,29 @@ back together, whichever part is processed first:
 - Samples less than an hour apart belong to the same night. A longer gap starts another one,
   so a nap is a session of its own.
 - The stages of two applications are never added together. An application is its `sourceBundleId`, else
-  its `sourceName`, else its `device`.
+  its `sourceName`, else its `device`. An [export](#importing-a-health-app-export) gives no bundle: in one night, a
+  name without one is the application whose bundle has that name, so an export and the SDK store a night
+  once. When two bundles have the name, it stays an application of its own.
 - A night with an in bed sample is that session: `bedtime_start` and `bedtime_end` are the time
   in bed. It takes the stages of one application: the one that wrote the in bed sample when it has
   stages that night, else a watch (a source name that holds "watch"), else the one with the most time
-  asleep. `stages_source` in its metadata says which, and holds for the stages that come later. Each
-  stage goes to the in bed session that contains it, or else to the nearest.
+  asleep. `stages_source` in its metadata says which. The first part processed decides: the choice is made
+  among the stages stored at that moment and holds for the stages that come later, so a time in bed can keep
+  a sleep app's stages when the watch's arrive in a later part. The watch then has a session of its own, and the
+  merged view lists that one.
+- Two in bed samples of one night take the stages of the same application. Each stage goes to the one that
+  contains it, or else to the nearest. When two cover the same hours, one of them holds the stages.
+- An in bed sample can lie outside the sleep, for instance an evening on the sofa. When its times would
+  make the merged view add two applications together, it holds no stage and has no figures, and each
+  application has its own session.
 - Every other application, and every application of a night with no in bed sample, gets one session
   from its first stage to its last, with `"synthesized": true`, `sourceName`, `sourceBundleId` and
   `timezone` in its metadata.
 - A night stored before the stages kept their application stays as it is, with the stages of all of
   them, and its files read again add nothing to it. The [recipe](#rebuild-stored-nights) below
-  rebuilds it. A stage it does not hold goes to a session of its application.
+  rebuilds it. The stages that follow go to it too when one application alone brings them and none overlaps
+  a stage it holds (`stages_added` in its metadata names it), so the night of the upgrade is not cut in
+  two. Otherwise they go to a session of their application.
 - The figures are sums of the stages: `deep_sleep_seconds`, `rem_sleep_seconds`,
   `light_sleep_seconds` (core sleep) and `awake_seconds`. Sleep without a stage (`asleep_unspecified`)
   is the phase `asleep`: it counts in `total_sleep_seconds` and in no stage figure. `total_sleep_seconds`

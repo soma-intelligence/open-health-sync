@@ -464,7 +464,7 @@ func TestTimeInBedKeepsItsSource(t *testing.T) {
 }
 
 // A night stored before the stages kept their source holds those of two applications together. The
-// same stages, read again with their source, add nothing; a stage it does not hold goes to its source.
+// same stages, read again with their source, add nothing.
 func TestNightStoredWithoutSourcesReadAgain(t *testing.T) {
 	type stage struct {
 		value                    int
@@ -499,14 +499,23 @@ func TestNightStoredWithoutSourcesReadAgain(t *testing.T) {
 				assert.Equal(t, len(night), e.count("sleep_phases"))
 			}
 
+			// Of the hours that follow, those of a single source go to the stored night, the others to theirs.
 			late := sourcedSleep(hkREM, "2026-02-03T18:10:00Z", "2026-02-03T19:10:00Z", watchName, watchBundle)
+			other := sourcedSleep(hkCore, "2026-02-03T18:10:00Z", "2026-02-03T18:40:00Z", appName, appBundle)
 			for range 2 {
 				e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", append([]string{late}, after...)...))
 				ns := e.nights()
+				require.Len(t, ns, 1)
+				assertFigures(t, ns[0], *stored[0].total+3600, 3600, 3600, *stored[0].light, 0)
+				assert.Equal(t, []string{watchBundle}, e.sleepMeta("stages_added"))
+			}
+			for range 2 {
+				e.process(e.upload(e.tenant, e.user, applehealth.Slug, "sleep_analysis", append([]string{other, late}, after...)...))
+				ns := e.nights()
 				require.Len(t, ns, 2)
-				assert.Equal(t, stored[0], ns[0])
-				assertFigures(t, ns[1], 3600, 0, 3600, 0, 0)
-				assert.Equal(t, watchName, e.sleepMeta("sourceName")[1])
+				assertFigures(t, ns[1], 1800, 0, 0, 1800, 0)
+				assert.Equal(t, appName, e.sleepMeta("sourceName")[1])
+				assert.Equal(t, len(night)+2, e.count("sleep_phases"))
 			}
 		})
 	}

@@ -651,8 +651,9 @@ func storedRows(ctx context.Context, tx TxLike, sc scope, table, timeCol, timeTy
 
 // rewriteRow writes back the sensitive columns of a stored row Go changed
 // (r holds every sealed column of the table, opened): sealed again with keys,
-// as clear columns without. The row is found by its id. With keys, a row
-// still clear is converted (convertRow): its content_hash is keyed too.
+// as clear columns without. The promoted columns stay as they are. The row is
+// found by its id. With keys, a row still clear is converted (convertRow): its
+// content_hash is keyed too.
 func rewriteRow(ctx context.Context, tx TxLike, sc scope, table string, r Row) error {
 	if sc.uv != nil && r["sealed"] == nil {
 		return convertRow(ctx, tx, sc, table, r, sc.hash(r.text("content_hash")))
@@ -688,8 +689,14 @@ func rewriteRow(ctx context.Context, tx TxLike, sc scope, table string, r Row) e
 			set = append(set, c.Name+" = NULL")
 		}
 	}
+	locate := "id = $3"
+	// With its time, so a hypertable looks into one chunk (see convertRow).
+	if at, ok := r[sealTime[table]].(time.Time); ok {
+		args = append(args, at)
+		locate += fmt.Sprintf(" AND %s = $%d::%s", quoteCols([]string{sealTime[table]}), len(args), timeType(table))
+	}
 	if _, err := tx.Exec(ctx, `UPDATE `+qualified(table)+` SET `+strings.Join(set, ", ")+`
-		WHERE tenant_id = $1 AND user_id = $2 AND id = $3`, args...); err != nil {
+		WHERE tenant_id = $1 AND user_id = $2 AND `+locate, args...); err != nil {
 		return fmt.Errorf("rewrite %s row: %w", table, err)
 	}
 	return nil
@@ -891,14 +898,22 @@ func deriveQuantity(sc scope, get func(string) any) []any {
 }
 
 // parentSource is the stream key of a sleep session or a workout
-// (api/read/merge.go parentStream).
+// (api/read/merge.go parentStream). A source that metadata names by its device
+// alone has none: adding the device would change the keys already stored.
 func parentSource(get func(string) any) string {
 	md := get("metadata")
 	return firstNonEmpty(get("device_id"), metaText(md, "sourceBundleId"), metaText(md, "sourceName"))
 }
 
 func deriveWorkout(sc scope, get func(string) any) []any {
-	return []any{sc.sourceKey(parentSource(get)), namesWatch(metaText(get("metadata"), "sourceName"))}
+	return []any{sc.sourceKey(parentSource(get)), parentWorn(get("metadata"))}
+}
+
+// parentWorn reports whether a sleep session or a workout comes from a watch
+// (api/read/merge.go parentWear). For a session that took the stages of another
+// source, that source decides.
+func parentWorn(md any) bool {
+	return namesWatch(firstNonEmpty(metaText(md, metaStagesSourceName), metaText(md, "sourceName")))
 }
 
 func deriveSleep(sc scope, get func(string) any) []any {
