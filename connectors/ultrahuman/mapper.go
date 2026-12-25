@@ -283,7 +283,8 @@ func (d day) series(t, qt, unit string, o seriesObject, conv func(v float64, uni
 // replaces its figure. Without an offset it is DateOnly: the ETL moves it to
 // the date in the user's zone. With one it is SupersedeMoved: its external id
 // names one figure of one date, and a copy stored before the offset was known
-// has another start.
+// has another start. The ETL lists the types sent as a date: dateOnlySources,
+// internal/etl.
 func (d day) daily(qt, unit string, v float64) model.QuantitySample {
 	s := d.sample(qt, unit, v, d.start, d.end, copyMap(d.base))
 	s.ExternalID = d.date + "_" + qt

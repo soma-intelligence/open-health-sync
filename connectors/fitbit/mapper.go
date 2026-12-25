@@ -256,6 +256,7 @@ func one(s model.QuantitySample) *model.MapResult {
 // has a date and no time or offset, so it spans that date in UTC, claims no
 // time zone and is DateOnly: the ETL moves it to that date in the user's zone.
 // The hash leaves the value out, so a recomputed day replaces the stored figure.
+// The ETL lists the types sent this way: dateOnlySources, internal/etl.
 func dailySample(p point, userID string, date civilDate, qt, unit string, v float64, md map[string]any) (model.QuantitySample, error) {
 	day, err := date.time()
 	if err != nil {

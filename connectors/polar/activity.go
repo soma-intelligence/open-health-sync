@@ -77,6 +77,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 			continue
 		}
 		s := sample(userID, "", fmt.Sprintf("%s_%s", date, m.quantityType), m.quantityType, m.unit, *m.v, start, end, copyMap(md))
+		// The ETL lists the types sent this way: dateOnlySources, internal/etl.
 		s.Replaceable, s.DateOnly, s.SupersedeMoved = true, noZone, !noZone
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,

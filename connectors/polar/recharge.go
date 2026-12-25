@@ -53,6 +53,7 @@ func mapNightlyRecharge(line []byte, userID string) (*model.MapResult, error) {
 			continue
 		}
 		s := sample(userID, "", "nightly_recharge_"+n.Date, m.quantityType, m.unit, *m.v, start, end, copyMap(md))
+		// The ETL lists the types sent this way: dateOnlySources, internal/etl.
 		s.Replaceable, s.DateOnly = true, true
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,
