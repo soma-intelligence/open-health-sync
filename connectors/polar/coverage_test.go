@@ -5,6 +5,7 @@ package polar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -103,12 +104,19 @@ func TestRevoke_Statuses(t *testing.T) {
 	require.Error(t, New(Options{}).Revoke(context.Background(), connector.Tokens{Access: "a"}))
 }
 
+// noServer is a client whose requests all fail in transport. The address of a closed
+// server is not enough: another test process can be given its port meanwhile.
+var noServer = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connection refused")
+})}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestSend_TransportErrorsRetriedThenReported(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	base := srv.URL
-	srv.Close()
 	var waits []time.Duration
-	c := New(Options{APIBase: base, RetryBase: 10 * time.Millisecond,
+	c := New(Options{APIBase: "http://polar.invalid", HTTPClient: noServer, RetryBase: 10 * time.Millisecond,
 		Sleep: func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }})
 	status, err := c.send(context.Background(), http.MethodPost, "tok", "/v3/users", []byte(`{}`))
 	require.ErrorContains(t, err, "polar http")
@@ -122,11 +130,8 @@ func TestSend_TransportErrorsRetriedThenReported(t *testing.T) {
 }
 
 func TestSend_SleepErrorStopsRetries(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	base := srv.URL
-	srv.Close()
 	var calls atomic.Int32
-	c := New(Options{APIBase: base,
+	c := New(Options{APIBase: "http://polar.invalid", HTTPClient: noServer,
 		Sleep: func(context.Context, time.Duration) error { calls.Add(1); return context.DeadlineExceeded }})
 	_, err := c.send(context.Background(), http.MethodDelete, "tok", "/v3/users/1", nil)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
