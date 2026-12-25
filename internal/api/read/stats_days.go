@@ -218,26 +218,29 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 	before := func(a, b *StatsBucket) bool {
 		return cmp.Or(cmp.Compare(sourceRank(order, a.slug), sourceRank(order, b.slug)), cmp.Compare(a.worn, b.worn), cmp.Compare(a.key, b.key)) < 0
 	}
-	add := func(one *StatsBucket) {
-		k := dayUnit{one.Start, firstText(one.Unit)}
-		b := days[k]
-		if b == nil {
-			days[k] = one
-			return
-		}
+	combine := func(b, one *StatsBucket) {
 		b.Count, b.Sum, b.Min, b.Max = b.Count+one.Count, b.Sum+one.Sum, min(b.Min, one.Min), max(b.Max, one.Max)
 		if before(one, b) {
 			b.Provider, b.Source, b.slug, b.worn, b.key = one.Provider, one.Source, one.slug, one.worn, one.key
 		}
 	}
-	// The sweep keeps all records of one source. Compare only day totals
-	// starting together, even when a batch ends between the two devices.
-	type totalKey struct {
-		start                        int64
-		provider, slug, source, unit string
+	add := func(one *StatsBucket) {
+		k := dayUnit{one.Start, firstText(one.Unit)}
+		if b := days[k]; b != nil {
+			combine(b, one)
+		} else {
+			days[k] = one
+		}
 	}
-	totals := map[totalKey]int{}
-	var winners []*StatsBucket
+	// A device never competes with itself. Keep its contributions together
+	// across sweep batches, then compare devices covering the same source day.
+	type totalKey struct {
+		start, end         int64
+		slug, source, unit string
+	}
+	zones := map[string]*time.Location{"": time.UTC}
+	totals := map[totalKey]map[string]*StatsBucket{}
+	var keys []totalKey
 	s := newSweep(p, n, func(samples []Sample) error {
 		for i := range samples {
 			r := &samples[i]
@@ -248,16 +251,20 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 				one.worn = 1
 			}
 			one.key = one.Provider + "|" + one.Source
-			if !deviceDayTotal(r) {
+			next, ok := withingsDayEnd(r, zones)
+			if !ok {
 				add(&one)
 				continue
 			}
-			key := totalKey{r.StartDate.UnixMicro(), one.Provider, one.slug, one.Source, firstText(one.Unit)}
-			if j, ok := totals[key]; !ok {
-				totals[key] = len(winners)
-				winners = append(winners, &one)
-			} else if one.Sum > winners[j].Sum {
-				winners[j] = &one
+			key := totalKey{r.StartDate.UnixMicro(), next.UnixMicro(), one.slug, one.Source, firstText(one.Unit)}
+			if totals[key] == nil {
+				keys = append(keys, key)
+				totals[key] = map[string]*StatsBucket{}
+			}
+			if b := totals[key][*r.Device]; b != nil {
+				combine(b, &one)
+			} else {
+				totals[key][*r.Device] = &one
 			}
 		}
 		return nil
@@ -266,8 +273,14 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 	if err := s.all(ctx, db, tenantID, userID); err != nil {
 		return nil, err
 	}
-	for _, winner := range winners {
-		add(winner)
+	for _, key := range keys {
+		var best string
+		for device, b := range totals[key] {
+			if prev := totals[key][best]; prev == nil || b.Sum > prev.Sum || (b.Sum == prev.Sum && device < best) {
+				best = device
+			}
+		}
+		add(totals[key][best])
 	}
 	all := make([]*StatsBucket, 0, len(days))
 	for _, b := range days {
@@ -296,12 +309,37 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 	return out, nil
 }
 
-// A device day may include a clock change. Withings ends it one second
-// before the next midnight. Shorter samples remain separate contributions.
-func deviceDayTotal(r *Sample) bool {
-	if deref(r.Device) == "" || r.EndDate == nil {
-		return false
+// withingsDayEnd recognizes the day totals of connectors/withings/activity.go.
+// Use the record's zone (UTC if absent), never the requested bucket zone.
+func withingsDayEnd(r *Sample, zones map[string]*time.Location) (time.Time, bool) {
+	if r.Provider != "withings" || deref(r.Device) == "" || r.EndDate == nil {
+		return time.Time{}, false
 	}
-	span := r.EndDate.Sub(r.StartDate)
-	return span >= 23*time.Hour-time.Second && span <= 25*time.Hour
+	switch r.Type {
+	case model.QTStepCount, model.QTDistanceWalkingRunning, model.QTActiveEnergyBurned, model.QTTotalEnergyBurned,
+		model.QTLightActivityTime, model.QTModerateActivityTime, model.QTVigorousActivityTime:
+	default:
+		return time.Time{}, false
+	}
+	var md struct{ Timezone string }
+	if len(r.Metadata) > 0 && json.Unmarshal(r.Metadata, &md) != nil {
+		return time.Time{}, false
+	}
+	loc, ok := zones[md.Timezone]
+	if !ok && md.Timezone != "Local" {
+		loc, _ = time.LoadLocation(md.Timezone)
+		zones[md.Timezone] = loc
+	}
+	if loc == nil {
+		return time.Time{}, false
+	}
+	start := r.StartDate.In(loc)
+	if !start.Equal(floorInterval(start, IntervalDay, loc)) {
+		return time.Time{}, false
+	}
+	if id := deref(r.ExternalID); id != "" && id != start.Format(time.DateOnly)+"_"+r.Type+"_"+*r.Device {
+		return time.Time{}, false
+	}
+	next := start.AddDate(0, 0, 1)
+	return next, r.EndDate.Equal(next) || r.EndDate.Equal(next.Add(-time.Second))
 }

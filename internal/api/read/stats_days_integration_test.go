@@ -298,3 +298,65 @@ func TestStatsDaysOfTwoDevicesOfOneSource(t *testing.T) {
 		}
 	})
 }
+
+func TestStatsDaysIndependentLongRecords(t *testing.T) {
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
+		for i, c := range []struct {
+			name, provider, qt, unit, secondDevice string
+			startHour, firstHours                  int
+		}{
+			{"same device", "withings", model.QTModerateActivityTime, "min", "a", 0, 23},
+			{"same device full spans", "withings", model.QTModerateActivityTime, "min", "a", 0, 24},
+			{"not midnight", "withings", model.QTModerateActivityTime, "min", "b", 8, 24},
+			{"partial day", "withings", model.QTModerateActivityTime, "min", "b", 0, 23},
+			{"unrelated trackers", "apple_health", model.QTModerateActivityTime, "min", "b", 0, 24},
+			{"dietary", "apple_health", "protein", "g", "a", 0, 23},
+			{"insulin", "apple_health", "insulin_delivery", "IU", "b", 0, 24},
+			{"not an activity total", "withings", "water", "mL", "b", 0, 24},
+		} {
+			day := localTime(t, "2026-05-04 00:00").AddDate(0, 0, i)
+			start := day.Add(time.Duration(c.startHour) * time.Hour)
+			var samples []model.QuantitySample
+			for j, device := range []string{"a", c.secondDevice} {
+				hours := []int{c.firstHours, 24}[j]
+				samples = append(samples, model.QuantitySample{
+					Provider: c.provider, SourceName: c.provider, DeviceID: device, QuantityType: c.qt, Unit: c.unit,
+					StartDate: start, EndDate: start.Add(time.Duration(hours) * time.Hour), Value: float64(2 + j*2),
+					Metadata:    map[string]any{"timezone": statsHome},
+					ContentHash: model.ComputeContentHash(map[string]string{"case": c.name, "record": []string{"one", "two"}[j]}),
+				})
+			}
+			write(c.provider, &model.MapResult{QuantitySamples: samples})
+			got, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: c.qt, Interval: IntervalDay, Start: day, End: day.AddDate(0, 0, 1)})
+			require.NoError(t, err, c.name)
+			require.Len(t, got.Buckets, 1, c.name)
+			b := got.Buckets[0]
+			assert.Equal(t, []float64{6, 2, 3, 2, 4}, []float64{b.Sum, float64(b.Count), b.Avg, b.Min, b.Max}, c.name)
+		}
+	})
+}
+
+func TestStatsDaysWithingsTwoHourClockChange(t *testing.T) {
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
+		loc := zone(t, "Antarctica/Troll")
+		for _, date := range []string{"2026-03-29", "2026-10-25"} {
+			start, err := time.ParseInLocation(time.DateOnly, date, loc)
+			require.NoError(t, err)
+			end := start.AddDate(0, 0, 1)
+			for device, value := range map[string]float64{"a": 30, "b": 45} {
+				id := date + "_" + model.QTStepCount + "_" + device
+				write("withings", &model.MapResult{QuantitySamples: []model.QuantitySample{{
+					Provider: "withings", SourceName: "Withings", DeviceID: device, ExternalID: id,
+					QuantityType: model.QTStepCount, Value: value, Unit: "count", StartDate: start, EndDate: end.Add(-time.Second),
+					Metadata: map[string]any{"timezone": loc.String()}, ContentHash: model.ComputeContentHash(map[string]string{"id": id}),
+				}}})
+			}
+			got, err := SampleStats(ctx, f.pool, f.tenant, user, StatsQuery{Type: model.QTStepCount, Interval: IntervalDay,
+				Location: zone(t, "Asia/Tokyo"), Start: start, End: end})
+			require.NoError(t, err)
+			require.Len(t, got.Buckets, 1)
+			assert.Equal(t, 45.0, got.Buckets[0].Sum, date)
+			assert.EqualValues(t, 1, got.Buckets[0].Count, date)
+		}
+	})
+}
