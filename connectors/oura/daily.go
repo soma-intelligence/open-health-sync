@@ -164,10 +164,12 @@ func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 
 // dayResult wraps the samples of a daily document. Without a timestamp the
 // document has a day and no zone: the samples span the day in UTC and are
-// DateOnly, so the ETL moves them to that day in the user's zone.
+// DateOnly, so the ETL moves them to that day in the user's zone. With one they
+// are SupersedeMoved: their external id names one figure of one day, and a copy
+// stored before the timestamp was known has another start.
 func dayResult(timestamp string, samples ...model.QuantitySample) *model.MapResult {
 	for i := range samples {
-		samples[i].DateOnly = timestamp == ""
+		samples[i].DateOnly, samples[i].SupersedeMoved = timestamp == "", timestamp != ""
 	}
 	return &model.MapResult{QuantitySamples: samples}
 }

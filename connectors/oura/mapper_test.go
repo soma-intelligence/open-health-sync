@@ -119,7 +119,7 @@ func TestMapDailyActivity(t *testing.T) {
 	assert.Equal(t, 2500.0, s.Metadata["total_calories"])
 	assert.Equal(t, "2026-03-01_step_count", s.ExternalID)
 	assert.True(t, s.Replaceable)
-	assert.False(t, s.SupersedeMoved, "keyed by the day, not by one record's start")
+	assert.True(t, s.SupersedeMoved, "it replaces the copy of the day sent without a timestamp")
 	assert.False(t, s.DateOnly, "the document has an offset")
 	assert.True(t, s.IsPrimarySource)
 }
@@ -604,11 +604,13 @@ func TestMapDaily_WithoutTimestampIsADate(t *testing.T) {
 			require.NotEmpty(t, res.QuantitySamples, dt)
 			for _, s := range res.QuantitySamples {
 				assert.True(t, s.DateOnly, "%s %s", dt, s.QuantityType)
+				assert.False(t, s.SupersedeMoved, "%s %s", dt, s.QuantityType)
 				assert.NotContains(t, s.Metadata, "timezone")
 			}
 		}
 		for _, s := range mustMap(t, dt, fixture(t, dt, 0)).QuantitySamples {
 			assert.False(t, s.DateOnly, "%s %s has an offset", dt, s.QuantityType)
+			assert.True(t, s.SupersedeMoved, "%s %s has an offset", dt, s.QuantityType)
 		}
 	}
 }
