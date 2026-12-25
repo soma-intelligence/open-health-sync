@@ -50,7 +50,7 @@ Metadata = Dict[str, Any]
 #   derived (bool): True when the server added the day up from samples.
 #   basal_kcal (float)
 #   distance_cycling_m (float)
-#   totals (Dict[str, DayTotal]): What each total of a derived day is made of, by quantity type.
+#   totals (Dict[str, DayTotal]): What each total of a derived day is made of, by quantity type. A total added up from the interval records of a source has the name of the total (`step_count`).
 DailyMetadata = Dict[str, Any]
 
 # Orders of source slugs, best first, keyed by metric, group or `*`.

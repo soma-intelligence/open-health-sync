@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"iter"
 	"slices"
 	"sort"
 	"time"
@@ -24,6 +25,11 @@ import (
 // the total of the day beside it, when it meets a record dated there. The read
 // of a day finds those neighbours (dayTotals.near), so the figures do not
 // depend on the order the sources arrive in.
+//
+// The records a provider sends by the interval (intradayOf) can be one a minute, and
+// most providers that send them send the total of the day too. So they are first read
+// without opening them, for their times alone: which days have some, and which days
+// beside them they can change. Only the days without a total are then read again.
 
 const (
 	// derivedReadDays bounds the days of one statement, and so the records held
@@ -56,7 +62,7 @@ type dayRun struct {
 	zone        *time.Location
 }
 
-// dayRead asks for the additive records of a run that start in [from, until).
+// dayRead asks for the records of a run that start in [from, until).
 // A record of the zone named zone is left out unless it touches [lo, hi]; nil
 // leaves none out.
 type dayRead struct {
@@ -102,8 +108,9 @@ type dayRows struct {
 }
 
 // derivedSamples selects, for each read in $3 to $9 (run, provider, zone, lo,
-// hi, from, until: see dayRead), the additive samples ($10) of that provider,
-// with the position of the run. The values may be sealed, so SQL only selects
+// hi, from, until: see dayRead), the samples of the types $10 of that provider,
+// with the position of the run. Those of the types $13 come without their sealed value
+// ("unread"). The values may be sealed, so SQL only selects
 // and Go merges. A zone is compared by name, since a stored name that is no zone
 // would fail the statement. $11 and $12 bound every read, so chunks outside them
 // are excluded when it is planned. OFFSET 0 keeps one index range per read, as
@@ -112,7 +119,8 @@ const derivedSamples = `SELECT d.i, q.*
 	FROM unnest($3::int[], $4::text[], $5::text[], $6::timestamptz[], $7::timestamptz[], $8::timestamptz[], $9::timestamptz[])
 	  AS d(i, provider, zone, lo, hi, since, until)
 	CROSS JOIN LATERAL (
-		SELECT q.quantity_type, q.content_hash, q.start_date, q.end_date, q.tz, q.provider, q.source_slug, q.sealed, q.value,
+		SELECT q.quantity_type, q.content_hash, q.start_date, q.end_date, q.tz, q.provider, q.source_slug, q.value,
+			q.quantity_type = ANY($13) AS unread, CASE WHEN q.quantity_type <> ALL($13) THEN q.sealed END AS sealed,
 			q.source_bundle_id, q.source_name, q.device_id, q.product_type, q.device_model, q.was_user_entered, q.metadata
 		FROM ohs_data.quantity_samples q
 		WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = ANY($10) AND q.provider = d.provider
@@ -122,34 +130,67 @@ const derivedSamples = `SELECT d.i, q.*
 		    OR q.start_date <= d.hi AND greatest(q.end_date, q.start_date) >= d.lo)
 		OFFSET 0) q`
 
-// derivedTotals merges the additive records of days (the zone expected for each
-// is only a hint for the read) and finds the days beside them that these records
-// change. A day in own has a summary from its provider: it gets no total, but
-// its records can hide one of the day before.
+// derivedTotals merges the records of days (the zone expected for each is only a
+// hint for the read) and finds the days beside them that these records change. A day
+// in own has a summary from its provider: it gets no total, but its records can hide
+// one of the day before.
 func derivedTotals(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*time.Location, own map[dayKey]bool, pol fusion.Policy) (dayTotals, error) {
 	out := dayTotals{of: map[dayKey]map[string]DayTotal{}, zone: map[dayKey]*time.Location{}, near: map[dayKey]*time.Location{}}
-	runs := dayRuns(sc, days)
-	for len(runs) > 0 {
-		n, size := 0, 0
-		for n < len(runs) && (n == 0 || size+runs[n].days() <= derivedReadDays) {
-			size += runs[n].days()
-			n++
-		}
-		rows, err := readRuns(ctx, tx, sc, runs[:n])
+	for runs := range runBatches(dayRuns(sc, days)) {
+		rows, err := readRuns(ctx, tx, sc, runs, dayTypes, intradayTypes)
 		if err != nil {
 			return out, err
 		}
-		for i, run := range runs[:n] {
+		without := map[string]map[dayKey]*time.Location{} // by additive type, the days to add up from their intervals
+		for i, run := range runs {
 			for qt, recs := range rows.runs[i] {
-				rows.merge(run, qt, recs, days, own, pol.Order(qt), &out)
+				rows.neighbours(run, recs, days, slices.Contains(intradayTypes, qt), &out)
+			}
+			for _, qt := range additiveTypes {
+				dated := rows.merge(run, qt, rows.runs[i][qt], own, pol.Order(qt), &out)
+				for _, r := range rows.runs[i][intradayOf[qt]] {
+					if k := run.key(r.day); run.has(r.day) && !own[k] && !dated[r.day] {
+						if without[qt] == nil {
+							without[qt] = map[dayKey]*time.Location{}
+						}
+						without[qt][k] = days[k]
+					}
+				}
 			}
 		}
-		runs = runs[n:]
+		for _, qt := range additiveTypes {
+			for runs := range runBatches(dayRuns(sc, without[qt])) {
+				rows, err := readRuns(ctx, tx, sc, runs, []string{intradayOf[qt]}, nil)
+				if err != nil {
+					return out, err
+				}
+				for i, run := range runs {
+					rows.merge(run, qt, rows.runs[i][intradayOf[qt]], nil, pol.Order(qt), &out)
+				}
+			}
+		}
 	}
 	for k, totals := range out.of {
 		out.zone[k] = firstZone(totals)
 	}
 	return out, nil
+}
+
+// runBatches cuts runs into those of one statement: derivedReadDays days at most.
+func runBatches(runs []dayRun) iter.Seq[[]dayRun] {
+	return func(yield func([]dayRun) bool) {
+		for len(runs) > 0 {
+			n, size := 0, 0
+			for n < len(runs) && (n == 0 || size+runs[n].days() <= derivedReadDays) {
+				size += runs[n].days()
+				n++
+			}
+			if !yield(runs[:n]) {
+				return
+			}
+			runs = runs[n:]
+		}
+	}
 }
 
 // dayRuns cuts days into runs of at most derivedReadDays days.
@@ -177,6 +218,10 @@ func (r dayRun) days() int { return int(r.last.Sub(r.first)/(24*time.Hour)) + 1 
 // has reports whether a record is dated in the run.
 func (r dayRun) has(day int64) bool { return day >= epochDay(r.first) && day <= epochDay(r.last) }
 
+func (r dayRun) key(day int64) dayKey {
+	return dayKey{provider: r.provider, day: time.Unix(day*86400, 0).UTC()}
+}
+
 // localStart is where the day starts in the run's zone, give or take an hour.
 func (r dayRun) localStart(day time.Time) time.Time {
 	return time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, r.zone)
@@ -195,18 +240,19 @@ func (r dayRun) read(i int) dayRead {
 		from: r.first.Add(-zoneAhead - dayMaxSpan), until: next.Add(zoneBehind + derivedMargin + time.Microsecond)}
 }
 
-// readRuns reads the records of runs in one statement, and in a second one what
+// readRuns reads the records of types of runs, those of unread without opening them
+// (they have times and a zone, no value and no source), in one statement, and in a second one what
 // the first left out: everything near a run that has a record of another zone
 // outside the days of its own, and what starts after a run while its last
 // records still last.
-func readRuns(ctx context.Context, tx TxLike, sc scope, runs []dayRun) (*dayRows, error) {
+func readRuns(ctx context.Context, tx TxLike, sc scope, runs []dayRun, types, unread []string) (*dayRows, error) {
 	rows := &dayRows{runs: make([]map[string][]dayRow, len(runs)), sourceN: map[DaySource]int32{}, zoneN: map[string]int32{}}
 	reads := make([]dayRead, len(runs))
 	for i, run := range runs {
 		rows.runs[i] = map[string][]dayRow{}
 		reads[i] = run.read(i)
 	}
-	if err := rows.load(ctx, tx, sc, reads); err != nil {
+	if err := rows.load(ctx, tx, sc, reads, types, unread); err != nil {
 		return nil, err
 	}
 	var more []dayRead
@@ -233,11 +279,11 @@ func readRuns(ctx context.Context, tx TxLike, sc scope, runs []dayRun) (*dayRows
 				from: time.UnixMicro(hi + 1), until: time.UnixMicro(reach + 1)})
 		}
 	}
-	return rows, rows.load(ctx, tx, sc, more)
+	return rows, rows.load(ctx, tx, sc, more, types, unread)
 }
 
 // load runs derivedSamples for reads and adds the records to their runs.
-func (d *dayRows) load(ctx context.Context, tx TxLike, sc scope, reads []dayRead) error {
+func (d *dayRows) load(ctx context.Context, tx TxLike, sc scope, reads []dayRead, types, unread []string) error {
 	if len(reads) == 0 {
 		return nil
 	}
@@ -252,19 +298,23 @@ func (d *dayRows) load(ctx context.Context, tx TxLike, sc scope, reads []dayRead
 		all.extend(r.until)
 	}
 	for r, err := range openRows(ctx, tx, sc.uv, tQuantity, derivedSamples,
-		[]any{sc.tenant, sc.user, idx, providers, zones, los, his, froms, untils, additiveTypes, all.lo, all.hi}) {
+		[]any{sc.tenant, sc.user, idx, providers, zones, los, his, froms, untils, types, all.lo, all.hi, append([]string{}, unread...)}) {
 		if err != nil {
 			return fmt.Errorf("read daily samples: %w", err)
 		}
+		unread, _ := r["unread"].(bool)
 		v, ok := r.float("value")
-		if !ok {
+		if !ok && !unread {
 			continue
 		}
 		start, _ := r["start_date"].(time.Time)
 		end, _ := r["end_date"].(time.Time)
 		zone := d.zone(r.text("tz"))
 		rec := dayRow{start: start.UnixMicro(), end: start.UnixMicro(), value: v, typed: -1,
-			day: epochDay(dateOnly(start.In(d.zones[zone]))), source: d.source(r), zone: zone}
+			day: epochDay(dateOnly(start.In(d.zones[zone]))), zone: zone}
+		if !unread {
+			rec.source = d.source(r)
+		}
 		if end.After(start) {
 			rec.end = end.UnixMicro()
 		}
@@ -337,17 +387,21 @@ func (s daySpans) any(start, end int64, match func(dayRow) bool) bool {
 	return false
 }
 
-// merge merges the records of one quantity type of a run into out.
-func (d *dayRows) merge(run dayRun, qt string, recs []dayRow, days map[dayKey]*time.Location, own map[dayKey]bool, order []string, out *dayTotals) {
+// byStart sorts the records of one quantity type of a run by start, then end.
+func byStart(recs []dayRow) {
 	slices.SortFunc(recs, func(a, b dayRow) int {
 		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end))
 	})
-	key := func(day int64) dayKey { return dayKey{provider: run.provider, day: time.Unix(day*86400, 0).UTC()} }
-	dated := map[int64][]dayRow{}
+}
+
+// neighbours adds to out.near the days that are not in days and have a record one
+// dated in the run can hide. Two records that were not opened (unread) can be of one
+// source: the day is then derived for nothing.
+func (d *dayRows) neighbours(run dayRun, recs []dayRow, days map[dayKey]*time.Location, unread bool, out *dayTotals) {
+	byStart(recs)
 	var inside, outside []dayRow
 	for _, r := range recs {
 		if run.has(r.day) {
-			dated[r.day] = append(dated[r.day], r)
 			inside = append(inside, r)
 		} else {
 			outside = append(outside, r)
@@ -355,19 +409,31 @@ func (d *dayRows) merge(run dayRun, qt string, recs []dayRow, days map[dayKey]*t
 	}
 	all := newDaySpans(inside)
 	for _, r := range outside {
-		k := key(r.day)
+		k := run.key(r.day)
 		if _, asked := days[k]; asked {
 			continue
 		}
 		if _, found := out.near[k]; !found && all.any(r.start, r.capped(), func(b dayRow) bool {
-			return d.keys[b.source] != d.keys[r.source] && r.hiddenIn(b)
+			return (unread || d.keys[b.source] != d.keys[r.source]) && r.hiddenIn(b)
 		}) {
 			out.near[k] = d.zones[r.zone]
 		}
 	}
+}
+
+// merge merges the records of one quantity type of a run into the total qt of each
+// day, but those of own, and returns the days that have a record.
+func (d *dayRows) merge(run dayRun, qt string, recs []dayRow, own map[dayKey]bool, order []string, out *dayTotals) map[int64]bool {
+	byStart(recs)
+	dated, has := map[int64][]dayRow{}, map[int64]bool{}
+	for _, r := range recs {
+		if run.has(r.day) {
+			dated[r.day], has[r.day] = append(dated[r.day], r), true
+		}
+	}
 	var buf []dayRecord
 	for day, on := range dated {
-		k := key(day)
+		k := run.key(day)
 		if own[k] {
 			continue
 		}
@@ -395,6 +461,7 @@ func (d *dayRows) merge(run dayRun, qt string, recs []dayRow, days map[dayKey]*t
 		}
 		out.of[k][qt] = total
 	}
+	return has
 }
 
 func (d *dayRows) record(r dayRow) dayRecord {

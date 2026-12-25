@@ -78,8 +78,9 @@ func perDayDerive(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*tim
 }
 
 // naiveTotals merges each additive type of one provider and day by comparing
-// every record around it with every other. It knows nothing of typed records,
-// and takes a source to have one name.
+// every record around it with every other. A type without a record dated on the day
+// takes the total of its intervals. It knows nothing of typed records, and takes a
+// source to have one name.
 func naiveTotals(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string]DayTotal, *time.Location, error) {
 	orders, err := fusion.LoadPriorities(ctx, tx, sc.tenant, sc.user)
 	if err != nil {
@@ -90,7 +91,7 @@ func naiveTotals(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string
 		SELECT * FROM ohs_data.quantity_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND quantity_type = ANY($4)
 		  AND start_date >= $5 AND start_date < $6`,
-		[]any{sc.tenant, sc.user, k.provider, additiveTypes, k.day.AddDate(0, 0, -3), k.day.AddDate(0, 0, 4)}) {
+		[]any{sc.tenant, sc.user, k.provider, dayTypes, k.day.AddDate(0, 0, -3), k.day.AddDate(0, 0, 4)}) {
 		if err != nil {
 			return nil, nil, err
 		}
@@ -107,8 +108,12 @@ func naiveTotals(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string
 	}
 	totals := map[string]DayTotal{}
 	var first dayRecord
-	for qt, recs := range byType {
-		on := func(r dayRecord) bool { return dateOnly(r.start.In(r.zone)).Equal(k.day) }
+	on := func(r dayRecord) bool { return dateOnly(r.start.In(r.zone)).Equal(k.day) }
+	for _, qt := range additiveTypes {
+		recs := byType[qt]
+		if !slices.ContainsFunc(recs, on) {
+			recs = byType[intradayOf[qt]]
+		}
 		order := fusion.NewPolicy(orders, nil).Order(qt)
 		// better ranks source a before source b on the day.
 		better := func(a, b DaySource) bool {

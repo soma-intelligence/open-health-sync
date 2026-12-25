@@ -325,7 +325,9 @@ func TestDerivedDaysDoNotDependOnArrival(t *testing.T) {
 		sources := []string{"Apple Watch", "iPhone", "Scale"}
 		zones := []string{"Europe/Paris", "Europe/Paris", "Europe/Paris", "Asia/Tokyo", "America/Los_Angeles", ""}
 		minutes := []int{0, 5, 30, 90, 90, 600, 1440}
-		types := []string{model.QTStepCount, model.QTStepCount, model.QTActiveEnergyBurned}
+		// Few totals of steps, so that days with one and days on their intervals sit side by side.
+		types := []string{model.QTActiveEnergyBurned, model.QTActiveEnergyBurned, model.QTStepCountIntraday, model.QTStepCountIntraday,
+			model.QTStepCountIntraday, model.QTStepCountIntraday, model.QTStepCount}
 		all := map[dayKey]*time.Location{}
 		for d := -3; d < 11; d++ {
 			all[dayKey{provider: "dev", day: first.AddDate(0, 0, d)}] = time.UTC

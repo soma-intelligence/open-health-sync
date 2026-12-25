@@ -265,7 +265,8 @@ Notes on the mapping:
   claims no zone.
 - **No daily totals.** Steps, distance, floors and active energy are stored per minute under
   the `*_intraday` names (and `flights_climbed`); daily roll-ups and daily summaries are not
-  pulled.
+  pulled. The server adds the minutes up: `/daily` has the steps, distance, floors and active
+  energy of each local day.
 - **Sleep stages.** `AWAKE`, `LIGHT`, `DEEP`, `REM` map to the canonical stages. Classic sleep
   (older devices, naps) reports `ASLEEP` (stored as the phase `asleep`, in the total and in no stage) and `RESTLESS` (stored as awake, its
   minutes in metadata as `minutes_restless`); the session keeps `sleep_type`.

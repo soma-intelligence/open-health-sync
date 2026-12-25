@@ -8265,7 +8265,9 @@ components:
         distance_cycling_m: { type: number }
         totals:
           type: object
-          description: What each total of a derived day is made of, by quantity type.
+          description: |
+            What each total of a derived day is made of, by quantity type. A total added up from
+            the interval records of a source has the name of the total (`step_count`).
           additionalProperties: { $ref: "#/components/schemas/DayTotal" }
       additionalProperties: true
 

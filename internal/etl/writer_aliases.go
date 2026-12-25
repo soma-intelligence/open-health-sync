@@ -230,7 +230,7 @@ func applyAliasDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.
 			if table == tQuantity && r.QuantityType != nil {
 				sc.hours.add(*r.QuantityType, r.StartDate)
 			}
-			if r.QuantityType != nil && isAdditive(*r.QuantityType) {
+			if r.QuantityType != nil && feedsDay(*r.QuantityType) {
 				goneDays(days, provider, r.StartDate, r.EndDate, r.Timezone)
 			}
 		}

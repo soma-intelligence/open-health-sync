@@ -104,7 +104,7 @@ func TestRangeReadsDoNotNeedPlannerStatistics(t *testing.T) {
 	end := first.AddDate(0, 0, days)
 
 	assert.Zero(t, e.joinWaste(hourSamples, e.tenant, e.user, types, buckets, first, end), "the samples of the hours")
-	assert.Zero(t, e.joinWaste(derivedSamples, e.tenant, e.user, idx, providers, zones, lo, hi, lo, hi, []string{"step_count"}, first, end),
+	assert.Zero(t, e.joinWaste(derivedSamples, e.tenant, e.user, idx, providers, zones, lo, hi, lo, hi, []string{"step_count"}, first, end, []string{}),
 		"the samples of the days")
 
 	// The buckets of the hours: none is stale, and each finds its group

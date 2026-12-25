@@ -218,7 +218,7 @@ func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear 
 	for i, s := range gone {
 		summaryDays[i] = s.SummaryDate
 		sc.hours.add(s.QuantityType, s.StartDate)
-		if isAdditive(s.QuantityType) {
+		if feedsDay(s.QuantityType) {
 			goneDays(days, k.provider, s.StartDate, s.EndDate, s.Timezone)
 		}
 	}

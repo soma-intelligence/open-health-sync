@@ -538,6 +538,11 @@ total is made of, by quantity type:
 | `measured` | the total without what a person typed by hand. Left out when nothing typed bears on the day |
 | `unknown` | true when a counted record does not say whether it was typed |
 
+Some sources send steps, active energy and walking distance by the interval (`step_count_intraday`,
+`active_energy_burned_intraday`, `distance_walking_running_intraday`). A day for which a provider sent no
+total of the type is the sum of its interval records, under the name of the total (`step_count`) in `totals`.
+The two are never added.
+
 The order of sources is applied when the row is written. A new order writes the user's days again, in the
 background, and sends no webhook for them.
 

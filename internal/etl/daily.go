@@ -5,7 +5,9 @@ package etl
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,7 +28,9 @@ import (
 // source by source as /samples merges them (daymerge.go), and the totals are
 // upserted as one derived row (latest wins), computed again from the stored
 // samples so a later upload for the same day corrects them. The row says which
-// sources are behind each total, in metadata.totals.
+// sources are behind each total, in metadata.totals. Some providers send steps,
+// energy and distance by the interval, under types of their own: a day without any
+// record of the daily type takes the total of those (intradayOf).
 //
 // The local day comes from the sample's "timezone" metadata (an IANA name,
 // the key connectors set), then from the user's time zone (end_users.timezone,
@@ -58,14 +62,24 @@ var additiveTypes = []string{
 	model.QTFlightsClimbed,
 }
 
-func isAdditive(qt string) bool {
-	for _, a := range additiveTypes {
-		if a == qt {
-			return true
-		}
-	}
-	return false
+// intradayOf names, for an additive type, the type a provider sends the same figure
+// under by the interval. The two are never added: a day of a provider without any
+// record of the first is the sum of the second (derivedTotals).
+var intradayOf = map[string]string{
+	model.QTStepCount:              model.QTStepCountIntraday,
+	model.QTActiveEnergyBurned:     model.QTActiveEnergyIntraday,
+	model.QTDistanceWalkingRunning: model.QTDistanceWalkRunIntday,
 }
+
+// intradayTypes are the types of intradayOf, dayTypes every type a daily total is
+// made of.
+var (
+	intradayTypes = slices.Sorted(maps.Values(intradayOf))
+	dayTypes      = slices.Concat(additiveTypes, intradayTypes)
+)
+
+// feedsDay reports whether the records of a type count in the total of a day.
+func feedsDay(qt string) bool { return slices.Contains(dayTypes, qt) }
 
 // zoneCache holds the zones loadZone has loaded, by name. LoadLocation reads
 // and parses tzdata on every call and nearly every sample of a batch names the
@@ -162,7 +176,7 @@ type dayKey struct {
 func touchedDays(sc scope, acc *model.MapResult) map[dayKey]*time.Location {
 	days := map[dayKey]*time.Location{}
 	for _, s := range acc.QuantitySamples {
-		if isAdditive(s.QuantityType) {
+		if feedsDay(s.QuantityType) {
 			addDaySpan(days, sc.providerOr(s.Provider), s.StartDate, s.EndDate, sc.location(s.Metadata), 0)
 		}
 	}

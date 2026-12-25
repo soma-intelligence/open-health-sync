@@ -1319,7 +1319,10 @@ export interface DailyMetadata {
   derived?: boolean;
   basal_kcal?: number;
   distance_cycling_m?: number;
-  /** What each total of a derived day is made of, by quantity type. */
+  /**
+   * What each total of a derived day is made of, by quantity type. A total added up from
+   * the interval records of a source has the name of the total (`step_count`).
+   */
   totals?: Record<string, DayTotal>;
   [member: string]: unknown;
 }

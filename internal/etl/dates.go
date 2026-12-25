@@ -181,7 +181,7 @@ func zoneMetadata(tz *string) map[string]any {
 // for an additive type so are the days it counted in (goneDays).
 func (s scope) removed(provider, quantityType string, start time.Time, end *time.Time, tz *string) {
 	s.hours.add(quantityType, start)
-	if s.stale != nil && isAdditive(quantityType) {
+	if s.stale != nil && feedsDay(quantityType) {
 		goneDays(s.stale, provider, start, end, tz)
 	}
 }

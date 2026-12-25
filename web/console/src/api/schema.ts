@@ -5942,7 +5942,9 @@ export interface components {
             derived?: boolean;
             basal_kcal?: number;
             distance_cycling_m?: number;
-            /** @description What each total of a derived day is made of, by quantity type. */
+            /** @description What each total of a derived day is made of, by quantity type. A total added up from
+             *     the interval records of a source has the name of the total (`step_count`).
+             *      */
             totals?: {
                 [key: string]: components["schemas"]["DayTotal"];
             };

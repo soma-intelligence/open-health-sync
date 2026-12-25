@@ -30,7 +30,7 @@ import (
 // (Restater.Share).
 
 // restateRules is the version of the rules the pass applies. A release that adds or changes a step raises it.
-const restateRules = 2
+const restateRules = 3
 
 // restateLock is the advisory lock of the process that makes the pass. Losing it
 // (its connection dropped) is harmless: see restateStore.
@@ -713,7 +713,7 @@ func prefixed(columns string) string {
 
 // --- days ---
 
-// daysDense is how many additive samples of one provider a transaction reads at
+// daysDense is how many samples of the daily totals of one provider a transaction reads at
 // most, unless one day has more: a month with more is done day by day.
 var daysDense = 100_000
 
@@ -798,7 +798,7 @@ func nextDaysPart(ctx context.Context, tx pgx.Tx, sc scope, after string) (provi
 		if !month.IsZero() {
 			from, to = month, month.AddDate(0, 1, 0)
 			var next *string
-			if err := tx.QueryRow(ctx, daysProviders, sc.tenant, sc.user, from, additiveTypes, provider, to).Scan(&next); err != nil {
+			if err := tx.QueryRow(ctx, daysProviders, sc.tenant, sc.user, from, dayTypes, provider, to).Scan(&next); err != nil {
 				return fail(err)
 			}
 			if next != nil {
@@ -808,7 +808,7 @@ func nextDaysPart(ctx context.Context, tx pgx.Tx, sc scope, after string) (provi
 			month = to
 		}
 		var day *time.Time
-		if err := tx.QueryRow(ctx, daysNext, sc.tenant, sc.user, month, additiveTypes).Scan(&day); err != nil {
+		if err := tx.QueryRow(ctx, daysNext, sc.tenant, sc.user, month, dayTypes).Scan(&day); err != nil {
 			return fail(err)
 		}
 		if day == nil {
@@ -818,7 +818,7 @@ func nextDaysPart(ctx context.Context, tx pgx.Tx, sc scope, after string) (provi
 	}
 	to = month.AddDate(0, 1, 0)
 	var many bool
-	if err := tx.QueryRow(ctx, daysMany, sc.tenant, sc.user, from, additiveTypes, provider, to, daysDense).Scan(&many); err != nil {
+	if err := tx.QueryRow(ctx, daysMany, sc.tenant, sc.user, from, dayTypes, provider, to, daysDense).Scan(&many); err != nil {
 		return fail(err)
 	}
 	if many {

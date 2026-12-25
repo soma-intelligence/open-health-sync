@@ -62,6 +62,9 @@ release may change the API, the configuration or the database schema.
 - A quantity record that its source sends again with another end, such as a walk Health Connect extends, now
   takes the new end. It kept the first one. Records stored before are corrected when their source sends them
   again, or when their raw files are read again.
+- `/daily` had no steps, distance or active energy for a Fitbit user, because Fitbit sends them by the
+  interval. A day without a total is now the sum of its interval records. A background pass fills the stored
+  days.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.
 - Disconnecting or erasing a user no longer cuts another user linked to the same provider account.

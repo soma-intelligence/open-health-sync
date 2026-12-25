@@ -545,7 +545,7 @@ func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.Quan
 	var starts []time.Time
 	var wd window
 	for i, s := range samples {
-		if s.Replaceable && isAdditive(s.QuantityType) {
+		if s.Replaceable && feedsDay(s.QuantityType) {
 			idx, types, hashes, starts = append(idx, int32(i)), append(types, s.QuantityType), append(hashes, s.ContentHash), append(starts, s.StartDate)
 			wd.extend(s.StartDate)
 		}
