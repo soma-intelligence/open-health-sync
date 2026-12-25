@@ -64,8 +64,13 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
    user's time zone, else it is the UTC day. A figure the provider sends with a date and no time
    zone (`DateOnly`) is moved to that date in the user's zone, from local midnight. The day sent
    again once the zone is known, or after it changed, replaces the stored copy, unless that copy
-   came from a newer file. Where several sources report the same day, the largest per-source sum wins, so a
-   phone and a watch are not added together. Sleep stages that come without a session (Apple
+   came from a newer file. Several sources of one provider are merged record
+   by record, by the rule of the merged view and the user's order of sources: the watch, then the
+   phone where the watch has nothing. Two devices of one source that both count the day give the
+   larger total, not their sum. Each record counts in its own local day; one that runs past
+   midnight also hides those it overlaps on the other side, so a write derives the day beside it
+   again when that changes. `metadata.totals` of a derived day holds, by quantity type, the total,
+   how many records it counts and each source with its share. Sleep stages that come without a session (Apple
    Health) are grouped by the application that wrote them, then by night: a time in bed takes the
    stages of one application, every other one gets a session of its own, and two applications
    never share a session ([rules](connectors/apple-health.md#sleep)). The merged view lists a session
@@ -83,9 +88,10 @@ month of a user (one day when the month is dense), under the locks the writer ta
 stores how far it got (`ohs_sync.restates`) with its changes, so a pass that is cut goes on from
 there and an upload can come at any moment. A user gets a pass when the rules of the binary are
 newer than those applied last, when the order of sources is set, when a first time zone is set or
-learnt, and when an operator runs `ohs admin restate --all`. Its one step today corrects the clear
-mark that says a Health Connect record comes from a device worn on the body, and the sealed hourly
-statistics of those hours. The code is `internal/etl/restate.go`.
+learnt, and when an operator runs `ohs admin restate --all`. It has two steps. `worn` corrects the
+clear mark that says a Health Connect record comes from a device worn on the body, and the sealed hourly
+statistics of those hours. `days` derives the daily summaries again, one provider and month at a time, and
+writes only those that change; it sends no webhook. The code is `internal/etl/restate.go`.
 
 ## Storage
 

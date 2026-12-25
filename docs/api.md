@@ -195,8 +195,8 @@ Sleep, Suunto): the daily totals take the sample's zone, then the user's, then U
   zone of its latest record becomes the user's (`learnt`), and later uploads keep it current. A
   backfill of older records does not move it, and an `explicit` zone is never replaced.
 - It applies to what is written from then on. A stored sample keeps the day it was attributed
-  to (its zone is stored with it), and the daily summaries already derived are not recomputed:
-  after a change, the days written before still follow the zone they were written in.
+  to (its zone is stored with it), so after a change the days written before still follow the
+  zone they were written in.
 - The `tz` parameter of `samples/stats` does not default to it: without `tz` the intervals are
   UTC days, as before.
 
@@ -467,7 +467,8 @@ vendor that produced it, when known), `device` and `ingested_at`. The quantity n
 units are listed in [data-model.md](data-model.md). The ETL derives step, energy and distance
 totals per provider and local day from samples when a provider sends no daily summary of its
 own. The local day is the day in the sample's own time zone, else in the [user's](#users), else
-in UTC. `rr-intervals` serves the beat-to-beat intervals of heartbeat series and `hrv` the HRV
+in UTC. Several sources of one provider are merged record by record, as below, and never added:
+the watch, then the phone where the watch has nothing. `rr-intervals` serves the beat-to-beat intervals of heartbeat series and `hrv` the HRV
 derived from each series; the rules are in [hrv.md](hrv.md).
 
 ### Several sources of one metric: the merged view
@@ -524,6 +525,21 @@ ranked source that has it, and `sources` names that source per figure:
 
 `id`, the provenance and `metadata` are those of the day's best ranked row. With `view=all`,
 `daily` holds one row per provider and day.
+
+A row the server added up itself has `derived: true` in `metadata`, and `totals` there says what each
+total is made of, by quantity type:
+
+| Field | What |
+|---|---|
+| `value` | the total, in the unit of the type |
+| `records` | how many records it counts |
+| `min`, `max` | the smallest and the largest of them |
+| `sources` | each source with `source`, `source_name`, `source_bundle_id`, `device_id`, `product_type`, `device_type`, `worn` and `share`, its part of the total from 0 to 1, the largest first. What a source did not send is left out |
+| `measured` | the total without what a person typed by hand. Left out when nothing typed bears on the day |
+| `unknown` | true when a counted record does not say whether it was typed |
+
+The order of sources is applied when the row is written. A new order writes the user's days again, in the
+background, and sends no webhook for them.
 
 `menstrual-cycles` is derived at read time from the `menstrual_flow` category samples of every
 provider: each cycle's start day, its period's flow days (the heaviest flow of each local day,

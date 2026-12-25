@@ -48,7 +48,8 @@ rest, and they do not carry its category.
 
    The samples cover the provider's local day, are keyed by the day (and the Withings device),
    and are replaceable like the other daily totals of these documents: a day re-sent with new
-   minutes replaces the stored value. A zero is stored as zero; a figure the provider leaves
+   minutes replaces the stored value. Two Withings devices of one person each send a total for the
+   same day: the daily summary takes one, the larger, and never their sum. A zero is stored as zero; a figure the provider leaves
    out gives no sample. The metadata copies stay, so nothing a client reads today changes.
 3. Reads need nothing new: `/samples?type=moderate_activity_time`, `/samples/stats` (weekly
    totals are a sum of daily ones), CSV and Parquet exports, the archive, the MCP tools.

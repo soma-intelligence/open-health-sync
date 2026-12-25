@@ -82,8 +82,10 @@ name ranks last. They start with:
 | `*` | `apple_health`, `oura`, `whoop`, `polar`, `garmin`, `fitbit` |
 
 `GET .../source-priorities` returns your `priorities` and the built-in `defaults`, in full;
-`{"priorities": {}}` goes back to the defaults. Stored records never change: the order only
-decides what the merged view shows, so you can change it at any time.
+`{"priorities": {}}` goes back to the defaults. Stored records never change, so you can set
+the order at any time. The daily totals that the server adds up itself are written with the order, so
+it writes that user's days again in the background: they follow within minutes, or longer for years
+of dense records.
 
 ## 4. Read one figure per day
 
@@ -96,6 +98,23 @@ source that has it, and `sources` names that source per figure:
 ```
 
 With `view=all`, `daily` holds one row per provider and day.
+
+Steps, energy, distance and floors of a provider that sends no daily summary, such as Apple Health
+or Health Connect, are added up by the server, record by record, as in `samples`: the watch, then the phone
+where the watch has nothing. A morning with the watch and an evening with only the phone give one
+day with both. Each record counts in the local day it was made in, also on a day of travel.
+`metadata.totals` of that row names the sources behind each total and the share of each:
+
+```json
+{"date": "2026-03-02", "step_count": 9500, "metadata": {"derived": true, "timezone": "Europe/Paris",
+ "totals": {"step_count": {"value": 9500, "unknown": true, "records": 2, "min": 4000, "max": 5500, "sources": [
+   {"source": "apple_health", "source_name": "iPhone", "share": 0.579},
+   {"source": "apple_health", "source_name": "Apple Watch", "worn": true, "share": 0.421}]}}}, ...}
+```
+
+Two trackers of one provider that names no application, such as two Withings devices, are told apart
+by their device id in `daily`: where both count the same hours, one of them counts. `samples` sees them as one source and
+lists the records of both.
 
 ## 5. Pick the order from your own data
 

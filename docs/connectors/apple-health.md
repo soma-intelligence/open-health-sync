@@ -374,8 +374,9 @@ to 6 tries per part. 401 and 403 stop the import at once: check the token and it
 - A deletion line removes the records of a deleted HealthKit sample ([Deletions](#deletions)).
 - A running total HealthKit re-sends with a newer value (a day's step count) replaces the stored
   one.
-- Daily step, energy, distance and flight totals are derived per local day from samples. When an
-  iPhone and an Apple Watch both report, the larger source total wins instead of being added.
+- Daily step, energy, distance and flight totals are derived per local day from samples. An iPhone
+  and an Apple Watch are merged record by record, never added: the watch, then the iPhone where the watch has
+  nothing ([one figure per day](../how-to/merge-multiple-wearables.md#4-read-one-figure-per-day)).
 - A value outside its hard plausible range is refused, that sample only (the rest of the
   record is written); outside the soft range it is stored and flagged in its metadata.
 - Dietary values, single samples and food entries alike, are converted to the unit of their
