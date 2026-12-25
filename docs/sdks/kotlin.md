@@ -301,7 +301,9 @@ Three things to know:
 
 An app that keeps the credentials itself can leave the order to `SignInGate`, which the Flutter and
 React Native modules use: give it a `SignInStore`, then call `signIn` and `signOut`. A sign-in waits
-for a sign-out still running, and deletes what an unfinished one left. When you keep the results of
+for a sign-out still running, and deletes what an unfinished one left. Inside a sync both throw
+`IllegalStateException`: from a token provider, return the new token and launch `signIn` in a scope of
+your app without waiting for it. When you keep the results of
 background runs, set `HealthConnectSync.onBackgroundRun` and write them with `gate.deliver(run)`: a
 result of the person before is then dropped.
 

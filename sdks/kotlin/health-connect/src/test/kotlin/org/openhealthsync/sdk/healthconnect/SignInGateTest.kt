@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package org.openhealthsync.sdk.healthconnect
 
+import java.io.File
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -25,6 +26,10 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.openhealthsync.sdk.HealthConnectPart
+import org.openhealthsync.sdk.HttpResponse
+import org.openhealthsync.sdk.HttpTransport
+import org.openhealthsync.sdk.OhsClient
 
 private const val URL = "https://ohs.example.org"
 
@@ -260,6 +265,33 @@ class SignInGateTest {
         out.join()
         writer.join()
         assertNull(p.store.lastResult)
+    }
+
+    @Test
+    fun aSignInFromInsideASyncIsRefusedAtOnce() = gateTest { p ->
+        p.refusedInsideAFlush { p.gate.signIn(URL, "second") }
+    }
+
+    @Test
+    fun aSignOutFromInsideASyncIsRefusedAtOnce() = gateTest { p ->
+        p.refusedInsideAFlush { p.gate.signOut() }
+    }
+
+    /** Runs [call] in the token provider of a flush: it must fail there and change nothing. */
+    private suspend fun Plugin.refusedInsideAFlush(call: suspend () -> Unit) {
+        signedIn()
+        val queue = UploadQueue(File(dir, "queue"))
+        queue.enqueue(HealthConnectPart("Steps", "2026-03-02", "android-abc", 0, "body".toByteArray(), lines = 1))
+        var refused: Throwable? = null
+        val client = OhsClient(URL, {
+            refused = runCatching { call() }.exceptionOrNull()
+            "first"
+        }, HttpTransport { HttpResponse(200, emptyMap(), """{"key":"k","duplicate":false}""".toByteArray()) })
+        val report = HealthConnectSync(OneRecordReader(), client, InMemoryChangesTokenStore(), queue).flush()
+        assertTrue(refused is IllegalStateException, "got $refused")
+        assertTrue(log.isEmpty(), "the store was touched: $log")
+        assertEquals("first", store.token())
+        assertEquals(1, report.partsUploaded)
     }
 
     @Test

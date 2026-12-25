@@ -642,7 +642,7 @@ public class HealthConnectSync(
 
         /** [forgetUser] on the files of [directory], as [create] lays them out. */
         internal suspend fun forgetUser(directory: File, cancelJob: suspend () -> Unit) {
-            check(currentCoroutineContext()[InSyncKey] == null) { "forgetUser was called from inside a sync, which it waits for" }
+            checkNotInSync()
             // Never left half done: a sign-out often closes the screen whose scope called this.
             withContext(NonCancellable + Dispatchers.IO) {
                 Sessions.begin()
@@ -658,6 +658,11 @@ public class HealthConnectSync(
                     Sessions.end()
                 }
             }
+        }
+
+        /** Throws when the caller runs inside a sync: what it is about to do waits for that sync to end. */
+        internal suspend fun checkNotInSync() {
+            check(currentCoroutineContext()[InSyncKey] == null) { "called from inside a sync, which this call waits for" }
         }
 
         internal fun currentSession(): Long = Sessions.current()

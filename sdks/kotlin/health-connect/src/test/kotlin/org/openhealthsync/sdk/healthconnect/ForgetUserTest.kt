@@ -40,7 +40,7 @@ private fun part(n: Int) =
     HealthConnectPart("Steps", "2026-03-02", "android-abc", n, "body-$n".toByteArray(), lines = 1)
 
 /** Health Connect with one record in every window. */
-private open class OneRecordReader : HealthConnectReader {
+internal open class OneRecordReader : HealthConnectReader {
     val windowReads: MutableList<HealthConnectRecordType> = Collections.synchronizedList(mutableListOf())
 
     override suspend fun isAvailable(type: HealthConnectRecordType): Boolean = true

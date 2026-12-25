@@ -46,6 +46,9 @@ public class BackgroundRun internal constructor() {
  * called undispatched from one thread. Once called they run to their end, even when the
  * caller is cancelled while it waits.
  *
+ * From inside a sync they throw an `IllegalStateException`: a token provider returns the new
+ * token, and launches [signIn] in a scope of the app without waiting for it.
+ *
  * @param forgetUser deletes what the SDK keeps: [HealthConnectSync.forgetUser].
  */
 public class SignInGate(private val store: SignInStore, private val forgetUser: suspend () -> Unit) {
@@ -75,9 +78,13 @@ public class SignInGate(private val store: SignInStore, private val forgetUser: 
     public suspend fun signOut(): Unit = inOrder { erase() }
 
     /** Runs [block], which needs the credentials to stay as they are, between the other calls. */
-    public suspend fun <T> inOrder(block: suspend () -> T): T = withContext(NonCancellable) {
-        // Entered on the thread of the caller: the place in the line is that of the call.
-        order.withLock { withContext(Dispatchers.IO) { block() } }
+    public suspend fun <T> inOrder(block: suspend () -> T): T {
+        // Before anything waits: a sync that waits for its turn here keeps a sign-out from ending.
+        HealthConnectSync.checkNotInSync()
+        return withContext(NonCancellable) {
+            // Entered on the thread of the caller: the place in the line is that of the call.
+            order.withLock { withContext(Dispatchers.IO) { block() } }
+        }
     }
 
     private suspend fun erase() {
