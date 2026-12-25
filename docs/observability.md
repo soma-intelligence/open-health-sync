@@ -18,9 +18,9 @@ The background pass that applies new rules to stored records
 
 | Message | Level | Fields | Meaning |
 |---|---|---|---|
-| `restate: pass done` | info | `users`, `users_failed`, `rules`, `duration_ms` | A pass that had someone to visit ended. No line when nobody was due |
+| `restate: pass done` | info | `users`, `users_failed`, `rules`, `duration_ms` | A pass that had someone to visit ended. A user who asked for another one meanwhile counts twice in `users`. No line when nobody was due |
 | `restate: user failed; trying again later` | warn | `tenant_id`, `user_id`, `step`, `error` | One user's records stay under the older rule. The pass went on with the others. This user is tried again after five minutes, then after twice as long each time, up to six hours |
-| `restate: part set aside` | warn | `tenant_id`, `user_id`, `step` | Records of a month or a day do not open, and did not for longer than a key stays cached. The pass goes on without them; [this query](self-hosting.md#upgrading) lists them |
+| `restate: part set aside` | warn | `tenant_id`, `user_id`, `step` | Records of a month or a day do not open, and the last try began longer after the first one that failed than a key stays cached. The pass goes on without them; [this query](self-hosting.md#upgrading) lists them |
 
 A pass that cannot reach the database or the keys logs `restate: pass failed; trying again`.
 

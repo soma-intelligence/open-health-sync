@@ -173,11 +173,12 @@ func TestRestateWornEveryTable(t *testing.T) {
 	})
 }
 
-// A pass that is cut goes on where it stopped; a request that comes during a pass is not lost.
+// A pass that is cut goes on where it stopped; a request that comes during the turn
+// of its user gives them another one.
 func TestRestateResumes(t *testing.T) {
 	e := newEnv(t)
 	calls := []string{}
-	fail := true
+	fail, asks := true, true
 	steps := []restateStep{{"one", func(_ context.Context, _ pgx.Tx, _ scope, after string) (string, error) {
 		calls = append(calls, "one:"+after)
 		switch after {
@@ -188,19 +189,23 @@ func TestRestateResumes(t *testing.T) {
 				fail = false
 				return "", errors.New("cut")
 			}
-			return "", restate.Request(context.Background(), e.pool, e.tenant, e.user)
+			if asks {
+				asks = false
+				return "", restate.Request(context.Background(), e.pool, e.tenant, e.user)
+			}
 		}
 		return "", nil
 	}}}
 	r := e.restater()
 	_, err := r.pass(context.Background(), steps)
 	require.Error(t, err)
-	_, err = r.pass(context.Background(), steps)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"one:", "one:a", "one:a"}, calls)
 	n, err := r.pass(context.Background(), steps)
 	require.NoError(t, err)
-	assert.Equal(t, 1, n, "requested during the pass")
+	assert.Equal(t, 2, n, "one turn to end the pass that was cut, one for the request")
+	assert.Equal(t, []string{"one:", "one:a", "one:a", "one:", "one:a"}, calls)
+	n, err = r.pass(context.Background(), steps)
+	require.NoError(t, err)
+	assert.Zero(t, n)
 }
 
 // A request that comes while a cut pass waits to go on concerns the part that is
@@ -228,7 +233,7 @@ func TestRestateRequestBetweenTwoParts(t *testing.T) {
 	require.Error(t, err)
 	cut = false
 	require.NoError(t, restate.Request(ctx, e.pool, e.tenant, e.user))
-	for _, want := range []int{1, 1, 0} {
+	for _, want := range []int{2, 0} {
 		n, err := r.pass(ctx, steps)
 		require.NoError(t, err)
 		assert.Equal(t, want, n)
@@ -583,7 +588,8 @@ func TestRestateBacksOff(t *testing.T) {
 }
 
 // A user who only asked for a pass does not wait for the end of a first pass over
-// everyone: their turn comes before the next page, once in a pass.
+// everyone: their turn comes before the next page. One who asks again and again gets
+// one such turn, and the one of the list of everyone, so the pass ends.
 func TestRestateServesRequestsBetweenPages(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -598,16 +604,168 @@ func TestRestateServesRequestsBetweenPages(t *testing.T) {
 	r.page = 1
 	n, err := r.pass(ctx, steps)
 	require.NoError(t, err)
-	assert.Equal(t, 3, n)
-	assert.Equal(t, []uuid.UUID{e.user, asks, second}, seen)
+	assert.Equal(t, 4, n)
+	assert.Equal(t, []uuid.UUID{e.user, asks, second, asks}, seen)
 
 	// They asked again meanwhile: before the first page too.
 	seen = nil
 	e.exec(`UPDATE ohs_sync.restates SET rules = $2 WHERE user_id <> $1`, asks, restateRules-1)
 	n, err = r.pass(ctx, steps)
 	require.NoError(t, err)
-	assert.Equal(t, 3, n)
-	assert.Equal(t, []uuid.UUID{asks, e.user, second}, seen)
+	assert.Equal(t, 4, n)
+	assert.Equal(t, []uuid.UUID{asks, e.user, second, asks}, seen)
+}
+
+// A user whose turn in a first pass is over and who then saves a new order does not
+// wait for the end of the pass.
+func TestRestateServesARequestAfterTheTurn(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	second, third := e.newUser(e.tenant), e.newUser(e.tenant)
+	var seen []uuid.UUID
+	r := e.restater()
+	r.page = 1
+	n, err := r.pass(ctx, []restateStep{{"one", func(_ context.Context, _ pgx.Tx, sc scope, _ string) (string, error) {
+		seen = append(seen, sc.user)
+		if sc.user == second {
+			return "", restate.Request(ctx, e.pool, e.tenant, e.user)
+		}
+		return "", nil
+	}}})
+	require.NoError(t, err)
+	assert.Equal(t, 4, n)
+	assert.Equal(t, []uuid.UUID{e.user, second, e.user, third}, seen)
+}
+
+// After a request for everyone, a user who saves an order comes before those who
+// only wait for the request of the operator, and nobody has a turn for nothing.
+func TestRestateServesTheLatestRequestFirst(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	users := []uuid.UUID{e.user, e.newUser(e.tenant), e.newUser(e.tenant), e.newUser(e.tenant)}
+	_, err := restate.RequestAll(ctx, e.pool)
+	require.NoError(t, err)
+	for i, u := range users {
+		e.exec(`UPDATE ohs_sync.restates SET rules = $2, requested_at = clock_timestamp() - make_interval(mins => $3) WHERE user_id = $1`,
+			u, restateRules, 10-i)
+	}
+	saves := users[2]
+	var seen []uuid.UUID
+	r := e.restater()
+	r.page = 1
+	n, err := r.pass(ctx, []restateStep{{"one", func(_ context.Context, _ pgx.Tx, sc scope, _ string) (string, error) {
+		if seen = append(seen, sc.user); len(seen) == 1 {
+			return "", restate.Request(ctx, e.pool, e.tenant, saves)
+		}
+		return "", nil
+	}}})
+	require.NoError(t, err)
+	assert.Equal(t, 4, n)
+	// Each page has one who asked, latest first, then one of the list of everyone.
+	assert.Equal(t, []uuid.UUID{users[3], users[0], saves, users[1]}, seen)
+}
+
+// A user who failed waits for the next pass, also when they ask again.
+func TestRestateFailedUserHasOneTurn(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	second, third := e.newUser(e.tenant), e.newUser(e.tenant)
+	var seen []uuid.UUID
+	r := e.restater()
+	r.page = 1
+	n, err := r.pass(ctx, []restateStep{{"one", func(_ context.Context, _ pgx.Tx, sc scope, _ string) (string, error) {
+		seen = append(seen, sc.user)
+		if sc.user == e.user {
+			return "", errors.New("broken")
+		}
+		e.exec(`UPDATE ohs_sync.restates SET rules = $2 WHERE user_id = $1`, e.user, restateRules)
+		return "", restate.Request(ctx, e.pool, e.tenant, e.user)
+	}}})
+	require.ErrorIs(t, err, errRestateUsers)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, []uuid.UUID{e.user, second, third}, seen)
+}
+
+// closedPart is a step whose part does not open.
+func closedPart(part *string, before func()) []restateStep {
+	return []restateStep{{"one", func(context.Context, pgx.Tx, scope, string) (string, error) {
+		before()
+		return "", asideOnOpen(vault.ErrOpen, *part, "")
+	}}}
+}
+
+// failure is what the row of e.user says of the last failure.
+func (e *env) failure() string {
+	e.t.Helper()
+	return e.asStored(`SELECT concat_ws('/', attempts, failed_part, failed_at IS NOT NULL, retry_at IS NOT NULL, array_to_string(set_aside, ','))
+		FROM ohs_sync.restates WHERE user_id = $1`, e.user)
+}
+
+// The time a part has not opened for is that of the part: another one that fails
+// next, for a key that rotated, has a time of its own.
+func TestRestateTimesEachPartThatDoesNotOpen(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	part := "2026-03"
+	steps := closedPart(&part, func() {})
+	_, err := e.restater().pass(ctx, steps)
+	require.ErrorIs(t, err, vault.ErrOpen)
+	assert.Equal(t, "1/one 2026-03/t/t/", e.failure())
+	e.exec(`UPDATE ohs_sync.restates SET failed_at = failed_at - INTERVAL '11 minutes' WHERE user_id = $1`, e.user)
+
+	part = "2026-02"
+	_, err = e.restater().pass(ctx, steps)
+	require.ErrorIs(t, err, vault.ErrOpen, "the part fails for the first time")
+	assert.Equal(t, "2/one 2026-02/t/t/", e.failure())
+
+	e.exec(`UPDATE ohs_sync.restates SET failed_at = failed_at - INTERVAL '11 minutes' WHERE user_id = $1`, e.user)
+	n, err := e.restater().pass(ctx, steps)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, "0//f/f/one 2026-02", e.failure())
+}
+
+// A process that lost the lock notes no failure on a user another one finished or
+// started over.
+func TestRestateNotesNoFailureOnAUserTaken(t *testing.T) {
+	for name, started := range map[string]string{"finished": "NULL", "started over": "clock_timestamp()"} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			part := "2026-03"
+			n, err := e.restater().pass(context.Background(), closedPart(&part, func() {
+				e.exec(`UPDATE ohs_sync.restates SET rules = $2, step = '', after = '', started_at = `+started+` WHERE user_id = $1`,
+					e.user, restateRules)
+			}))
+			require.NoError(t, err, "the user is left to the other process")
+			assert.Zero(t, n)
+			assert.Equal(t, "0//f/f/", e.failure())
+		})
+	}
+}
+
+// The keys of an attempt are those of its start: a long one that starts while an old
+// key can still be cached sets nothing aside, however late it ends.
+func TestRestateTimesAnAttemptFromItsStart(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	part, before := "2026-03", func() {}
+	steps := closedPart(&part, func() { before() })
+	_, err := e.restater().pass(ctx, steps)
+	require.ErrorIs(t, err, vault.ErrOpen)
+
+	before = func() {
+		e.exec(`UPDATE ohs_sync.restates SET failed_at = clock_timestamp() - make_interval(secs => $2) WHERE user_id = $1`,
+			e.user, (e.v.CacheTTL() - 500*time.Millisecond).Seconds())
+		time.Sleep(time.Second)
+	}
+	_, err = e.restater().pass(ctx, steps)
+	require.ErrorIs(t, err, vault.ErrOpen, "the key was read before the time was over")
+
+	before = func() {}
+	n, err := e.restater().pass(ctx, steps)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, "0//f/f/one 2026-03", e.failure())
 }
 
 // A month with many samples is done in days, so that no transaction holds too much.

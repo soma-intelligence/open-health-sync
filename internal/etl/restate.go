@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -71,7 +70,7 @@ type restateStep struct {
 
 // partError is a part of a step whose records do not open (vault.ErrOpen). part
 // names it for the operator, next is where the step goes on without it. The pass
-// goes past it once the same place has failed for longer than a key stays cached:
+// goes past it once the same part has failed for longer than a key stays cached:
 // until then the keys can be the ones that are old.
 type partError struct {
 	part, next string
@@ -118,9 +117,10 @@ func (r *Restater) Run(ctx context.Context) error {
 	}
 }
 
-// Pass brings every user who is due up to date and returns how many it did. It
-// does nothing while another process is at it. It goes on past a user whose
-// records fail, and returns those errors together at the end.
+// Pass brings every user who is due up to date and returns how many it did, one
+// who asked again meanwhile counted twice. It does nothing while another process is
+// at it. It goes on past a user whose records fail, and returns those errors
+// together at the end.
 func (r *Restater) Pass(ctx context.Context) (users int, err error) {
 	return r.pass(ctx, restateSteps)
 }
@@ -137,18 +137,54 @@ func (r *Restater) pass(ctx context.Context, steps []restateStep) (int, error) {
 		users  int
 		failed []error
 		last   restateUser
-		// seen are the users of this pass: each gets one turn in it, also when
-		// they ask again.
-		seen = map[uuid.UUID]bool{}
+		// over are the users with no more turn as one who asked: they had it, or
+		// failed in this pass. barred are those of them who asked again, the only
+		// ones the query must leave out.
+		over, broken = map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
+		barred       = []uuid.UUID{} // not nil, which is NULL in the query
 	)
+	visit := func(u restateUser) error {
+		done, step, err := r.user(ctx, steps, u, p)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if done {
+			users++
+		}
+		if err == nil {
+			return nil
+		}
+		// The keys or the database out of reach: the next user would fail too.
+		if errors.Is(err, vault.ErrProviderUnavailable) || r.Pool.Ping(ctx) != nil {
+			return err
+		}
+		slog.WarnContext(ctx, "restate: user failed; trying again later",
+			"tenant_id", u.tenant, "user_id", u.user, "step", step, "error", err)
+		over[u.user], broken[u.user] = true, true
+		failed = append(failed, fmt.Errorf("user %s: %w", u.user, err))
+		return p.rest(ctx)
+	}
 	// A first pass over everyone can last for days: before each page of it come
-	// those who only asked for a new one. The page goes on after the last user of
-	// the one before, so users who fail never keep the others from their turn.
+	// those who only asked for a new one, also when their turn in it is over. A user
+	// has two turns at most, one in the pages and one for asking, so the pass ends.
+	// A page goes on after the last user of the one before, so users who fail never
+	// keep the others from their turn.
 	for {
-		asked, err := r.list(ctx, restateAsked, restateRules, slices.AppendSeq([]uuid.UUID{}, maps.Keys(seen)))
+		asked, err := r.list(ctx, restateAsked, restateRules, barred)
 		if err != nil {
 			return users, err
 		}
+		for _, u := range asked {
+			if over[u.user] {
+				barred = append(barred, u.user)
+				continue
+			}
+			over[u.user] = true
+			if err := visit(u); err != nil {
+				return users, err
+			}
+		}
+		// After those who asked, who are in it only when they asked again.
 		due, err := r.list(ctx, restateDue, restateRules, last.created, last.user)
 		if err != nil {
 			return users, err
@@ -156,32 +192,12 @@ func (r *Restater) pass(ctx context.Context, steps []restateStep) (int, error) {
 		if len(asked)+len(due) == 0 {
 			break
 		}
-		if len(due) > 0 {
-			last = due[len(due)-1]
-		}
-		for _, u := range append(asked, due...) {
-			if seen[u.user] {
+		for _, u := range due {
+			last = u
+			if broken[u.user] {
 				continue
 			}
-			seen[u.user] = true
-			done, step, err := r.user(ctx, steps, u, p)
-			if ctx.Err() != nil {
-				return users, ctx.Err()
-			}
-			if done {
-				users++
-			}
-			if err == nil {
-				continue
-			}
-			// The keys or the database out of reach: the next user would fail too.
-			if errors.Is(err, vault.ErrProviderUnavailable) || r.Pool.Ping(ctx) != nil {
-				return users, err
-			}
-			slog.WarnContext(ctx, "restate: user failed; trying again later",
-				"tenant_id", u.tenant, "user_id", u.user, "step", step, "error", err)
-			failed = append(failed, fmt.Errorf("user %s: %w", u.user, err))
-			if err := p.rest(ctx); err != nil {
+			if err := visit(u); err != nil {
 				return users, err
 			}
 		}
@@ -222,25 +238,28 @@ func (r *Restater) lock(ctx context.Context) (unlock func(), ok bool, err error)
 	}, true, nil
 }
 
-// restateUser is one user of a pass; created orders the list, and step is where
-// a pass that was cut had got.
+// restateUser is one user of a pass; created orders the list, and step and started
+// are where a pass that was cut had got and when it started.
 type restateUser struct {
 	tenant, user uuid.UUID
 	created      time.Time
 	step         string
+	started      *time.Time
 }
 
 // The users to visit: restateDue lists those after one ($2, $3), restateAsked
-// those who are up to date but for a request, without the ones seen ($2). They are
+// those who are up to date but for a request, without some ($2). The latest request
+// comes first: one for everyone (restate.RequestAll) must not hold up the user who
+// changes something after it, and restateDue reaches the others in order. They are
 // the queries over all users, and read no health table.
 const (
-	restateFrom = `SELECT u.tenant_id, u.id, u.created_at, coalesce(r.step, '') FROM ohs_core.end_users u
+	restateFrom = `SELECT u.tenant_id, u.id, u.created_at, coalesce(r.step, ''), r.started_at FROM ohs_core.end_users u
 	LEFT JOIN ohs_sync.restates r ON r.tenant_id = u.tenant_id AND r.user_id = u.id
 	WHERE u.status = 'active' AND (r.retry_at IS NULL OR r.retry_at <= clock_timestamp())`
 	restateDue = restateFrom + ` AND (r.user_id IS NULL OR r.rules < $1 OR r.requested_at IS NOT NULL)
 	  AND (u.created_at, u.id) > ($2, $3) ORDER BY u.created_at, u.id LIMIT $4`
 	restateAsked = restateFrom + ` AND r.requested_at IS NOT NULL AND r.rules = $1 AND u.id <> ALL($2::uuid[])
-	ORDER BY r.requested_at, u.id LIMIT $3`
+	ORDER BY r.requested_at DESC, u.id LIMIT $3`
 )
 
 // list runs restateDue or restateAsked for one page.
@@ -251,7 +270,7 @@ func (r *Restater) list(ctx context.Context, sql string, args ...any) ([]restate
 	}
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (restateUser, error) {
 		var u restateUser
-		return u, row.Scan(&u.tenant, &u.user, &u.created, &u.step)
+		return u, row.Scan(&u.tenant, &u.user, &u.created, &u.step, &u.started)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("etl: restate: list users: %w", err)
@@ -272,6 +291,7 @@ const (
 		set_aside = CASE WHEN r.step <> '' AND r.pass_rules = $3 THEN r.set_aside ELSE '{}' END,
 		attempts = CASE WHEN r.pass_rules = $3 THEN r.attempts ELSE 0 END,
 		failed_at = CASE WHEN r.pass_rules = $3 THEN r.failed_at END,
+		failed_part = CASE WHEN r.pass_rules = $3 THEN r.failed_part ELSE '' END,
 		pass_rules = $3
 	RETURNING step, after, started_at`
 	// restateStore notes how far a pass got, in the transaction of the work. It
@@ -279,26 +299,31 @@ const (
 	// finished the user or started over: this one then leaves the user to it. Two
 	// that go on from the same place only do some work twice.
 	restateStore = `UPDATE ohs_sync.restates SET step = $4, after = $5, set_aside = set_aside || $6::text[],
-		attempts = 0, retry_at = NULL, failed_at = NULL
+		attempts = 0, retry_at = NULL, failed_at = NULL, failed_part = ''
 	WHERE tenant_id = $1 AND user_id = $2 AND started_at = $3`
 	// restateFinish ends a pass. A request that came during it stays.
 	restateFinish = `UPDATE ohs_sync.restates SET rules = $4, step = '', after = '', started_at = NULL,
-		set_aside = set_aside || $5::text[], attempts = 0, retry_at = NULL, failed_at = NULL,
+		set_aside = set_aside || $5::text[], attempts = 0, retry_at = NULL, failed_at = NULL, failed_part = '',
 		requested_at = CASE WHEN requested_at >= started_at THEN requested_at END
 	WHERE tenant_id = $1 AND user_id = $2 AND started_at = $3`
-	// restateFailed notes a failure and when to try again: $4 later, doubled each
-	// time up to $5. It says whether the records of the place have not opened ($3)
-	// for longer than $6. A user who is gone gets no row.
-	restateFailed = `INSERT INTO ohs_sync.restates AS r (tenant_id, user_id, attempts, retry_at, failed_at)
-	SELECT u.tenant_id, u.id, 1, clock_timestamp() + $4::interval, CASE WHEN $3::boolean THEN clock_timestamp() END
+	// restateFailed notes a failure and when to try again: $5 later, doubled each
+	// time up to $6. $4 is the part whose records do not open, '' for another
+	// failure; the statement says whether it is the one that has not opened for
+	// longer than $7. It finds no row when the pass is not the one started at $3 any
+	// more, as restateStore, and gives a user who is gone none.
+	restateFailed = `INSERT INTO ohs_sync.restates AS r (tenant_id, user_id, attempts, retry_at)
+	SELECT u.tenant_id, u.id, 1, clock_timestamp() + $5::interval
 	FROM ohs_core.end_users u WHERE u.tenant_id = $1 AND u.id = $2 AND u.status = 'active' FOR KEY SHARE OF u
 	ON CONFLICT (tenant_id, user_id) DO UPDATE SET attempts = r.attempts + 1,
-		retry_at = clock_timestamp() + least($4::interval * power(2, least(r.attempts, 20)), $5::interval),
-		failed_at = CASE WHEN $3::boolean THEN coalesce(r.failed_at, clock_timestamp()) END
-	RETURNING coalesce(r.failed_at < clock_timestamp() - $6::interval, false)`
+		retry_at = clock_timestamp() + least($5::interval * power(2, least(r.attempts, 20)), $6::interval),
+		failed_at = CASE WHEN $4 = '' THEN NULL WHEN r.failed_part = $4 THEN coalesce(r.failed_at, clock_timestamp())
+			ELSE clock_timestamp() END,
+		failed_part = $4
+	WHERE r.started_at IS NOT DISTINCT FROM $3
+	RETURNING coalesce(r.failed_at < now() - $7::interval, false)`
 )
 
-// errRestateTaken is a user another process went on with.
+// errRestateTaken is a user another process went on with, or who is gone.
 var errRestateTaken = errors.New("etl: restate: another process went on with the user")
 
 // user makes the pass of one user and reports whether it ended; when it fails,
@@ -310,11 +335,15 @@ func (r *Restater) user(ctx context.Context, steps []restateStep, u restateUser,
 		started time.Time
 	)
 	step = cmp.Or(u.step, steps[0].name)
+	began := time.Now()
 	active, err := r.inTx(ctx, u, func(tx pgx.Tx, sc scope) error {
 		return tx.QueryRow(ctx, restateStart, sc.tenant, sc.user, restateRules).Scan(&step, &after, &started)
 	})
 	if err != nil {
-		_, ferr := r.failed(ctx, u, err)
+		_, ferr := r.failed(ctx, u, u.started, began, "", err)
+		if errors.Is(ferr, errRestateTaken) {
+			return false, step, nil
+		}
 		return false, step, errors.Join(err, ferr)
 	}
 	if !active {
@@ -350,6 +379,7 @@ func (r *Restater) user(ctx context.Context, steps []restateStep, u restateUser,
 			return false, step, err
 		}
 		var next string
+		began := time.Now()
 		active, err := r.inTx(ctx, u, func(tx pgx.Tx, sc scope) error {
 			var err error
 			if next, err = steps[i].run(ctx, tx, sc, after); err != nil {
@@ -358,13 +388,22 @@ func (r *Restater) user(ctx context.Context, steps []restateStep, u restateUser,
 			return store(tx, sc, next)
 		})
 		if err != nil && !errors.Is(err, errRestateTaken) {
-			long, ferr := r.failed(ctx, u, err)
-			var part *partError
-			if ferr != nil || !long || !errors.As(err, &part) {
+			var (
+				part *partError
+				name string
+			)
+			if errors.As(err, &part) {
+				name = step + " " + part.part
+			}
+			long, ferr := r.failed(ctx, u, &started, began, name, err)
+			if errors.Is(ferr, errRestateTaken) {
+				return false, step, nil
+			}
+			if ferr != nil || !long {
 				return false, step, errors.Join(err, ferr)
 			}
 			next = part.next
-			active, err = r.inTx(ctx, u, func(tx pgx.Tx, sc scope) error { return store(tx, sc, next, step+" "+part.part) })
+			active, err = r.inTx(ctx, u, func(tx pgx.Tx, sc scope) error { return store(tx, sc, next, name) })
 			if err == nil && active {
 				slog.WarnContext(ctx, "restate: part set aside", "tenant_id", u.tenant, "user_id", u.user, "step", step)
 			}
@@ -382,10 +421,14 @@ func (r *Restater) user(ctx context.Context, steps []restateStep, u restateUser,
 	return true, step, p.rest(ctx)
 }
 
-// failed notes that the pass of u failed with cause (restateFailed) and reports
-// whether the part can be set aside. What is no fault of the user, a stop or the
-// keys or the database out of reach, is not noted.
-func (r *Restater) failed(ctx context.Context, u restateUser, cause error) (long bool, err error) {
+// failed notes that the pass of u that started at started failed with cause
+// (restateFailed) and reports whether part, a part whose records do not open or "",
+// can be set aside. It can when the attempt began longer after its first failure
+// than a key stays cached: an attempt reads the keys when it begins (began), so how
+// long it took says nothing. What is no fault of the user, a stop or the keys or the
+// database out of reach, is not noted. It returns errRestateTaken when the user is
+// not this process's any more.
+func (r *Restater) failed(ctx context.Context, u restateUser, started *time.Time, began time.Time, part string, cause error) (long bool, err error) {
 	if ctx.Err() != nil || errors.Is(cause, vault.ErrProviderUnavailable) || r.Pool.Ping(ctx) != nil {
 		return false, nil
 	}
@@ -393,12 +436,11 @@ func (r *Restater) failed(ctx context.Context, u restateUser, cause error) (long
 	if r.Vault != nil {
 		ttl = r.Vault.CacheTTL()
 	}
-	var part *partError
 	retry := cmp.Or(r.Retry, defaultRestateEvery)
-	err = r.Pool.QueryRow(ctx, restateFailed, u.tenant, u.user, errors.As(cause, &part), retry,
-		max(retry, restateMaxRetry), ttl).Scan(&long)
+	err = r.Pool.QueryRow(ctx, restateFailed, u.tenant, u.user, started, part, retry,
+		max(retry, restateMaxRetry), ttl+time.Since(began)).Scan(&long)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, errRestateTaken
 	}
 	if err != nil {
 		return false, fmt.Errorf("etl: restate: note a failure: %w", err)
