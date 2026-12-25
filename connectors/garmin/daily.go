@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/soma-intelligence/open-health-sync/internal/model"
@@ -135,8 +136,36 @@ func inRange(v *float64, max float64) bool { return valid(v) && *v <= max }
 // inBounds reports whether v is set, finite and in [lo, hi].
 func inBounds(v *float64, lo, hi float64) bool { return valid(v) && *v >= lo && *v <= hi }
 
+// epochDistance names the distance type of the activities that are not on foot.
+var epochDistance = map[string]string{
+	"cycling": "distance_cycling", "hand_cycling": "distance_cycling",
+	"swimming": "distance_swimming", "swimming_open_water": "distance_swimming",
+	"downhill_skiing": "distance_downhill_snow_sports", "snowboarding": "distance_downhill_snow_sports",
+	"cross_country_skiing": "distance_cross_country_skiing",
+	"rowing":               "distance_rowing",
+	"paddle_sports":        "distance_paddle_sports",
+	"skating_sports":       "distance_skating_sports",
+}
+
+// epochDistanceType is the distance type of an epoch's activity. Walking,
+// running, the unknown and the empty name keep the walking and running type.
+// A name with WHEELCHAIR in it is a wheelchair distance (Garmin's exact names
+// are not public).
+func epochDistanceType(garminType string) string {
+	if strings.Contains(strings.ToUpper(garminType), "WHEELCHAIR") {
+		return "distance_wheelchair"
+	}
+	if qt, ok := epochDistance[activityType(garminType).activity]; ok {
+		return qt
+	}
+	return model.QTDistanceWalkRunIntday
+}
+
 // mapEpoch turns one 15 minute epoch into the intraday variants of steps,
-// distance and active energy. Garmin sends one epoch per activity type of a
+// distance and active energy. The distance is stored under the type of the
+// epoch's activity (walking and running, cycling, swimming and so on), not
+// always as walking. Pushes of a wheelchair are not read as steps: the field
+// name is not known. Garmin sends one epoch per activity type of a
 // slice (walking and sedentary minutes of the same quarter hour are two
 // epochs), so the activity type is part of the identity, and the slice's
 // figures are their sum. An epoch re-sent with new figures replaces the
@@ -168,7 +197,7 @@ func mapEpoch(line []byte, userID string) (*model.MapResult, error) {
 		max      float64
 	}{
 		{model.QTStepCountIntraday, "count", e.Steps, 1e5},
-		{model.QTDistanceWalkRunIntday, "m", e.DistanceInMeters, 1e5},
+		{epochDistanceType(e.ActivityType), "m", e.DistanceInMeters, 1e5},
 		{model.QTActiveEnergyIntraday, "kcal", e.ActiveKilocalories, 1e4},
 	} {
 		if !inRange(m.v, m.max) {

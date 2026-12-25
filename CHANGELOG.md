@@ -27,8 +27,25 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Connecting another account of the same provider now pulls that account's history.
+- Garmin deregistration and permission notices now mark the connection, instead of being ignored.
+- Disconnecting or erasing a user no longer cuts another user linked to the same provider account.
+- The last disconnection of a shared provider account now revokes its own grant, and the docs say that a shared
+  grant stays until then. `connection.restored` is documented as also sent when a permission is given back.
+- Garmin notices of two bodies lock the same people in the same order, and the expired user tokens are purged after
+  the pull runs, in the order a user erasure takes its tables.
+- Oura webhook subscriptions are created and renewed by the server. An instance with Oura users and a public https
+  address starts receiving Oura notifications after the upgrade; `OHS_OURA_SUBSCRIPTIONS=off` keeps the manual way
+  ([oura.md](docs/connectors/oura.md#5-webhooks)).
+- Garmin epochs of a ride, a swim and other sports no longer count as walking and running distance. Rows stored
+  before stay; [the recipe](docs/connectors/garmin.md#data-produced) removes them.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
   anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
+- The Swift, Kotlin, React Native and Flutter guides show a return address the server accepts (https), not a
+  `myapp://` one that it answered with a 400.
+- The contract and the docs now say that coverage figures are those of the largest upload or pull of a day, not counts
+  of stored records. The figures did not change.
+- User tokens are deleted 30 days after they expire.
 
 ## [0.6.0] - 2026-12-23
 

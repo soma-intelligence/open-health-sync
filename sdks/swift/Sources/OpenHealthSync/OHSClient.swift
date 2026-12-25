@@ -269,7 +269,7 @@ public final class OHSClient: Sendable {
         return try decode(Page<DailySummary>.self, from: try await send(spec))
     }
 
-    /// Record counts per provider and day, and the jobs still processing.
+    /// For each provider and day, the size of the largest upload or pull, and the jobs still processing.
     public func getCoverage(
         userId: String, provider: String? = nil, start: OHSTime? = nil, end: OHSTime? = nil
     ) async throws -> Coverage {

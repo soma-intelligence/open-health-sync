@@ -441,7 +441,7 @@ public struct DailySummary: Codable, Sendable, Equatable {
     }
 }
 
-/// Record counts of one provider on one local day.
+/// What one provider landed on one local day: the figures are those of the largest upload or pull, not a count of stored records.
 public struct CoverageDay: Codable, Sendable, Equatable {
     public var provider: String
     /// `YYYY-MM-DD`.

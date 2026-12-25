@@ -121,6 +121,7 @@ var publicKeys = map[string]bool{
 	"ENVIRONMENT":       true,
 	"WEBHOOK_SIGNATURE": true,
 	"SUBSCRIPTION_ID":   true,
+	"SUBSCRIPTIONS":     true,
 	"FHIR_BASE_URL":     true,
 	"AUTHORIZE_URL":     true,
 	"TOKEN_URL":         true,
@@ -141,6 +142,25 @@ func SecretKey(field string) bool { return !publicKeys[field] }
 type Subscriber interface {
 	Subscribe(ctx context.Context, c Connection, callbackURL string) error
 	Unsubscribe(ctx context.Context, c Connection, callbackURL string) error
+}
+
+// AppSubscriber is optionally implemented by a PushConnector whose provider
+// takes push subscriptions for the whole application, once, rather than per
+// connection, and lets them expire. The collect role keeps them alive. A topic
+// is a name the connector chose. The connector's own keys authorize the calls.
+type AppSubscriber interface {
+	// AppTopics lists what the application subscribes to; none turns it off.
+	AppTopics() []string
+	ListAppSubscriptions(ctx context.Context) ([]AppSubscription, error)
+	CreateAppSubscription(ctx context.Context, topic, callbackURL string) error
+	RenewAppSubscription(ctx context.Context, id string) error
+}
+
+// AppSubscription is one subscription as the provider lists it.
+type AppSubscription struct {
+	ID, Topic, CallbackURL string
+	// ExpiresAt is zero when the provider's answer has no readable time.
+	ExpiresAt time.Time
 }
 
 // ChallengeResponder is optionally implemented by a PushConnector whose

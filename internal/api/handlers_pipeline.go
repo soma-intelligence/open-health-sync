@@ -62,7 +62,8 @@ type pipelineSource struct {
 	// health is not ok.
 	Connections map[string]int64 `json:"connections"`
 	Broken      int64            `json:"broken"`
-	// Records counts the tenant's records stored from this provider; a
+	// Records sums the coverage figures of this provider (the largest upload
+	// or pull of each day and metric), not a count of stored records; a
 	// provider with records but no connection (app uploads, a demo seed) is
 	// listed for them.
 	Records int64 `json:"records"`
@@ -193,7 +194,8 @@ func (s *server) pipeline(ctx context.Context, tenantID uuid.UUID) (pipelineJSON
 	if err := rows.Err(); err != nil {
 		return out, fmt.Errorf("connections: %w", err)
 	}
-	// Stored records by provider, from the coverage summary: its primary key
+	// Coverage figures by provider (the largest upload or pull of each day and
+	// metric, not stored records), from the coverage summary: its primary key
 	// leads with tenant_id.
 	rows, err = db.Query(ctx, `SELECT provider, sum(records_count)::bigint, max(last_synced_at)
 		FROM ohs_sync.pull_coverage WHERE tenant_id = $1 GROUP BY provider`, tenantID)

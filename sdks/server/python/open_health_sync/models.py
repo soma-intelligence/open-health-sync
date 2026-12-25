@@ -31,7 +31,7 @@ AdminSettingsPatch = Dict[str, Optional[str]]
 # `connection.needs_reauth`: a provider refused the user's grant; the user must connect again.
 # `connection.broken`: a connection stopped syncing; `reason` says why and `action` what fixes
 # it (`reconnect`: send the user through the connect flow; `wait`: it resumes by itself).
-# `connection.restored`: a broken connection synced again.
+# `connection.restored`: a broken connection synced again, or a permission the user had withdrawn was given back (sent then, before any sync).
 # `tag.created`, `tag.updated`, `tag.deleted`: a time tag of the user was created, changed
 # or deleted through the API.
 # `consent.granted`, `consent.revoked`: a user granted or revoked data categories of a source.
@@ -359,7 +359,8 @@ class PipelineSource(TypedDict):
     connections: Dict[str, int]
     # Active connections whose health is not ok.
     broken: int
-    # The tenant's records stored from this provider. A provider with records and no
+    # The sum of the coverage figures of this provider (the largest upload or pull of each
+    # day and metric), not a count of stored records. A provider with records and no
     # connection (app uploads, a demo seed) is listed for them.
     records: int
     # Set while the provider's rate limit pauses every pull.
@@ -1476,8 +1477,9 @@ class Coverage(TypedDict):
 class CoverageDay(TypedDict):
     provider: str
     date: str
-    # Sum over metrics.
+    # Sum of `metrics`.
     records: int
+    # Per metric, the number of records of the largest upload or pull for the day.
     metrics: Dict[str, int]
     last_synced_at: str
 

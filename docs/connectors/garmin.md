@@ -244,9 +244,18 @@ modes Garmin offers are handled:
   item) for every connection of their `userId`, then mapped like pulled data. Each item must be
   an object with a `userId` and a `summaryId`, or the whole notification is refused (401). A
   `userAccessToken` field (sent by older integrations) is removed before storing.
-- `deregistrations` and `userPermissionsChange` are answered 200 and ignored: the next pull with
-  a revoked grant marks the connection for reconnection, and a type no longer granted is
-  skipped.
+- `deregistrations` marks the connection for reconnection at once (`needs_reauth`). A
+  `userPermissionsChange` that leaves neither `HEALTH_EXPORT` nor `ACTIVITY_EXPORT` pauses it
+  (`missing_scope`); giving one of them back resumes it and pulls the time in between, on apps
+  that may pull. A first history that the pause parked is queued again on resume, unless the pause
+  lasted more than 30 days: the parked jobs are pruned by then and the history is not asked for
+  again. With one of the two left, the types not granted are skipped as before. A late
+  deregistration that arrives after the user connected again asks them to connect once more:
+  Garmin's notice carries no time. A permission notice delivered late or twice can in the same way
+  pause a connection until the person connects again or changes a permission again. Notices are
+  trusted on the inbound token alone (see above): whoever holds `OHS_GARMIN_INBOUND_TOKEN` and a
+  Garmin user id can end or pause that user's connection, so keep the token secret. See
+  [sync history and connection health](../sync-health.md).
 - Summary types the connector does not handle (activity details, Move IQ, women's health and
   others) are answered 200 and ignored.
 - A body over 1 MiB is refused (413), and so is one with more than 5000 items. If Garmin batches
@@ -297,7 +306,7 @@ specification). Garmin times are Unix seconds plus an offset to local time
 | Garmin summary (raw data type) | Canonical records |
 |---|---|
 | Dailies (`dailies`) | `DailySummary` (`StepCount`, `DistanceM`, `ActiveKcal`, `TotalKcal` = active + BMR, `FloorsClimbed`, `RestingHR`); samples `step_count`, `distance_walking_running` (m), `active_energy_burned` (kcal), `basal_energy_burned` (kcal), `flights_climbed`, `resting_heart_rate` (bpm), all replaced while the day is open; `timeOffsetHeartRateSamples` as `heart_rate` (bpm). The day's average and maximum stress level are not kept in these records: the stress readings are the `garmin_stress_level` samples, and the raw line keeps the day's figures |
-| Epochs (`epochs`) | `step_count_intraday`, `distance_walking_running_intraday` (m), `active_energy_burned_intraday` (kcal) per 15 minute slice. Garmin sends one epoch per activity type of a slice; each is its own sample |
+| Epochs (`epochs`) | `step_count_intraday`, a distance in m, `active_energy_burned_intraday` (kcal) per 15 minute slice. The distance is `distance_walking_running_intraday` for walking, running and the unknown, and the type of its own activity for a ride (`distance_cycling`), a swim (`distance_swimming`), a wheelchair, skiing and snowboarding, rowing, paddling and skating. Garmin sends one epoch per activity type of a slice; each is its own sample |
 | Sleeps (`sleeps`) | `SleepSession` (deep, light, REM, awake seconds; total = deep + light + REM; `overallSleepScore.value` as score; averages of the night's SpO2 and respiration) and `SleepPhase` rows from `sleepLevelsMap` (`deep`, `light`, `rem`, `awake`) |
 | Activities (`activities`) | `Workout` (duration, distance, active kcal, average and max heart rate, average speed, elevation gain), keyed by `activityId`, with `deviceName` as the device (`Garmin forerunner955`). `activityType` goes through a mapping table (`RUNNING` → `running`, `LAP_SWIMMING` → `swimming`, ...); an unknown type is `other`, with Garmin's name in metadata |
 | Body compositions (`bodyComps`) | `body_mass`, `muscle_mass`, `bone_mass` (grams divided by 1000, stored in kg), `body_fat_percentage` (percent), `body_mass_index` (kg/m2). Body water arrives as a percent while `water_mass` is stored in kg: kept in metadata only |
@@ -308,6 +317,10 @@ specification). Garmin times are Unix seconds plus an offset to local time
 | Blood pressure (`bloodPressures`) | `blood_pressure_systolic`, `blood_pressure_diastolic` (mmHg), `pulse` as `heart_rate` (bpm) |
 | Skin temperature (`skinTemp`) | `avgDeviationCelsius` as `body_temperature_deviation` (celsius) |
 | Stress details, Body Battery (`stressDetails`) | `timeOffsetStressLevelValues` as `garmin_stress_level` and `timeOffsetBodyBatteryValues` as `garmin_body_battery`, one sample per value (unit `score`, 0 to 100). Garmin sends negative stress values as status codes, not as levels; they are skipped, and a stress level of 0 is kept |
+
+**A day without its daily summary.** A ride's epochs can arrive before the day's `dailies` line. The day
+then gets a summary computed from the samples, with the cycling distance and no steps, until the
+daily arrives and replaces it.
 
 **Garmin scores.** The stress level is Garmin's own all-day stress figure, from 0 to 100.
 Body Battery is Garmin's own energy figure, from 0 to 100. Both names carry the vendor, because
@@ -360,6 +373,57 @@ The `INSERT` is the re-process query of the recipe with `o.provider = 'garmin'` 
 without the two keys once the workers have run the jobs. The day's minimum, average and
 maximum heart rate stay in the metadata, as for other connectors.
 
+**Distance of rides in older epochs.** Before this release the distance of every epoch was stored as
+`distance_walking_running_intraday`, whatever the activity. Rows stored before stay as they were,
+because the type is part of a record's identity: mapping an epoch again adds the row with the right
+type and leaves the wrong one. To drop the wrong rows, delete them and
+[re-process](../self-hosting.md#operating-notes) the Garmin raw files. This deletes data: run it
+for one user at a time, with the two ids filled in, after the same check as above that their Garmin
+raw files are still stored (the count must not be 0). Compressed samples need the same `SET LOCAL`
+line.
+
+The recipe finds the activity in `external_id`, because the [vault](../security-model.md#health-data-vault)
+seals `metadata`. It takes the names the connector now stores under another type, so walks, unknown
+names and backcountry skiing (stored as `snow_sports`, still walking and running) stay. A day
+whose raw file is gone loses the wrong distance and does not get the right one. The recipe also
+deletes the hourly statistics of the hours it touched, whatever the provider, because they are
+sealed and count the ride. The `pg_advisory_xact_lock` line takes the lock that the ETL jobs and
+`ohs vault seal` hold for a user while they write samples and hourly statistics, so that none of them
+writes an hour that still counts the ride after the recipe has read its rows. Write the ids in
+lowercase, as Postgres prints them: the lock key is a text.
+
+```sql
+BEGIN;
+SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
+SELECT pg_advisory_xact_lock(hashtextextended('ohs_data.quantity_samples:<tenant id>:<user id>', 0));
+WITH gone AS (
+  DELETE FROM ohs_data.quantity_samples
+  WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>'
+    AND quantity_type = 'distance_walking_running_intraday'
+    AND external_id ~* '^epoch_[0-9]+_(.*wheelchair.*|cycling|cyclocross|bmx|virtual_ride'
+      '|(gravel|recumbent|track|indoor|hand|indoor_hand)_cycling|(road|mountain|downhill)_biking'
+      '|e_bike_(fitness|mountain)|((lap|open_water)_)?swimming|(indoor_)?rowing'
+      '|resort_(skiing|snowboarding|skiing_snowboarding)|(cross_country|skate)_skiing_ws'
+      '|skating_ws|inline_skating|stand_up_paddleboarding|kayaking|whitewater_rafting'
+      ')_distance_walking_running_intraday$'
+  RETURNING start_date)
+DELETE FROM ohs_data.quantity_hourly_sealed b
+USING (SELECT DISTINCT date_trunc('hour', start_date, 'UTC') AS bucket FROM gone) g
+WHERE b.tenant_id = '<tenant id>' AND b.user_id = '<user id>'
+  AND b.quantity_type = 'distance_walking_running_intraday' AND b.bucket = g.bucket;
+INSERT INTO ohs_sync.etl_jobs (tenant_id, user_id, provider, key, tier)
+SELECT o.tenant_id, o.user_id, o.provider, o.key, 'standard'
+FROM ohs_sync.raw_objects o
+WHERE o.provider = 'garmin' AND o.tenant_id = '<tenant id>' AND o.user_id = '<user id>'
+  AND NOT EXISTS (SELECT 1 FROM ohs_sync.etl_jobs j
+                  WHERE j.key = o.key AND j.status IN ('pending', 'running'));
+COMMIT;
+```
+
+Once the workers have run the jobs, run `ohs vault seal`. The jobs count again the hours whose walk
+is still in a raw file, and this command the others. Until then the API computes the statistics of
+those hours from the samples, so no walk is missing from an answer.
+
 Not pulled: activity details and FIT files (GPS tracks), Move IQ, health snapshots, women's
 health, enhanced beat-to-beat intervals. Values outside plausible ranges (a heart rate of 0, an
 SpO2 of 12 percent) are skipped.
@@ -376,6 +440,7 @@ third-party sources. If your Garmin app shows something else, open an
 
 - That apps created today can call the upload-window pull endpoints, and the 24 hour limit.
 - The notification keys, item fields and summary field names listed above.
+- The bodies of the deregistration and permission notices, and the permission names.
 - That notifications reach a URL with a `?token=` query string.
 - Which access token lifetime applies, and that refresh tokens rotate as the PDF shows.
 - The status Garmin answers for a summary type the user did not grant (400 or 403).

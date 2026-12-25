@@ -110,11 +110,9 @@ func TestHandleInbound_RejectsMalformed(t *testing.T) {
 	}
 }
 
-func TestHandleInbound_AcknowledgesDeregistrationsAndUnknownTypes(t *testing.T) {
+func TestHandleInbound_AcknowledgesUnknownTypes(t *testing.T) {
 	c := newFakeGarmin(t).connector()
-	evs, err := inbound(t, c, "/inbound/garmin", `{"deregistrations":[{"userId":"u","userAccessToken":"t"}],
-		"userPermissionsChange":[{"userId":"u","summaryId":"x","permissions":["ACTIVITY_EXPORT"],"changeTimeInSeconds":1772406000}],
-		"menstrualCycleTracking":[{"userId":"u","summaryId":"m"}]}`)
+	evs, err := inbound(t, c, "/inbound/garmin", `{"menstrualCycleTracking":[{"userId":"u","summaryId":"m"}]}`)
 	require.NoError(t, err)
 	assert.Empty(t, evs)
 
@@ -122,6 +120,44 @@ func TestHandleInbound_AcknowledgesDeregistrationsAndUnknownTypes(t *testing.T) 
 		evs, err := c.HandleInbound(context.Background(), httptest.NewRequest(m, "/inbound/garmin", nil))
 		require.NoError(t, err)
 		assert.Empty(t, evs)
+	}
+}
+
+func TestHandleInbound_GrantNotices(t *testing.T) {
+	c := newFakeGarmin(t).connector()
+	perm := func(user, list string, at int) string {
+		return `{"userId":"` + user + `","summaryId":"x","permissions":` + list +
+			`,"changeTimeInSeconds":` + strconv.Itoa(at) + `}`
+	}
+	for name, tc := range map[string]struct {
+		body string
+		want []connector.InboundEvent
+	}{
+		"deregistration": {`{"deregistrations":[{"userId":"u","userAccessToken":"t"}]}`,
+			[]connector.InboundEvent{{ProviderUserID: "u", Grant: connector.GrantRevoked}}},
+		"nothing left": {`{"userPermissionsChange":[` + perm("u", `[]`, 1772406000) + `]}`,
+			[]connector.InboundEvent{{ProviderUserID: "u", Grant: connector.GrantPaused}}},
+		"only a permission without data": {`{"userPermissionsChange":[` + perm("u", `["WORKOUT_IMPORT"]`, 1772406000) + `]}`,
+			[]connector.InboundEvent{{ProviderUserID: "u", Grant: connector.GrantPaused}}},
+		"activities only": {`{"userPermissionsChange":[` + perm("u", `["ACTIVITY_EXPORT"]`, 1772406000) + `]}`,
+			[]connector.InboundEvent{{ProviderUserID: "u", Grant: connector.GrantResumed}}},
+		"the latest change of a user wins": {`{"userPermissionsChange":[` + perm("u", `["HEALTH_EXPORT"]`, 1772406060) +
+			`,` + perm("u", `[]`, 1772406000) + `,` + perm("v", `[]`, 1772406000) + `]}`,
+			[]connector.InboundEvent{{ProviderUserID: "u", Grant: connector.GrantResumed},
+				{ProviderUserID: "v", Grant: connector.GrantPaused}}},
+		"a deregistration wins over a permission": {`{"deregistrations":[{"userId":"u"}],"userPermissionsChange":[` +
+			perm("u", `["HEALTH_EXPORT"]`, 1772406000) + `]}`,
+			[]connector.InboundEvent{{ProviderUserID: "u", Grant: connector.GrantRevoked}}},
+		"a list it cannot read changes nothing": {`{"userPermissionsChange":[` + perm("u", `"NONE"`, 1772406000) +
+			`,{"userId":"v"},` + perm("w", `null`, 1772406000) + `]}`, nil},
+	} {
+		evs, err := inbound(t, c, "/inbound/garmin", tc.body)
+		require.NoError(t, err, name)
+		if len(tc.want) == 0 {
+			assert.Empty(t, evs, name)
+			continue
+		}
+		assert.Equal(t, tc.want, evs, name)
 	}
 }
 

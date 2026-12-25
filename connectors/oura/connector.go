@@ -9,13 +9,16 @@
 // Keys: OHS_OURA_CLIENT_ID and OHS_OURA_CLIENT_SECRET, handed over by the
 // collect role with Configure (or set with Options in tests).
 //
-// Optional: OHS_OURA_VERIFICATION_TOKEN, the token the operator passes when
-// creating the application's webhook subscriptions. With it the webhook
-// routes (connector.PushConnector and connector.ChallengeResponder, see
-// inbound.go) are on: create and update notifications queue a pull of the
-// recent days, and a deleted sleep, workout or session is removed. Without
-// it they refuse everything, the 6 hour pull collects the data, and the only
-// deletions are the sleep periods Oura lists with type "deleted" or "rest".
+// Webhooks are on whenever the keys are set (connector.PushConnector and
+// connector.ChallengeResponder, see inbound.go): create and update
+// notifications queue a pull of the recent days, and a deleted sleep, workout
+// or session is removed. The application's subscriptions are kept by the
+// collect role (connector.AppSubscriber, see appsubs.go). Optional:
+// OHS_OURA_SUBSCRIPTIONS=off turns webhooks off, so that the 6 hour pull
+// collects the data and the only deletions are the sleep periods Oura lists
+// with type "deleted" or "rest"; OHS_OURA_VERIFICATION_TOKEN replaces the
+// verification token the connector derives from the client secret, for
+// subscriptions an operator created by hand.
 //
 // Updates and deletes. A daily document (activity, sleep score, readiness,
 // SpO2, stress, VO2 max) is re-sent with new values while its day is open:
@@ -56,6 +59,9 @@ const (
 const (
 	KeyClientID     = "CLIENT_ID"
 	KeyClientSecret = "CLIENT_SECRET"
+	// KeySubscriptions is empty or "on" (the default) or "off": whether the
+	// collect role keeps the application's webhook subscriptions.
+	KeySubscriptions = "SUBSCRIPTIONS"
 )
 
 func init() {
@@ -67,6 +73,8 @@ type Options struct {
 	ClientID, ClientSecret string
 	// VerificationToken is the optional webhook verification token.
 	VerificationToken string
+	// Subscriptions is empty or "on", or "off" (OHS_OURA_SUBSCRIPTIONS).
+	Subscriptions string
 	// AccountBase serves the consent page (/oauth/authorize), APIBase the
 	// token endpoint and the data. Tests point both at an httptest fake.
 	AccountBase, APIBase string
@@ -105,6 +113,7 @@ var (
 	_ connector.Revoker            = (*Connector)(nil)
 	_ connector.PushConnector      = (*Connector)(nil)
 	_ connector.ChallengeResponder = (*Connector)(nil)
+	_ connector.AppSubscriber      = (*Connector)(nil)
 	_ connector.KeyedConnector     = (*Connector)(nil)
 	_ connector.Configurable       = (*Connector)(nil)
 )
@@ -144,7 +153,7 @@ func New(o Options) *Connector {
 		c.sleep = pause
 	}
 	if o.ClientID != "" || o.ClientSecret != "" {
-		c.keys = connector.Config{KeyClientID: o.ClientID, KeyClientSecret: o.ClientSecret, KeyVerificationToken: o.VerificationToken}
+		c.keys = connector.Config{KeyClientID: o.ClientID, KeyClientSecret: o.ClientSecret, KeyVerificationToken: o.VerificationToken, KeySubscriptions: o.Subscriptions}
 	}
 	return c
 }
@@ -193,21 +202,26 @@ func (c *Connector) Enabled(cfg connector.Config) bool {
 	return cfg[KeyClientID] != "" && cfg[KeyClientSecret] != ""
 }
 
-// OptionalKeys lists the keys it also reads and runs without: VERIFICATION_TOKEN (webhooks).
-func (c *Connector) OptionalKeys() []string { return []string{KeyVerificationToken} }
+// OptionalKeys lists the keys it also reads and runs without: VERIFICATION_TOKEN
+// (webhooks) and SUBSCRIPTIONS.
+func (c *Connector) OptionalKeys() []string { return []string{KeyVerificationToken, KeySubscriptions} }
 
 // Configure hands the connector its keys (the OHS_OURA_* values of the
 // process configuration). It may be called again; the last call wins. Both
-// keys are required; VERIFICATION_TOKEN turns webhooks on.
+// keys are required; VERIFICATION_TOKEN replaces the token the connector
+// derives itself, and SUBSCRIPTIONS is empty, "on" or "off".
 func (c *Connector) Configure(cfg connector.Config) error {
 	if cfg[KeyClientID] == "" || cfg[KeyClientSecret] == "" {
 		return errors.New("oura: OHS_OURA_CLIENT_ID and OHS_OURA_CLIENT_SECRET are both required")
+	}
+	if v := cfg[KeySubscriptions]; v != "" && v != "on" && v != "off" {
+		return errors.New(`oura: OHS_OURA_SUBSCRIPTIONS must be empty, "on" or "off"`)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.keys = connector.Config{
 		KeyClientID: cfg[KeyClientID], KeyClientSecret: cfg[KeyClientSecret],
-		KeyVerificationToken: cfg[KeyVerificationToken],
+		KeyVerificationToken: cfg[KeyVerificationToken], KeySubscriptions: cfg[KeySubscriptions],
 	}
 	return nil
 }

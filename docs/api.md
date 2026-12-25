@@ -204,7 +204,8 @@ Sleep, Suunto): the daily totals take the sample's zone, then the user's, then U
 once: reads return 404 and the user's tokens stop working, so uploads get 401 (410 only for an
 upload whose token was accepted just before the deletion started). A stored `Idempotency-Key`
 response that created the user is deleted with them. A background job then revokes provider connections (best
-effort), deletes the user's raw files and every row, then the user.
+effort; a grant that another user of this server shares through the same provider account is kept
+until the last of them goes), deletes the user's raw files and every row, then the user.
 
 `GET /v1/deletions/{job_id}` reads that job with the same tenant key (another tenant's job is a
 404). Poll it until `status` is `done`:
@@ -290,7 +291,8 @@ already covers its window), and `POST /v1/users/{id}/connections/{provider}/sync
 queues every failed run of the connection (202 with `{"retried": n}`). See
 [background sync](background-sync.md#cloud-providers) and
 [sync history and connection health](sync-health.md). `DELETE /v1/users/{id}/connections/{provider}` revokes the
-grant (best effort) and stops pulling; data already collected is kept, unless you add
+grant (best effort, unless another connection on this server uses the same provider account:
+then the grant stays until the last of them is disconnected) and stops pulling; data already collected is kept, unless you add
 `?delete_data=true`, which also erases it (see [erasing one provider's data](#erasing-one-providers-data)).
 
 `GET /v1/users/{id}/freshness` says how up to date each source of the user is, Apple Health
@@ -573,9 +575,10 @@ FHIR Observations ([fhir.md](fhir.md#nutrition-logs)).
 
 ### Knowing when an upload is processed
 
-Processing is asynchronous. `GET /v1/users/{id}/coverage` returns record counts per provider and
-local day, `pending_jobs` (work not finished yet: ETL jobs, and provider pulls queued or
-running) and `parked_jobs` (ETL work that exhausted its retries and needs an operator). After an
+Processing is asynchronous. `GET /v1/users/{id}/coverage` returns, for each provider and local day,
+the number of records of the largest upload or pull (not a count of stored records),
+`pending_jobs` (work not finished yet: ETL jobs, and provider pulls queued or running) and
+`parked_jobs` (ETL work that exhausted its retries and needs an operator). After an
 upload, or after a user connects a provider (the backfill), poll until `pending_jobs` is 0. A
 pull that keeps failing stays pending while it retries: `GET /v1/users/{id}/freshness` gives
 its `last_error`. A server that would rather not poll can subscribe to the `data.written`

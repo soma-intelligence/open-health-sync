@@ -323,7 +323,8 @@ export interface PipelineSource {
   /** Active connections whose health is not ok. */
   broken: number;
   /**
-   * The tenant's records stored from this provider. A provider with records and no
+   * The sum of the coverage figures of this provider (the largest upload or pull of each
+   * day and metric), not a count of stored records. A provider with records and no
    * connection (app uploads, a demo seed) is listed for them.
    */
   records: number;
@@ -788,7 +789,7 @@ export interface UserToken {
  * `connection.needs_reauth`: a provider refused the user's grant; the user must connect again.
  * `connection.broken`: a connection stopped syncing; `reason` says why and `action` what fixes
  * it (`reconnect`: send the user through the connect flow; `wait`: it resumes by itself).
- * `connection.restored`: a broken connection synced again.
+ * `connection.restored`: a broken connection synced again, or a permission the user had withdrawn was given back (sent then, before any sync).
  * `tag.created`, `tag.updated`, `tag.deleted`: a time tag of the user was created, changed
  * or deleted through the API.
  * `consent.granted`, `consent.revoked`: a user granted or revoked data categories of a source.
@@ -1479,8 +1480,9 @@ export interface Coverage {
 export interface CoverageDay {
   provider: string;
   date: string;
-  /** Sum over metrics. */
+  /** Sum of `metrics`. */
   records: number;
+  /** Per metric, the number of records of the largest upload or pull for the day. */
   metrics: Record<string, number>;
   last_synced_at: string;
 }
