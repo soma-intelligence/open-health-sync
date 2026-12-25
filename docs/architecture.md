@@ -91,7 +91,8 @@ newer than those applied last, when the order of sources is set, when a first ti
 learnt, and when an operator runs `ohs admin restate --all`. It has two steps. `worn` corrects the
 clear mark that says a Health Connect record comes from a device worn on the body, and the sealed hourly
 statistics of those hours. `days` derives the daily summaries again, one provider and month at a time, and
-writes only those that change; it sends no webhook. The code is `internal/etl/restate.go`.
+writes only those that change; it sends no webhook. With a data retention set, it leaves the oldest two or
+three days as they are, since part of their samples may be gone. The code is `internal/etl/restate.go`.
 
 ## Storage
 
