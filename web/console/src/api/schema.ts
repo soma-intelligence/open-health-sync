@@ -79,7 +79,7 @@ export interface paths {
          *     it, and the zone may then be learnt again from the user's device uploads.
          *
          *     The zone applies to what is written from then on. A stored sample keeps the day it
-         *     was attributed to, and the daily summaries already derived are not recomputed.
+         *     was attributed to, so the daily summaries already derived keep their days.
          *
          */
         patch: operations["updateUser"];
