@@ -303,8 +303,8 @@ func TestDerivedDayFollowsAHeartRecord(t *testing.T) {
 		require.Equal(t, []heartDay{{"2026-05-10", 0, 40}}, e.heartDays("dev"))
 		write(rec(41, 1, "")) // ends before midnight
 		require.Equal(t, []heartDay{{"2026-05-09", 0, 41}}, e.heartDays("dev"))
-		write(rec(42, 1, "2026-05-08"))
-		require.Equal(t, []heartDay{{"2026-05-08", 0, 42}}, e.heartDays("dev"))
+		write(rec(41, 1, "2026-05-08")) // the date alone
+		require.Equal(t, []heartDay{{"2026-05-08", 0, 41}}, e.heartDays("dev"))
 		at = at.Add(24 * time.Hour) // the start moved
 		write(rec(43, 8, ""))
 		require.Equal(t, []heartDay{{"2026-05-11", 0, 43}}, e.heartDays("dev"))

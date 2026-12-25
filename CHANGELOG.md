@@ -78,6 +78,7 @@ release may change the API, the configuration or the database schema.
   though their records stayed.
 - Two devices of one Fitbit account that send the same minute, a tracker and a phone, no longer count twice in the
   steps, distance and energy of the day.
+- A sample sent again with another `summary_date` alone goes to that day. It kept the first one.
 - Eight Sleep and Ultrahuman send the HRV of the night as an `hrv_rmssd` sample too, beside its readings.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.

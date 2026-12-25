@@ -351,6 +351,10 @@ type shape struct {
 	// derive computes the promoted columns, in promoted order, from a full
 	// base row.
 	derive func(sc scope, get func(column string) any) []any
+	// refiles are the promoted columns whose change replaces a stored row as that
+	// of a figure does, also when the new copy has none: the date a provider files a
+	// sample under.
+	refiles []string
 	// keepsEnd says that a Replaceable copy without an end_date never
 	// replaces a stored row that has one (reopens, endGuard), and that a copy
 	// with one always replaces a stored row without (closes, fresh).
@@ -383,6 +387,29 @@ func newShape(table string, base, promoted []string, derive func(scope, func(str
 		}
 	}
 	return s
+}
+
+// refiling sets refiles and returns s.
+func (s *shape) refiling(columns ...string) *shape {
+	s.refiles = columns
+	return s
+}
+
+// refiled reports whether a new base row has another value in a column of refiles
+// than the stored row.
+func (s *shape) refiled(sc scope, base []any, stored Row) bool {
+	if len(s.refiles) == 0 {
+		return false
+	}
+	now := s.derive(sc, func(c string) any {
+		if p, ok := s.index[c]; ok {
+			return base[p]
+		}
+		return nil
+	})
+	return slices.ContainsFunc(s.refiles, func(c string) bool {
+		return !sameValue(now[slices.Index(s.promoted, c)], stored[c])
+	})
 }
 
 // keepingEnd sets keepsEnd and returns s.
@@ -574,6 +601,9 @@ func (s *shape) sealedDistinct(alias, src string, figures []string) string {
 	old, now := []string{alias + ".content_mac"}, []string{src + ".content_mac"}
 	for _, f := range s.clearFigures(figures) {
 		old, now = append(old, alias+"."+f), append(now, src+"."+f)
+	}
+	for _, c := range s.refiles {
+		old, now = append(old, alias+"."+c), append(now, src+"."+c)
 	}
 	return "(" + strings.Join(old, ", ") + ") IS DISTINCT FROM (" + strings.Join(now, ", ") + ")"
 }

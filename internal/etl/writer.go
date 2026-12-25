@@ -737,8 +737,9 @@ func insertMissing(ctx context.Context, tx TxLike, sc scope, table, timeCol, kin
 // temp to the stored rows with the same (kindCol, timeCol, content_hash), and
 // returns how many stored rows changed. The kind is part of the join so each
 // staged row finds its stored copy through the type index. extra are the
-// promoted columns that follow metadata.
-func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kindCol, temp string, figures, extra []string, wd window) (int, error) {
+// promoted columns that follow metadata, refiles those of them whose change
+// counts as one of a figure (shape.refiles).
+func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kindCol, temp string, figures, extra, refiles []string, wd window) (int, error) {
 	at := pgx.Identifier{timeCol}.Sanitize()
 	kind := pgx.Identifier{kindCol}.Sanitize()
 	set := make([]string, 0, len(figures)+2+len(extra))
@@ -753,6 +754,9 @@ func updateStored(ctx context.Context, tx TxLike, sc scope, table, timeCol, kind
 	set = append(set, "metadata = s.metadata", "captured_at = s.captured_at")
 	for _, x := range extra {
 		set = append(set, x+" = s."+x)
+	}
+	for _, x := range refiles {
+		stored, merged = append(stored, "t."+x), append(merged, "s."+x)
 	}
 	tag, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %[1]s t SET %[2]s FROM %[3]s s
 		WHERE t.tenant_id = $1 AND t.user_id = $2 AND t.%[4]s BETWEEN $3 AND $4

@@ -80,7 +80,7 @@ func quantitySampleRow(sc scope, s model.QuantitySample) []any {
 }
 
 // quantityShape is the write form of quantity_samples (vaultrows.go).
-var quantityShape = newShape(tQuantity, quantitySampleColumns, quantityPromoted, deriveQuantity)
+var quantityShape = newShape(tQuantity, quantitySampleColumns, quantityPromoted, deriveQuantity).refiling("summary_date")
 
 // quantityFigures are the columns a Replaceable quantity sample replaces. The end
 // is one: which records of another source it hides in a day depends on it.
@@ -264,7 +264,7 @@ func upsertQuantityClear(ctx context.Context, tx TxLike, sc scope, upsert []mode
 	if err != nil {
 		return 0, 0, err
 	}
-	if changed, err = updateStored(ctx, tx, sc, tQuantity, "start_date", "quantity_type", temp, quantityFigures, quantityFollowMetadata, kw.all); err != nil {
+	if changed, err = updateStored(ctx, tx, sc, tQuantity, "start_date", "quantity_type", temp, quantityFigures, quantityFollowMetadata, quantityShape.refiles, kw.all); err != nil {
 		return 0, 0, err
 	}
 	if added, err = insertMissing(ctx, tx, sc, tQuantity, "start_date", "quantity_type", temp, columns, kw); err != nil {
@@ -394,7 +394,7 @@ func mergeUpserts(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, t
 				continue
 			}
 			merged, changed := s.mergeStored(b, st, figures)
-			if !changed {
+			if !changed && !s.refiled(sc, b, st) {
 				m.unchanged++
 				if ordered && (!known || captured.After(at)) {
 					id, _ := st.int("id")
@@ -551,8 +551,8 @@ const quantityFiled = `SELECT k.i, q.provider, q.end_date, q.tz, to_char(q.summa
 
 // staleRefiled notes the days a stored sample was on when a Replaceable copy with
 // the same start names another zone or ends elsewhere: the new copy takes the zone
-// and the end with it, and no longer hides what it hid there. The day of a heart sample
-// is noted whether it changes or not.
+// and the end with it, and no longer hides what it hid there. A heart sample is on
+// another day as well when its end or the date it names says so.
 func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) error {
 	var idx []int32
 	var types, hashes []string
@@ -588,7 +588,16 @@ func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.Quan
 	for _, f := range found {
 		s := samples[f.I]
 		moved := !s.EndDate.IsZero() && (f.End == nil || f.End.UnixMicro() != s.EndDate.UnixMicro())
-		if dayMeans[s.QuantityType] != "" || moved || !localDate(s.StartDate, zoneMetadata(f.Zone)).Equal(dateOnly(s.StartDate.In(sc.location(s.Metadata)))) {
+		if dayMeans[s.QuantityType] != "" && !moved {
+			var named any
+			if d := parseSummaryDays([]*string{f.Date}); len(d) > 0 {
+				named = d[0]
+			}
+			loc := sc.location(s.Metadata)
+			moved = !meanDate(s.StartDate, deref0(f.End), named, sampleLocation(zoneMetadata(f.Zone))).Equal(
+				meanDate(s.StartDate, s.EndDate, metaDate(s.Metadata, model.MetadataSummaryDate), loc))
+		}
+		if moved || !localDate(s.StartDate, zoneMetadata(f.Zone)).Equal(dateOnly(s.StartDate.In(sc.location(s.Metadata)))) {
 			removedSample{f.Date, s.QuantityType, s.StartDate, f.End, f.Zone}.addDays(sc.stale, f.Provider)
 		}
 	}
