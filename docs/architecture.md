@@ -79,12 +79,13 @@ after a mapper fix ([self-hosting](self-hosting.md#operating-notes) has the requ
 Some corrections need no raw file: the stored records hold what the new rule reads. A background
 pass of the `etl` role applies those, the way old rows are sealed: one process at a time, one user
 after another, resting so that it works half of the time at most. It works in transactions of one
-month of a user, under the locks the writer takes, and each one stores how far it got
-(`ohs_sync.restates`) with its changes, so a pass that is cut goes on from there and an upload can
-come at any moment. A user gets a pass when the rules of the binary are newer than those applied
-last, when the order of sources is set, and when a first time zone is set or learnt. Its one step
-today corrects the clear mark that says a Health Connect record comes from a device worn on the
-body, and the sealed hourly statistics of those hours. The code is `internal/etl/restate.go`.
+month of a user (one day when the month is dense), under the locks the writer takes, and each one
+stores how far it got (`ohs_sync.restates`) with its changes, so a pass that is cut goes on from
+there and an upload can come at any moment. A user gets a pass when the rules of the binary are
+newer than those applied last, when the order of sources is set, when a first time zone is set or
+learnt, and when an operator runs `ohs admin restate --all`. Its one step today corrects the clear
+mark that says a Health Connect record comes from a device worn on the body, and the sealed hourly
+statistics of those hours. The code is `internal/etl/restate.go`.
 
 ## Storage
 

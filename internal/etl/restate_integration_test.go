@@ -26,7 +26,7 @@ import (
 )
 
 func (e *env) restater() *Restater {
-	r := &Restater{Pool: e.pool, Vault: e.v, Share: 1, Delay: time.Millisecond, Every: time.Millisecond, Retry: time.Millisecond}
+	r := &Restater{Pool: e.pool, Vault: e.v, Share: 1, Delay: time.Millisecond, Every: time.Millisecond, Retry: time.Nanosecond}
 	if e.clear {
 		r.Vault = nil
 	}
@@ -356,6 +356,29 @@ func TestRestateLeavesADeletedUserAlone(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{e.user, e.user, e.user}, seen)
 	assert.EqualValues(t, 1, e.scalar(`SELECT count(*) FROM ohs_sync.restates`))
 
+	// A deletion that starts while a part runs waits for it, and the next part
+	// finds the user gone.
+	require.NoError(t, restate.Request(ctx, e.pool, e.tenant, e.user))
+	seen = nil
+	deleted := make(chan error, 1)
+	steps[0].run = func(_ context.Context, _ pgx.Tx, sc scope, _ string) (string, error) {
+		seen = append(seen, sc.user)
+		go func() {
+			_, err := e.pool.Exec(ctx, `UPDATE ohs_core.end_users SET status = 'deleting' WHERE id = $1`, sc.user)
+			deleted <- err
+		}()
+		require.Eventually(t, func() bool {
+			return e.stored(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE ohs_core.end_users%'
+				AND datname = current_database()`) == 1
+		}, 20*time.Second, 5*time.Millisecond)
+		return "a", nil
+	}
+	n, err = e.restater().pass(ctx, steps)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	assert.Equal(t, []uuid.UUID{e.user}, seen)
+	require.NoError(t, <-deleted)
+
 	require.NoError(t, restate.Request(ctx, e.pool, e.tenant, gone))
 	assert.EqualValues(t, 1, e.scalar(`SELECT count(*) FROM ohs_sync.restates`), "a request writes nothing for them")
 }
@@ -373,10 +396,7 @@ func TestRestateGoesOnPastAUserWithoutKeys(t *testing.T) {
 	e.process(e.upload(e.tenant, e.user, "health_connect", "records", record))
 	e.exec(`UPDATE ohs_data.quantity_samples SET worn = false`)
 
-	var logs bytes.Buffer
-	was := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(was) })
+	logs := captureLogs(t)
 	// A vault without the keys of the user in its cache, as after a start.
 	r := e.restater()
 	r.Vault = e.freshVault()
@@ -386,6 +406,7 @@ func TestRestateGoesOnPastAUserWithoutKeys(t *testing.T) {
 	assert.Equal(t, "true", e.wornOf(tQuantity))
 	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("restate: user failed")))
 	assert.Contains(t, logs.String(), broken.String())
+	assert.Contains(t, logs.String(), "step=worn", "the step they are at, although nothing could start")
 	assert.NotContains(t, logs.String(), "41234")
 	assert.NotContains(t, logs.String(), "com.example.band")
 }
@@ -464,4 +485,144 @@ func TestRestateRun(t *testing.T) {
 	require.Eventually(t, upToDate, 20*time.Second, 10*time.Millisecond)
 	cancel()
 	require.NoError(t, <-done)
+}
+
+// captureLogs collects what is logged until the test ends.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	var logs bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	return &logs
+}
+
+// A record that does not open keeps its part from being done. Once that lasted
+// longer than a key can be cached, the part is set aside, noted, and the pass goes
+// on. The next pass tries it again.
+func TestRestateSetsAsideAPartThatDoesNotOpen(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.reg.Register(healthconnect.New())
+	e.process(e.upload(e.tenant, e.user, "health_connect", "records",
+		hcSteps("s-1", "2026-02-02T10:00:00Z", "2026-02-02T10:10:00Z", 400, "com.example.band", "fitness_band"),
+		hcSteps("s-2", "2026-03-02T10:00:00Z", "2026-03-02T10:10:00Z", 300, "com.example.band", "fitness_band")))
+	e.exec(`UPDATE ohs_data.quantity_samples SET worn = false WHERE user_id = $1`, e.user)
+	flip := func() {
+		e.exec(`UPDATE ohs_data.quantity_samples SET sealed = set_byte(sealed, length(sealed) - 1, get_byte(sealed, length(sealed) - 1) # 255)
+			WHERE user_id = $1 AND start_date < '2026-03-01'`, e.user)
+	}
+	aside := func() string {
+		return e.asStored(`SELECT array_to_string(set_aside, ',') FROM ohs_sync.restates WHERE user_id = $1`, e.user)
+	}
+	flip()
+
+	for range 2 {
+		_, err := e.restater().Pass(ctx)
+		require.ErrorIs(t, err, vault.ErrOpen, "the key can still be an old one from the cache")
+		require.Empty(t, aside())
+	}
+	e.exec(`UPDATE ohs_sync.restates SET failed_at = failed_at - INTERVAL '11 minutes' WHERE user_id = $1`, e.user)
+	logs := captureLogs(t)
+	assert.Equal(t, 1, e.pass())
+	assert.Equal(t, "worn 2026-02", aside())
+	assert.Equal(t, "false true", e.wornOf(tQuantity))
+	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("restate: part set aside")))
+	assert.NotContains(t, logs.String(), "2026-02 ")
+	assert.Zero(t, e.pass(), "the user is up to date")
+
+	flip()
+	require.NoError(t, restate.Request(ctx, e.pool, e.tenant, e.user))
+	assert.Equal(t, 1, e.pass())
+	assert.Empty(t, aside())
+	assert.Equal(t, "true true", e.wornOf(tQuantity))
+}
+
+// Any other failure is tried again later and later, and its part never set aside.
+// A request tries at once.
+func TestRestateBacksOff(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	calls := 0
+	steps := []restateStep{{"one", func(context.Context, pgx.Tx, scope, string) (string, error) {
+		calls++
+		return "", errors.New("cut")
+	}}}
+	r := e.restater()
+	r.Retry = time.Hour
+	wait := func() time.Duration {
+		var d time.Duration
+		require.NoError(t, e.pool.QueryRow(ctx, `SELECT retry_at - clock_timestamp() FROM ohs_sync.restates WHERE user_id = $1`, e.user).Scan(&d))
+		return d
+	}
+	for i, want := range []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 6 * time.Hour, 6 * time.Hour} {
+		_, err := r.pass(ctx, steps)
+		require.Error(t, err)
+		require.InDelta(t, want.Seconds(), wait().Seconds(), 60)
+		n, err := r.pass(ctx, steps)
+		require.NoError(t, err)
+		require.Zero(t, n)
+		require.Equal(t, i+1, calls, "not before its time")
+		e.exec(`UPDATE ohs_sync.restates SET retry_at = now(), failed_at = failed_at - INTERVAL '1 day' WHERE user_id = $1`, e.user)
+	}
+	_, err := r.pass(ctx, steps)
+	require.Error(t, err)
+	require.NoError(t, restate.Request(ctx, e.pool, e.tenant, e.user))
+	_, err = r.pass(ctx, steps)
+	require.Error(t, err)
+	assert.Equal(t, 7, calls)
+	assert.Equal(t, "0", e.asStored(`SELECT cardinality(set_aside)::text FROM ohs_sync.restates WHERE user_id = $1`, e.user))
+}
+
+// A user who only asked for a pass does not wait for the end of a first pass over
+// everyone: their turn comes before the next page, once in a pass.
+func TestRestateServesRequestsBetweenPages(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	second, asks := e.newUser(e.tenant), e.newUser(e.tenant)
+	e.exec(`INSERT INTO ohs_sync.restates (tenant_id, user_id, rules) VALUES ($1, $2, $3)`, e.tenant, asks, restateRules)
+	var seen []uuid.UUID
+	steps := []restateStep{{"one", func(_ context.Context, _ pgx.Tx, sc scope, _ string) (string, error) {
+		seen = append(seen, sc.user)
+		return "", restate.Request(ctx, e.pool, e.tenant, asks)
+	}}}
+	r := e.restater()
+	r.page = 1
+	n, err := r.pass(ctx, steps)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+	assert.Equal(t, []uuid.UUID{e.user, asks, second}, seen)
+
+	// They asked again meanwhile: before the first page too.
+	seen = nil
+	e.exec(`UPDATE ohs_sync.restates SET rules = $2 WHERE user_id <> $1`, asks, restateRules-1)
+	n, err = r.pass(ctx, steps)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+	assert.Equal(t, []uuid.UUID{asks, e.user, second}, seen)
+}
+
+// A month with many samples is done in days, so that no transaction holds too much.
+func TestRestateWornCutsADenseMonth(t *testing.T) {
+	e := newEnv(t)
+	e.reg.Register(healthconnect.New())
+	var lines []string
+	for i, at := range []string{"2026-03-01T10", "2026-03-01T11", "2026-03-05T10", "2026-03-05T23", "2026-03-31T23", "2026-04-02T10"} {
+		lines = append(lines, hcSteps(fmt.Sprintf("s-%d", i), at+":00:00Z", at+":10:00Z", 100, "com.example.band", "fitness_band"))
+	}
+	e.process(e.upload(e.tenant, e.user, "health_connect", "records", lines...))
+	e.exec(`UPDATE ohs_data.quantity_samples SET worn = false WHERE user_id = $1`, e.user)
+	was := wornDense
+	wornDense = 2
+	t.Cleanup(func() { wornDense = was })
+	var parts []string
+	n, err := e.restater().pass(context.Background(), []restateStep{{"worn", func(ctx context.Context, tx pgx.Tx, sc scope, after string) (string, error) {
+		next, err := restateWorn(ctx, tx, sc, after)
+		parts = append(parts, next)
+		return next, err
+	}}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, []string{"2026-03-01", "2026-03-05", "2026-03", "2026-04", ""}, parts)
+	assert.Equal(t, "true true true true true true", e.wornOf(tQuantity))
+	assert.Equal(t, e.expectedBuckets(), e.storedBuckets("com.example.band"))
 }

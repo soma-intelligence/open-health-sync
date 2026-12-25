@@ -477,6 +477,23 @@ command, works half of the time at most and goes on where it was after a restart
 all to correct, took 7 seconds of work, so about 15 with the rests. The log says
 [`restate: pass done`](observability.md#logs) at the end.
 
+What an old process stores after a user had their pass keeps the old rule, and nothing corrects it by
+itself. Ask for a new pass over everyone when an old process may have written beside the new one: at the
+end of a rolling upgrade, and after a rollback once the new version runs again:
+
+```sh
+docker compose --env-file .env -f deploy/docker-compose.yml exec ohs /ohs admin restate --all
+```
+
+A stored record that no longer opens (a damaged row, a lost key) stops the pass of its user. After more
+than the life of a cached key the pass goes on without that part, a month or a day, and logs
+`restate: part set aside`. This lists the parts; the command above tries them again once the cause is
+repaired:
+
+```sql
+SELECT tenant_id, user_id, set_aside FROM ohs_sync.restates WHERE set_aside <> '{}';
+```
+
 With the Helm chart, see [Upgrading](helm.md#upgrading) there: a Job applies the migrations
 before the new pods start.
 
