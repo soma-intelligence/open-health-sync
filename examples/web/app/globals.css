@@ -37,12 +37,13 @@
   --ring: 0 0 0 3px rgb(31 107 73 / 22%);
   --x-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13'%3E%3Cpath d='M1 1l11 11M12 1L1 12' stroke='%23181814' stroke-opacity='.3' fill='none'/%3E%3C/svg%3E");
 
-  /* Charts: one series in the accent; sleep stages in four validated categorical hues. */
+  /* Charts: one series in the accent; sleep stages in four validated categorical hues, sleep without a stage in grey. */
   --series: #1f6b49;
   --series-wash: rgb(31 107 73 / 10%);
   --stage-deep: #2a78d6;
   --stage-light: #1baf7a;
   --stage-rem: #6250d6;
+  --stage-asleep: #7d8794;
   --stage-awake: #eb6834;
 
   --radius: 20px;
@@ -91,6 +92,7 @@
     --stage-deep: #3987e5;
     --stage-light: #199e70;
     --stage-rem: #9085e9;
+    --stage-asleep: #808b99;
     --stage-awake: #d95926;
     color-scheme: dark;
   }

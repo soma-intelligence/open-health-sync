@@ -245,10 +245,16 @@ function RestingHeartRate({ samples }: { samples: Sample[] }) {
 }
 
 function Night({ night }: { night: SleepSession }) {
+  const deep = night.deep_sleep_seconds ?? 0;
+  const light = night.light_sleep_seconds ?? 0;
+  const rem = night.rem_sleep_seconds ?? 0;
+  // Sleep the source did not split into stages counts in the total alone.
+  const asleep = Math.max(0, (night.total_sleep_seconds ?? 0) - deep - light - rem);
   const stages = [
-    { key: "deep", name: "Deep", seconds: night.deep_sleep_seconds ?? 0 },
-    { key: "light", name: "Light", seconds: night.light_sleep_seconds ?? 0 },
-    { key: "rem", name: "REM", seconds: night.rem_sleep_seconds ?? 0 },
+    { key: "deep", name: "Deep", seconds: deep },
+    { key: "light", name: "Light", seconds: light },
+    { key: "rem", name: "REM", seconds: rem },
+    ...(asleep > 0 ? [{ key: "asleep", name: "Asleep", seconds: asleep }] : []),
     { key: "awake", name: "Awake", seconds: night.awake_seconds ?? 0 },
   ];
   const total = stages.reduce((sum, s) => sum + s.seconds, 0);
