@@ -5542,12 +5542,12 @@ export interface components {
                 types?: string[];
                 /**
                  * Format: date
-                 * @description data.written. First data day.
+                 * @description data.written. First day with new records or a changed daily total.
                  */
                 first_day?: string;
                 /**
                  * Format: date
-                 * @description data.written. Last data day.
+                 * @description data.written. Last day with new records or a changed daily total.
                  */
                 last_day?: string;
                 /** @description data.deleted. */
@@ -5933,6 +5933,51 @@ export interface components {
             external_id?: string | null;
             metadata: components["schemas"]["Metadata"];
         };
+        /** @description Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+         *     those of a day the server added up from samples (`derived` is true).
+         *      */
+        DailyMetadata: {
+            timezone?: string;
+            /** @description True when the server added the day up from samples. */
+            derived?: boolean;
+            basal_kcal?: number;
+            distance_cycling_m?: number;
+            /** @description What each total of a derived day is made of, by quantity type. */
+            totals?: {
+                [key: string]: components["schemas"]["DayTotal"];
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        DayTotal: {
+            /** @description The total, in the unit of the quantity type. */
+            value: number;
+            /** @description The total without what a person typed by hand. Absent when nothing typed bears on the day. */
+            measured?: number;
+            /** @description True when a counted record does not say whether it was typed. */
+            unknown?: boolean;
+            /** @description How many records the total counts. */
+            records: number;
+            /** @description The smallest of them. */
+            min: number;
+            /** @description The largest of them. */
+            max: number;
+            /** @description The sources behind the total, the largest share first. */
+            sources: components["schemas"]["DaySource"][];
+        };
+        DaySource: {
+            /** @description The source slug. */
+            source: string;
+            source_name?: string;
+            source_bundle_id?: string;
+            device_id?: string;
+            product_type?: string;
+            device_type?: string;
+            /** @description True for a device worn on the body. */
+            worn?: boolean;
+            /** @description Its part of the total, from 0 to 1. */
+            share: number;
+        };
         DailySummary: components["schemas"]["Provenance"] & {
             /** Format: int64 */
             id: number;
@@ -5953,7 +5998,7 @@ export interface components {
             floors_climbed?: number | null;
             resting_hr?: number | null;
             hrv_avg_ms?: number | null;
-            metadata: components["schemas"]["Metadata"];
+            metadata: components["schemas"]["DailyMetadata"];
             /** @description Merged view only: the source of each figure, keyed by the figure's name
              *     (for example `{"step_count": "apple_health", "readiness_score": "oura"}`).
              *      */

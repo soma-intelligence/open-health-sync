@@ -959,9 +959,9 @@ export interface WebhookEventData {
   records?: Record<string, number>;
   /** data.written. The metrics the sync held. */
   types?: string[];
-  /** data.written. First data day. */
+  /** data.written. First day with new records or a changed daily total. */
   first_day?: string;
-  /** data.written. Last data day. */
+  /** data.written. Last day with new records or a changed daily total. */
   last_day?: string;
   /** data.deleted. */
   records_deleted?: number;
@@ -1309,6 +1309,52 @@ export interface NutritionLog {
   metadata: Metadata;
 }
 
+/**
+ * Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+ * those of a day the server added up from samples (`derived` is true).
+ */
+export interface DailyMetadata {
+  timezone?: string;
+  /** True when the server added the day up from samples. */
+  derived?: boolean;
+  basal_kcal?: number;
+  distance_cycling_m?: number;
+  /** What each total of a derived day is made of, by quantity type. */
+  totals?: Record<string, DayTotal>;
+  [member: string]: unknown;
+}
+
+export interface DayTotal {
+  /** The total, in the unit of the quantity type. */
+  value: number;
+  /** The total without what a person typed by hand. Absent when nothing typed bears on the day. */
+  measured?: number;
+  /** True when a counted record does not say whether it was typed. */
+  unknown?: boolean;
+  /** How many records the total counts. */
+  records: number;
+  /** The smallest of them. */
+  min: number;
+  /** The largest of them. */
+  max: number;
+  /** The sources behind the total, the largest share first. */
+  sources: DaySource[];
+}
+
+export interface DaySource {
+  /** The source slug. */
+  source: string;
+  source_name?: string;
+  source_bundle_id?: string;
+  device_id?: string;
+  product_type?: string;
+  device_type?: string;
+  /** True for a device worn on the body. */
+  worn?: boolean;
+  /** Its part of the total, from 0 to 1. */
+  share: number;
+}
+
 export interface DailySummary {
   /** The integration the record came through (apple_health, withings...). */
   provider: string;
@@ -1331,8 +1377,11 @@ export interface DailySummary {
   floors_climbed?: number | null;
   resting_hr?: number | null;
   hrv_avg_ms?: number | null;
-  /** Provider fields kept as is, plus timezone (IANA name) when known. */
-  metadata: Metadata;
+  /**
+   * Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+   * those of a day the server added up from samples (`derived` is true).
+   */
+  metadata: DailyMetadata;
   /**
    * Merged view only: the source of each figure, keyed by the figure's name
    * (for example `{"step_count": "apple_health", "readiness_score": "oura"}`).

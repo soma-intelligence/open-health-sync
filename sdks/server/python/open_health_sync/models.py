@@ -950,9 +950,9 @@ class WebhookEventData(TypedDict, total=False):
     records: Dict[str, int]
     # data.written. The metrics the sync held.
     types: List[str]
-    # data.written. First data day.
+    # data.written. First day with new records or a changed daily total.
     first_day: str
-    # data.written. Last data day.
+    # data.written. Last day with new records or a changed daily total.
     last_day: str
     # data.deleted.
     records_deleted: int
@@ -1316,6 +1316,57 @@ class NutritionLog(_NutritionLogRequired, total=False):
     external_id: Optional[str]
 
 
+class DailyMetadata(TypedDict, total=False):
+    """Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+    those of a day the server added up from samples (`derived` is true).
+    """
+
+    timezone: str
+    # True when the server added the day up from samples.
+    derived: bool
+    basal_kcal: float
+    distance_cycling_m: float
+    # What each total of a derived day is made of, by quantity type.
+    totals: Dict[str, DayTotal]
+
+
+class _DayTotalRequired(TypedDict):
+    # The total, in the unit of the quantity type.
+    value: float
+    # How many records the total counts.
+    records: int
+    # The smallest of them.
+    min: float
+    # The largest of them.
+    max: float
+    # The sources behind the total, the largest share first.
+    sources: List[DaySource]
+
+
+class DayTotal(_DayTotalRequired, total=False):
+    # The total without what a person typed by hand. Absent when nothing typed bears on the day.
+    measured: float
+    # True when a counted record does not say whether it was typed.
+    unknown: bool
+
+
+class _DaySourceRequired(TypedDict):
+    # The source slug.
+    source: str
+    # Its part of the total, from 0 to 1.
+    share: float
+
+
+class DaySource(_DaySourceRequired, total=False):
+    source_name: str
+    source_bundle_id: str
+    device_id: str
+    product_type: str
+    device_type: str
+    # True for a device worn on the body.
+    worn: bool
+
+
 class _DailySummaryRequired(TypedDict):
     # The integration the record came through (apple_health, withings...).
     provider: str
@@ -1326,8 +1377,9 @@ class _DailySummaryRequired(TypedDict):
     id: int
     # The user's local calendar day.
     date: str
-    # Provider fields kept as is, plus timezone (IANA name) when known.
-    metadata: Metadata
+    # Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+    # those of a day the server added up from samples (`derived` is true).
+    metadata: DailyMetadata
 
 
 class DailySummary(_DailySummaryRequired, total=False):
@@ -2990,8 +3042,11 @@ __all__ = [
     "CreatedAPIKey",
     "CreatedAdminTenant",
     "CreatedShare",
+    "DailyMetadata",
     "DailySummary",
     "DailySummaryPage",
+    "DaySource",
+    "DayTotal",
     "DeleteConnectionResponse",
     "DeleteProviderDataResponse",
     "DeleteUserResponse",

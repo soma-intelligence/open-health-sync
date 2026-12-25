@@ -7934,8 +7934,8 @@ components:
               type: array
               items: { type: string }
               description: data.written. The metrics the sync held.
-            first_day: { type: string, format: date, description: "data.written. First data day." }
-            last_day: { type: string, format: date, description: "data.written. Last data day." }
+            first_day: { type: string, format: date, description: "data.written. First day with new records or a changed daily total." }
+            last_day: { type: string, format: date, description: "data.written. Last day with new records or a changed daily total." }
             records_deleted: { type: integer, description: data.deleted. }
             job_id: { type: string, format: uuid, description: "data.erased. The deletion job that finished." }
             tag_id: { type: string, format: uuid, description: "tag.created, tag.updated and tag.deleted." }
@@ -8253,6 +8253,52 @@ components:
             external_id: { type: [string, "null"] }
             metadata: { $ref: "#/components/schemas/Metadata" }
 
+    DailyMetadata:
+      type: object
+      description: |
+        Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+        those of a day the server added up from samples (`derived` is true).
+      properties:
+        timezone: { type: string }
+        derived: { type: boolean, description: True when the server added the day up from samples. }
+        basal_kcal: { type: number }
+        distance_cycling_m: { type: number }
+        totals:
+          type: object
+          description: What each total of a derived day is made of, by quantity type.
+          additionalProperties: { $ref: "#/components/schemas/DayTotal" }
+      additionalProperties: true
+
+    DayTotal:
+      type: object
+      required: [value, records, min, max, sources]
+      properties:
+        value: { type: number, description: "The total, in the unit of the quantity type." }
+        measured:
+          type: number
+          description: The total without what a person typed by hand. Absent when nothing typed bears on the day.
+        unknown: { type: boolean, description: True when a counted record does not say whether it was typed. }
+        records: { type: integer, description: How many records the total counts. }
+        min: { type: number, description: The smallest of them. }
+        max: { type: number, description: The largest of them. }
+        sources:
+          type: array
+          description: "The sources behind the total, the largest share first."
+          items: { $ref: "#/components/schemas/DaySource" }
+
+    DaySource:
+      type: object
+      required: [source, share]
+      properties:
+        source: { type: string, description: The source slug. }
+        source_name: { type: string }
+        source_bundle_id: { type: string }
+        device_id: { type: string }
+        product_type: { type: string }
+        device_type: { type: string }
+        worn: { type: boolean, description: True for a device worn on the body. }
+        share: { type: number, description: "Its part of the total, from 0 to 1." }
+
     DailySummary:
       allOf:
         - $ref: "#/components/schemas/Provenance"
@@ -8273,7 +8319,7 @@ components:
             floors_climbed: { type: [integer, "null"] }
             resting_hr: { type: [number, "null"] }
             hrv_avg_ms: { type: [number, "null"] }
-            metadata: { $ref: "#/components/schemas/Metadata" }
+            metadata: { $ref: "#/components/schemas/DailyMetadata" }
             sources:
               type: object
               additionalProperties: { type: string }
