@@ -290,6 +290,10 @@ func hiddenBy(better []*dayStream, r dayRecord) bool {
 // does, so a day computed again gives the same bits whatever the order of its
 // records. The caller has dropped values that are not finite.
 func ratOf(v float64) *big.Rat {
+	// A whole number needs no text: most counts are one.
+	if v == math.Trunc(v) && math.Abs(v) < 1e15 {
+		return new(big.Rat).SetInt64(int64(v))
+	}
 	r, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'g', 15, 64))
 	return r
 }

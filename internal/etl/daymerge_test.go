@@ -409,3 +409,10 @@ func TestDayTotalJSONNames(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"value":5,"measured":4,"unknown":true,"records":2,"min":1,"max":4,"sources":[{"source":"s","source_name":"n","source_bundle_id":"b","device_id":"d","product_type":"p","device_type":"t","worn":true,"share":1}]}`, string(b))
 }
+
+func TestRatOf(t *testing.T) {
+	for v, want := range map[float64]string{0: "0", 7: "7", -12: "-12", 999999999999999: "999999999999999", 1e15: "1000000000000000",
+		0.1: "1/10", 2.5: "5/2", 0.1 + 0.2: "3/10"} {
+		assert.Equal(t, want, ratOf(v).RatString())
+	}
+}
