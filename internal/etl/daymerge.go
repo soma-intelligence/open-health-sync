@@ -54,7 +54,8 @@ func (s DaySource) key() string {
 // DayTotal is the total of one quantity type over one day.
 type DayTotal struct {
 	Value float64 `json:"value"`
-	// Measured is the total without what was typed by hand, set when a record says it was.
+	// Measured is the total without what was typed by hand, set when a record dated on the day was typed,
+	// or when typed records change the total.
 	Measured *float64 `json:"measured,omitempty"`
 	// Unknown is true when a counted record does not say whether it was typed.
 	Unknown bool        `json:"unknown,omitempty"`
@@ -64,8 +65,9 @@ type DayTotal struct {
 	Sources []DaySource `json:"sources"`
 }
 
-// dayMaxSpan is the longest record that can hide another one, the span of the
-// rule /samples uses for a cumulative quantity (fusion.cumulativeRule).
+// dayMaxSpan is how long before a record another one may have started and
+// still hide it, the span of the rule /samples uses for a cumulative quantity
+// (fusion.cumulativeRule, read/stream.go matches).
 const dayMaxSpan = 25 * time.Hour
 
 type dayStream struct {
@@ -74,34 +76,58 @@ type dayStream struct {
 	rank    int
 	covered time.Duration // of the day, by its own records
 	daySum  *big.Rat      // exact sum of its records dated on the day
-	// hide holds the records that can hide another one, by start, and
-	// hideEnd[i] the latest end among hide[:i+1].
+	// hide holds the records of at most dayMaxSpan, by start, and hideEnd[i]
+	// the latest end among hide[:i+1]. long holds the longer ones, few.
 	hide    []dayRecord
 	hideEnd []time.Time
+	long    []dayRecord
+}
+
+// near returns the records of the stream worth checking against a record from
+// start to end: those of at most dayMaxSpan that reach start and begin before
+// end is passed, then the longer ones that began no earlier than dayMaxSpan
+// before start.
+func (s *dayStream) near(start, end time.Time) []dayRecord {
+	end = latest(start, end)
+	// Nothing before first reaches start; nothing from last on starts before end.
+	first := sort.Search(len(s.hide), func(i int) bool { return !s.hideEnd[i].Before(start) })
+	last := sort.Search(len(s.hide), func(i int) bool { return s.hide[i].start.After(end) })
+	out := s.hide[first:max(first, last)]
+	for _, b := range s.long {
+		if !b.start.Before(start.Add(-dayMaxSpan)) && !b.start.After(end) {
+			out = append(out[:len(out):len(out)], b)
+		}
+	}
+	return out
 }
 
 // mergeDayType merges the records of one quantity type near day, a calendar
 // date as midnight UTC. It reports false when no record belongs to that day.
 func mergeDayType(day time.Time, recs []dayRecord, order []string) (DayTotal, bool) {
 	total, ok := mergeDayRecords(day, recs, order)
-	// A typed record counts even when a better source hides it: it can hide
-	// others once it is left out.
-	total.hasTyped = slices.ContainsFunc(recs, func(r dayRecord) bool { return r.typed != nil && *r.typed })
-	if !ok || !total.hasTyped {
+	isTyped := func(r dayRecord) bool { return r.typed != nil && *r.typed }
+	if !ok || !slices.ContainsFunc(recs, isTyped) {
 		return total.DayTotal, ok
 	}
-	kept := slices.DeleteFunc(slices.Clone(recs), func(r dayRecord) bool { return r.typed != nil && *r.typed })
+	// A typed record counts even when a better source hides it: it can hide
+	// others once it is left out.
+	kept := slices.DeleteFunc(slices.Clone(recs), isTyped)
 	measured := 0.0
-	if m, ok := mergeDayRecords(day, kept, order); ok {
+	m, mok := mergeDayRecords(day, kept, order)
+	if mok {
 		measured, total.Unknown = m.Value, total.Unknown || m.Unknown
 	}
-	total.Measured = &measured
+	onTheDay := slices.ContainsFunc(recs, func(r dayRecord) bool {
+		return isTyped(r) && dateOnly(r.start.In(r.zone)).Equal(day)
+	})
+	if onTheDay || measured != total.Value {
+		total.Measured = &measured
+	}
 	return total.DayTotal, true
 }
 
 type typedTotal struct {
 	DayTotal
-	hasTyped bool // set by mergeDayType
 }
 
 func mergeDayRecords(day time.Time, recs []dayRecord, order []string) (typedTotal, bool) {
@@ -169,10 +195,12 @@ func dayStreams(day time.Time, recs []dayRecord, order []string) []*dayStream {
 		slices.SortFunc(s.recs, func(a, b dayRecord) int {
 			return cmp.Or(a.start.Compare(b.start), a.end.Compare(b.end), cmp.Compare(a.value, b.value))
 		})
-		s.src = describeSource(s.recs)
+		s.src = describeSource(day, s.recs)
 		var until time.Time
 		for _, r := range s.recs {
-			if r.end.Sub(r.start) <= dayMaxSpan {
+			if r.end.Sub(r.start) > dayMaxSpan {
+				s.long = append(s.long, r)
+			} else {
 				s.hide = append(s.hide, r)
 				end := r.end
 				if n := len(s.hideEnd); n > 0 && s.hideEnd[n-1].After(end) {
@@ -206,9 +234,14 @@ func dayStreams(day time.Time, recs []dayRecord, order []string) []*dayStream {
 
 // describeSource gives a source the same description whatever the order its
 // records arrive in: each field comes from the latest record that has it, ties
-// broken by the text. A source is worn when any of its records says so.
-func describeSource(recs []dayRecord) DaySource {
-	src := DaySource{Source: recs[0].source.Source}
+// broken by the text. A source is worn when any of its records says so. Only
+// the records dated on the day describe it, the others when there is none.
+func describeSource(day time.Time, all []dayRecord) DaySource {
+	recs := slices.DeleteFunc(slices.Clone(all), func(r dayRecord) bool { return !dateOnly(r.start.In(r.zone)).Equal(day) })
+	if len(recs) == 0 {
+		recs = all
+	}
+	src := DaySource{Source: all[0].source.Source}
 	pick := func(get func(DaySource) string) string {
 		var best dayRecord
 		var text string
@@ -236,15 +269,12 @@ func describeSource(recs []dayRecord) DaySource {
 }
 
 // hiddenBy reports whether a better ranked stream has a record that overlaps r: the rule of
-// fusion.GroupActivity, where two intervals that only touch are two records. A record longer
-// than dayMaxSpan hides nothing, as in /samples.
+// fusion.GroupActivity, where two intervals that only touch are two records. A record that
+// started more than dayMaxSpan before r hides nothing, as in /samples.
 func hiddenBy(better []*dayStream, r dayRecord) bool {
 	end := latest(r.start, r.end)
 	for _, s := range better {
-		// Nothing before first reaches r.start; nothing from last on starts before r ends.
-		first := sort.Search(len(s.hide), func(i int) bool { return !s.hideEnd[i].Before(r.start) })
-		last := sort.Search(len(s.hide), func(i int) bool { return s.hide[i].start.After(end) })
-		for _, b := range s.hide[first:max(first, last)] {
+		for _, b := range s.near(r.start, r.end) {
 			if b.end.Before(r.start) {
 				continue
 			}

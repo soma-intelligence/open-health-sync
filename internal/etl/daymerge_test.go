@@ -217,7 +217,7 @@ func TestMergeDayTypeCoverageCountsOverlapOnce(t *testing.T) {
 	b := DaySource{Source: "apple_health", BundleID: "b"}
 	recs := []dayRecord{
 		dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 10),
-		dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 10),
+		dayRec(a, "Europe/Paris", "2026-05-10 08:10", "2026-05-10 09:10", 10),
 		dayRec(b, "Europe/Paris", "2026-05-10 08:30", "2026-05-10 10:00", 50),
 	}
 	got, _ := mergeDayType(testDay, recs, testOrder)
@@ -316,25 +316,72 @@ func TestMergeDayTypeVeryLongRecordHidesNothing(t *testing.T) {
 	assert.Equal(t, 500.0, got.Value)
 }
 
-// One long record in a better source must not make every lookup scan the day.
-func TestMergeDayTypeManyRecordsStayFast(t *testing.T) {
+// One long record in a better source must not make every lookup return the day.
+func TestDayStreamNearReturnsFewRecords(t *testing.T) {
 	watch := DaySource{Source: "apple_health", BundleID: "w", Worn: true}
 	phone := DaySource{Source: "apple_health", BundleID: "p"}
 	midnight := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
 	recs := []dayRecord{{start: midnight, end: midnight.Add(12 * time.Hour), value: 1, zone: time.UTC, source: watch}}
-	for i := range 28000 {
+	for i := range 400 {
 		start := midnight.Add(12*time.Hour + time.Duration(i)*time.Second)
 		recs = append(recs, dayRecord{start: start, end: start.Add(time.Second / 2), value: 1, zone: time.UTC, source: watch})
 	}
-	for i := range 30000 {
-		start := midnight.Add(20*time.Hour + time.Duration(i)*100*time.Millisecond)
-		recs = append(recs, dayRecord{start: start, end: start.Add(time.Millisecond), value: 1, zone: time.UTC, source: phone})
+	streams := dayStreams(testDay, recs, testOrder)
+	require.Len(t, streams, 1)
+	var phones []dayRecord
+	for _, at := range []time.Duration{3 * time.Hour, 12*time.Hour + 100*time.Second + 100*time.Millisecond, 13 * time.Hour, 20 * time.Hour} {
+		start := midnight.Add(at)
+		phones = append(phones, dayRecord{start: start, end: start.Add(time.Millisecond), source: phone})
 	}
-	begin := time.Now()
-	got, ok := mergeDayType(testDay, recs, testOrder)
-	require.True(t, ok)
-	assert.Equal(t, 58001.0, got.Value)
-	assert.Less(t, time.Since(begin), 500*time.Millisecond)
+	for _, p := range phones {
+		assert.LessOrEqual(t, len(streams[0].near(p.start, p.end)), 1)
+	}
+}
+
+// A record longer than 25 hours hides what overlaps it when it started no
+// more than 25 hours before that record, as /samples does.
+func TestMergeDayTypeLongRecordHidesWhatItStartedNear(t *testing.T) {
+	watch := DaySource{Source: "apple_health", BundleID: "w", Worn: true}
+	phone := DaySource{Source: "apple_health", BundleID: "p"}
+	got, _ := mergeDayType(testDay, []dayRecord{
+		dayRec(watch, "Europe/Paris", "2026-05-10 00:00", "2026-05-11 06:00", 99),
+		dayRec(phone, "Europe/Paris", "2026-05-10 09:00", "2026-05-10 09:10", 500),
+	}, testOrder)
+	assert.Equal(t, 99.0, got.Value)
+}
+
+// Measured is set only when typed data changes the day.
+func TestMergeDayTypeMeasuredOnlyWhenTypedDataMatters(t *testing.T) {
+	yes := true
+	diary := DaySource{Source: "apple_health", BundleID: "d", Worn: true}
+	phone := DaySource{Source: "apple_health", BundleID: "p"}
+	next := dayRec(diary, "Europe/Paris", "2026-05-11 09:00", "2026-05-11 10:00", 70)
+	next.typed = &yes
+	got, _ := mergeDayType(testDay, []dayRecord{next, dayRec(phone, "Europe/Paris", "2026-05-10 09:00", "2026-05-10 09:10", 500)}, testOrder)
+	assert.Equal(t, 500.0, got.Value)
+	assert.Nil(t, got.Measured, "a typed record of another day that hides nothing")
+
+	edge := dayRec(diary, "Europe/Paris", "2026-05-09 23:50", "2026-05-10 00:10", 100)
+	edge.typed = &yes
+	got, _ = mergeDayType(testDay, []dayRecord{edge,
+		dayRec(phone, "Europe/Paris", "2026-05-10 00:05", "2026-05-10 00:15", 90),
+		dayRec(phone, "Europe/Paris", "2026-05-10 09:00", "2026-05-10 09:10", 500),
+	}, testOrder)
+	assert.Equal(t, 500.0, got.Value)
+	require.NotNil(t, got.Measured)
+	assert.Equal(t, 590.0, *got.Measured)
+}
+
+// A source is described by the records of the day, not by a later day.
+func TestMergeDayTypeSourceDescribedByTheDay(t *testing.T) {
+	before := DaySource{Source: "apple_health", BundleID: "w", Name: "Watch"}
+	after := DaySource{Source: "apple_health", BundleID: "w", Name: "Renamed"}
+	got, _ := mergeDayType(testDay, []dayRecord{
+		dayRec(before, "Europe/Paris", "2026-05-10 09:00", "2026-05-10 10:00", 10),
+		dayRec(after, "Europe/Paris", "2026-05-11 09:00", "2026-05-11 10:00", 20),
+	}, testOrder)
+	require.Len(t, got.Sources, 1)
+	assert.Equal(t, "Watch", got.Sources[0].Name)
 }
 
 func TestDayTotalJSONNames(t *testing.T) {
