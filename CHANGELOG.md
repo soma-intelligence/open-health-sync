@@ -57,7 +57,7 @@ release may change the API, the configuration or the database schema.
 - Sleep recorded without stages is no longer called light sleep. It has a phase of its own, `asleep`, which
   counts in `total_sleep_seconds` alone, so `light_sleep_seconds` falls for these sources, and
   `/sleep/{session_id}/phases` can answer `asleep`. A Health Connect sleep without stages now has a total; sent
-  again without its stages, a night keeps the ones it had. Stored nights of Apple Health and Health Connect are
+  again without its stages, a night keeps the ones it had as long as they fit its times. Stored nights of Apple Health and Health Connect are
   read the same way when their source has neither deep nor REM sleep in the 28 days around, and so are the phases
   of stored Fitbit nights without stages.
 - Sleep stages keep the application that wrote them. Two applications that score one night in Apple Health

@@ -177,6 +177,17 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 	for i, p := range phases {
 		byParent[p.ParentContentHash] = append(byParent[p.ParentContentHash], i)
 	}
+	// A night the batch holds with stages and without is written once.
+	left := settleCopies(sessions, phases, byParent, attached)
+	if n := len(sessions) - len(left); n > 0 {
+		c.add(tSleep, 0, n)
+	}
+	for _, done := range attached {
+		if done {
+			c.add(tPhases, 0, 1)
+		}
+	}
+	sessions = left
 	// windows records where each in-batch session landed, so phases stamped for
 	// a session missing from the batch can be attached by time containment
 	// after the loop. nights holds the sessions without figures.
@@ -185,38 +196,43 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 
 	for _, s := range sessions {
 		p := sc.providerOr(s.Provider)
+		var own []model.SleepPhase
+		for _, i := range byParent[s.ContentHash] {
+			if !attached[i] {
+				own = append(own, phases[i])
+				attached[i] = true
+			}
+		}
 		if s.Replaceable {
-			// A copy older than the stored one changes nothing: neither the
-			// session nor its phases. The phases it carries are counted with it.
-			_, stale, err := newerParent(ctx, tx, sc, sleepSessionNewer, s.ContentHash, s.BedtimeStart, p, s.ExternalID)
+			// A copy older than the stored one changes nothing, neither the
+			// session nor its phases, unless it has the stages the stored one
+			// lacks. The phases it carries are counted with it.
+			id, stale, err := newerParent(ctx, tx, sc, sleepSessionNewer, s.ContentHash, s.BedtimeStart, p, s.ExternalID)
 			if err != nil {
 				return fmt.Errorf("look up newer sleep session: %w", err)
 			}
 			if stale {
-				c.add(tSleep, 0, 1)
-				dropped := 0
-				for _, i := range byParent[s.ContentHash] {
-					if !attached[i] {
-						attached[i] = true
-						dropped++
-					}
+				given, err := w.giveStages(ctx, tx, sc, id, s, own, c)
+				if err != nil {
+					return err
 				}
-				if dropped > 0 {
-					c.add(tPhases, 0, dropped)
+				if !given {
+					c.add(tSleep, 0, 1)
+					if len(own) > 0 {
+						c.add(tPhases, 0, len(own))
+					}
 				}
 				continue
 			}
-		}
-		if i, ok := sleepWithoutStages(s, phases, byParent[s.ContentHash]); ok && !attached[i] {
-			// The copy says that the person slept and nothing about stages: a
-			// stored hypnogram says more, so it stays, with its figures.
-			kept, err := keepStoredStages(ctx, tx, sc, p, &s)
-			if err != nil {
-				return err
-			}
-			if kept {
-				attached[i] = true
-				c.add(tPhases, 0, 1)
+			if onlyAsleep(s, own) {
+				kept, err := keepStoredStages(ctx, tx, sc, p, &s)
+				if err != nil {
+					return err
+				}
+				if kept {
+					c.add(tPhases, 0, len(own))
+					own = nil
+				}
 			}
 		}
 		parentID, isNew, err := writeSleepSession(ctx, tx, sc, sleepSessionRow(sc, p, s), s.Replaceable)
@@ -238,13 +254,6 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 			nights = append(nights, nightSession{id: parentID, hash: s.ContentHash, start: s.BedtimeStart, end: s.BedtimeEnd, inBatch: true})
 		}
 
-		var own []model.SleepPhase
-		for _, i := range byParent[s.ContentHash] {
-			if !attached[i] {
-				own = append(own, phases[i])
-				attached[i] = true
-			}
-		}
 		if s.Replaceable {
 			if err := replaceSleepChildren(ctx, tx, sc, p, s, parentID, own); err != nil {
 				return err
@@ -281,48 +290,6 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 		return w.writeOrphanSleepPhases(ctx, tx, sc, orphans, windows, c)
 	}
 	return nil
-}
-
-// sleepWithoutStages reports whether the Replaceable session s came without
-// stages: its one phase (of those at own in phases) is "asleep" from its start
-// to its end, and it has no figure of a stage. It returns the phase's index.
-func sleepWithoutStages(s model.SleepSession, phases []model.SleepPhase, own []int) (int, bool) {
-	if !s.Replaceable || len(own) != 1 || s.DeepSleepSeconds != nil || s.REMSleepSeconds != nil ||
-		s.LightSleepSeconds != nil || s.AwakeSeconds != nil {
-		return 0, false
-	}
-	p := phases[own[0]]
-	return own[0], p.Phase == model.SleepStageAsleep && p.StartDate.Equal(s.BedtimeStart) && p.EndDate.Equal(s.BedtimeEnd)
-}
-
-// keepStoredStages gives s the sleep figures of its newest stored copy that
-// has stages, and reports whether there is one. A copy has stages when it has
-// a figure for one of them.
-func keepStoredStages(ctx context.Context, tx TxLike, sc scope, provider string, s *model.SleepSession) (bool, error) {
-	copies, err := collectRows(openRows(ctx, tx, sc.uv, tSleep, sleepSessionCopies,
-		[]any{sc.tenant, sc.user, s.ContentHash, s.BedtimeStart, provider, s.ExternalID}))
-	if err != nil {
-		return false, fmt.Errorf("stored copies of sleep session: %w", err)
-	}
-	for _, r := range copies {
-		figure := func(name string) *int {
-			v, ok := r.int(name)
-			if !ok {
-				return nil
-			}
-			n := int(v)
-			return &n
-		}
-		deep, rem, light, awake := figure("deep_sleep_seconds"), figure("rem_sleep_seconds"),
-			figure("light_sleep_seconds"), figure("awake_seconds")
-		if deep == nil && rem == nil && light == nil && awake == nil {
-			continue
-		}
-		s.TotalSleepSeconds = figure("total_sleep_seconds")
-		s.DeepSleepSeconds, s.REMSleepSeconds, s.LightSleepSeconds, s.AwakeSeconds = deep, rem, light, awake
-		return true, nil
-	}
-	return false, nil
 }
 
 // newerParent reports whether a Replaceable parent is stale: a copy of it is

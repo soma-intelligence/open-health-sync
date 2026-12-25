@@ -140,7 +140,8 @@ fails at processing.
   tells two applications apart. New records only: a stored one keeps its `source`.
 - **Sleep**: stages `awake` and `awake_in_bed` are awake, `sleeping` is the phase `asleep` (in the total, in no stage), a session without stages is one `asleep` phase, `light`,
   `deep` and `rem` keep their name; `out_of_bed` and `unknown` give no phase. A night sent again without its
-  stages keeps the ones stored, and their figures.
+  stages takes the new times and keeps the stages stored, and their figures, when they all lie in these times
+  (5 minutes of tolerance); else it is one `asleep` phase. The order in which the uploads are processed does not matter.
 - **Nutrition**: masses go up in grams (`Mass.inGrams`) whatever the nutrient; the server
   converts each to [its nutrient's unit](../api.md#nutrition-logs) (`sodiumGrams` 0.8 is
   `sodium_mg` 800, `vitaminDGrams` goes to micrograms). The mass fields are those of
