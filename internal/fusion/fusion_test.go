@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -109,4 +110,12 @@ func TestKnownMetrics(t *testing.T) {
 	}
 	assert.Contains(t, m, "step_count")
 	assert.Contains(t, m, MetricSleep)
+}
+
+func TestEveryActivityTypeFollowsTheActivityOrder(t *testing.T) {
+	for _, m := range []string{model.QTTotalEnergyBurned, model.QTLightActivityTime, model.QTModerateActivityTime,
+		model.QTVigorousActivityTime, model.QTSedentaryTime} {
+		assert.Equal(t, GroupActivity, Group(m), m)
+		assert.Zero(t, RuleFor(m).Tolerance, m)
+	}
 }

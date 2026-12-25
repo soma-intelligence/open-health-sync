@@ -29,6 +29,10 @@ rest, and they do not carry its category.
    Each provider's own classes are kept as they are: Open Health Sync does not reclassify
    activity from heart rate or METs. The two are kept apart, not summed, so a client can apply
    its own rule (the WHO counts one vigorous minute as two moderate ones).
+
+   Two more types, `light_activity_time` and `sedentary_time`, hold the provider's light class
+   and its time without movement, in minutes, with no LOINC code. `sedentary_time` is time
+   without movement, not time in a chair. They follow the same rules as the two above.
 2. Mappings:
 
    | Provider | Source | `moderate_activity_time` | `vigorous_activity_time` |

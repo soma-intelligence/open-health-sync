@@ -424,6 +424,7 @@ stored as 0 to 100, not as fractions.
 | `inhaler_usage` | `count` |
 | `insulin_delivery` | `IU` |
 | `lean_body_mass` | `kg` |
+| `light_activity_time` | `min` |
 | `moderate_activity_time` | `min` |
 | `muscle_mass` | `kg` |
 | `nike_fuel` | `count` |
@@ -455,6 +456,7 @@ stored as 0 to 100, not as fractions.
 | `running_speed` | `m/s` |
 | `running_stride_length` | `m` |
 | `running_vertical_oscillation` | `cm` |
+| `sedentary_time` | `min` |
 | `six_minute_walk_test_distance` | `m` |
 | `skin_temperature` | `celsius` |
 | `sleep_score` | `score` |

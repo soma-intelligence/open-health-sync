@@ -73,6 +73,12 @@ const (
 	// differently.
 	QTModerateActivityTime = "moderate_activity_time"
 	QTVigorousActivityTime = "vigorous_activity_time"
+	// light_activity_time and sedentary_time are the minutes a provider
+	// classed as light activity or as time without movement (Oura, Withings
+	// light; Oura, Polar sedentary). They are the provider's own classes;
+	// sedentary_time is time without movement, not time in a chair.
+	QTLightActivityTime = "light_activity_time"
+	QTSedentaryTime     = "sedentary_time"
 
 	// A person's own ratings, recorded through the self report route: whole
 	// numbers on a fixed scale (SelfReportScales), unit "score". They are

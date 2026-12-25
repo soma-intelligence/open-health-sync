@@ -68,6 +68,11 @@ var groupOf = map[string]string{
 	"apple_exercise_time":          GroupActivity,
 	"apple_move_time":              GroupActivity,
 	"apple_stand_time":             GroupActivity,
+	model.QTTotalEnergyBurned:      GroupActivity,
+	model.QTLightActivityTime:      GroupActivity,
+	model.QTModerateActivityTime:   GroupActivity,
+	model.QTVigorousActivityTime:   GroupActivity,
+	model.QTSedentaryTime:          GroupActivity,
 
 	model.QTHeartRate:            GroupHeart,
 	model.QTOxygenSaturation:     GroupHeart,
