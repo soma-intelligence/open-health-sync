@@ -4,10 +4,13 @@ package read
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
@@ -16,17 +19,25 @@ import (
 // believed.
 const asleepWindow = 28 * 24 * time.Hour
 
-var (
-	// stageSel reads what the test needs of a stored night: its start and its two stages. The stream of
-	// its source comes after it, as the merged view computes it (a sealed row has a clear source key).
-	stageSel = vault.Select("sleep_sessions", `id, bedtime_start, deep_sleep_seconds, rem_sleep_seconds`)
-)
+// addedAsleepToLight are the providers whose sleep without a stage was added to the light sleep of the
+// night, before the phase "asleep" existed. The light sleep of any other provider is a stage.
+var addedAsleepToLight = map[string]bool{"apple_health": true, "health_connect": true}
+
+// asleepAsLightPhase are the providers whose session can say that a night has no light sleep while its
+// stored phases still say light: Fitbit never counted a classic night as light, and a Health Connect night
+// read again gets new figures but keeps its phases, whose hashes did not change.
+var asleepAsLightPhase = map[string]bool{"fitbit": true, "health_connect": true}
+
+// stageSel reads what the test needs of a stored night: its start, its two stages and what names the
+// stream of its source.
+var stageSel = vault.Select("sleep_sessions", `id, provider, bedtime_start, deep_sleep_seconds, rem_sleep_seconds, device_id, metadata`)
 
 // asleepOnly corrects what sleep without a stage was stored as. A source that wrote "asleep" had its
 // nights stored as light sleep, before the phase "asleep" existed. Such a night is read as it was written
 // when its source has neither deep nor REM sleep in the 28 days around it: its light sleep is 0 and its
 // total stays. A source that has deep or REM sleep within 28 days of the night keeps its light sleep, which
-// is then a real stage. The sessions are corrected in place.
+// is then a real stage. The sessions are corrected in place, and marked when their light phases are sleep
+// without a stage (see SleepPhasesOf).
 func asleepOnly(ctx context.Context, db Querier, keys *vault.Reader, tenantID, userID uuid.UUID, ss []*SleepSession) error {
 	unstaged, err := unstagedNights(ctx, db, keys, tenantID, userID, ss)
 	if err != nil {
@@ -35,20 +46,27 @@ func asleepOnly(ctx context.Context, db Querier, keys *vault.Reader, tenantID, u
 	for _, s := range ss {
 		if unstaged[s.ID] {
 			zero := 0
-			s.LightSleepSeconds = &zero
+			s.LightSleepSeconds, s.asleep = &zero, true
+			continue
 		}
+		s.asleep = asleepAsLightPhase[s.Provider] && s.TotalSleepSeconds != nil && !staged(s)
 	}
 	return nil
 }
 
-// unstagedNights is the ids of the sessions ss that read as sleep without a stage.
+// staged says whether the session has light, deep or REM sleep.
+func staged(s *SleepSession) bool {
+	return positive(s.LightSleepSeconds) || positive(s.DeepSleepSeconds) || positive(s.REMSleepSeconds)
+}
+
+// unstagedNights is the ids of the sessions ss whose light sleep reads as sleep without a stage.
 func unstagedNights(ctx context.Context, db Querier, keys *vault.Reader, tenantID, userID uuid.UUID, ss []*SleepSession) (map[int64]bool, error) {
 	candidates := map[int64]bool{}
 	var lo, hi time.Time
 	var providers []string
 	seen := map[string]bool{}
 	for _, s := range ss {
-		if s.LightSleepSeconds == nil || *s.LightSleepSeconds <= 0 || positive(s.DeepSleepSeconds) || positive(s.REMSleepSeconds) {
+		if !addedAsleepToLight[s.Provider] || !positive(s.LightSleepSeconds) || positive(s.DeepSleepSeconds) || positive(s.REMSleepSeconds) {
 			continue
 		}
 		candidates[s.ID] = true
@@ -66,7 +84,7 @@ func unstagedNights(ctx context.Context, db Querier, keys *vault.Reader, tenantI
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	rows, err := db.Query(ctx, `SELECT `+stageSel.List("r")+`, r.provider, `+parentStream("r")+`
+	rows, err := db.Query(ctx, `SELECT `+stageSel.List("r")+`
 		FROM ohs_data.sleep_sessions r
 		WHERE r.tenant_id = $1 AND r.user_id = $2 AND r.provider = ANY($3)
 		  AND r.bedtime_start >= $4 AND r.bedtime_start <= $5`,
@@ -75,42 +93,42 @@ func unstagedNights(ctx context.Context, db Querier, keys *vault.Reader, tenantI
 		return nil, fmt.Errorf("read: sleep stages around: %w", err)
 	}
 	defer rows.Close()
+	type stream struct{ provider, name string }
 	type night struct {
-		start  time.Time
-		stream string
+		start time.Time
+		of    stream
 	}
-	var staged []night
-	streamOf := map[int64]string{}
-	startOf := map[int64]time.Time{}
+	stages := map[stream][]time.Time{}
+	nights := map[int64]night{}
 	for rows.Next() {
 		var id int64
-		var start time.Time
+		var n night
 		var deep, rem *int
-		var provider, stream string
-		if err := stageSel.Scan(ctx, keys, rows, []any{&id, &start, &deep, &rem}, &provider, &stream); err != nil {
+		var device *string
+		var metadata json.RawMessage
+		if err := stageSel.Scan(ctx, keys, rows, []any{&id, &n.of.provider, &n.start, &deep, &rem, &device, &metadata}); err != nil {
 			return nil, fmt.Errorf("read: sleep stages around: %w", err)
 		}
-		key := provider + "\x00" + stream
-		streamOf[id], startOf[id] = key, start
-		if positive(deep) || positive(rem) {
-			staged = append(staged, night{start, key})
+		hasStages := positive(deep) || positive(rem)
+		if !hasStages && !candidates[id] {
+			continue
+		}
+		n.of.name = sessionStream(device, metadata)
+		if hasStages {
+			stages[n.of] = append(stages[n.of], n.start)
+		} else {
+			nights[id] = n
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read: sleep stages around: %w", err)
 	}
+	// A candidate that went away between the queries is not in nights: it stays as stored.
 	out := map[int64]bool{}
-	for id := range candidates {
-		key, ok := streamOf[id]
-		if !ok {
-			continue // went away between the queries: leave it as stored
-		}
+	for id, n := range nights {
 		out[id] = true
-		for _, n := range staged {
-			if n.stream != key {
-				continue
-			}
-			if d := n.start.Sub(startOf[id]); d <= asleepWindow && d >= -asleepWindow {
+		for _, t := range stages[n.of] {
+			if t.Sub(n.start).Abs() <= asleepWindow {
 				out[id] = false
 				break
 			}
@@ -119,17 +137,38 @@ func unstagedNights(ctx context.Context, db Querier, keys *vault.Reader, tenantI
 	return out, nil
 }
 
+// sessionStream is the stream of a session's source, as parentStream names that of a clear row. It is read
+// from the opened row, so a source has one name while some of its rows are sealed and others are not yet:
+// the key of a sealed row is a hash.
+func sessionStream(device *string, metadata json.RawMessage) string {
+	if device != nil && *device != "" {
+		return *device
+	}
+	var md map[string]any
+	if json.Unmarshal(metadata, &md) != nil {
+		return ""
+	}
+	for _, key := range []string{"sourceBundleId", "sourceName"} {
+		if v, ok := md[key].(string); ok && v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func positive(v *int) bool { return v != nil && *v > 0 }
 
-// unstagedSession says whether the session id reads as sleep without a stage (see asleepOnly).
-func unstagedSession(ctx context.Context, db Querier, keys *vault.Reader, tenantID, userID uuid.UUID, id int64) (bool, error) {
+// sleepSession reads one session of the user as Sleep serves it, ErrNotFound when there is none.
+func sleepSession(ctx context.Context, db Querier, keys *vault.Reader, tenantID, userID uuid.UUID, id int64) (SleepSession, error) {
 	var s SleepSession
 	err := sleepSel.Scan(ctx, keys, db.QueryRow(ctx, `SELECT `+sleepSel.List("")+` FROM ohs_data.sleep_sessions
-		WHERE tenant_id = $1 AND user_id = $2 AND id = $3`, tenantID, userID, id), s.dest())
+		WHERE tenant_id = $1 AND user_id = $2 AND id = $3 LIMIT 1`, tenantID, userID, id), s.dest())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SleepSession{}, ErrNotFound
+	}
 	if err != nil {
-		return false, fmt.Errorf("read: sleep session: %w", err)
+		return SleepSession{}, fmt.Errorf("read: sleep session: %w", err)
 	}
 	s.utc()
-	unstaged, err := unstagedNights(ctx, db, keys, tenantID, userID, []*SleepSession{&s})
-	return unstaged[s.ID], err
+	return s, asleepOnly(ctx, db, keys, tenantID, userID, []*SleepSession{&s})
 }

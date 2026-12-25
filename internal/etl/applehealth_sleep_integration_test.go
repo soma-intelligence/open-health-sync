@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth"
+	"github.com/soma-intelligence/open-health-sync/internal/connector"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
 )
 
@@ -296,4 +298,47 @@ func TestAppleHealthSleep_AsleepWithoutAStage(t *testing.T) {
 		assert.Equal(t, 4, got[0].phases, "the in bed phase and the three stages")
 		assert.Equal(t, 4, e.count("sleep_phases"), "no phase stored twice")
 	}
+}
+
+// Sleep without a stage that an older version stored as light sleep, and the same file read again: the
+// stage keeps its row, nothing is counted twice and the time asleep holds.
+func TestAppleHealthSleep_OldLightRowReadAgain(t *testing.T) {
+	e := newEnv(t)
+	real := applehealth.New()
+	e.register(applehealth.Slug, func(r connector.RawRecord) (model.MapResult, error) {
+		mr, err := real.Map(r)
+		for i := range mr.SleepPhases {
+			if mr.SleepPhases[i].Phase == model.SleepStageAsleep {
+				mr.SleepPhases[i].Phase = model.SleepStageLight
+			}
+		}
+		return mr, err
+	})
+	lines := []string{
+		night1InBed,
+		sleepLine(hkUnspecified, "2026-01-10T21:45:00Z", "2026-01-11T00:15:00Z"), // 9000 s
+		sleepLine(hkUnspecified, "2026-01-11T00:25:00Z", "2026-01-11T05:30:00Z"), // 18300 s
+	}
+	e.process(e.upload(e.tenant, e.user, applehealth.Slug, "mixed", lines...))
+	got := e.nights()
+	require.Len(t, got, 1)
+	assertFigures(t, got[0], 27300, 0, 0, 27300, 0)
+
+	e.reg = connector.NewRegistry()
+	e.reg.Register(real)
+	e.process(e.upload(e.tenant, e.user, applehealth.Slug, "mixed", lines...))
+	got = e.nights()
+	require.Len(t, got, 1)
+	assert.Equal(t, 27300, *got[0].total, "the time asleep is not counted twice")
+	assert.Equal(t, 3, e.count("sleep_phases"), "no phase stored twice")
+	assert.Equal(t, 2, openedInt(e, `SELECT count(*) FROM ohs_data.sleep_phases
+		WHERE tenant_id = $1 AND user_id = $2 AND phase = 'light'`), "the rows stay as stored: the read calls them asleep")
+}
+
+// openedInt is the figure sql counts for the env's user, over opened rows.
+func openedInt(e *env, sql string) int {
+	e.t.Helper()
+	var n int
+	require.NoError(e.t, e.read().QueryRow(context.Background(), sql, e.tenant, e.user).Scan(&n))
+	return n
 }

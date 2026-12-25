@@ -604,6 +604,9 @@ type SleepSession struct {
 	ExternalID        *string         `json:"external_id"`
 	Metadata          json.RawMessage `json:"metadata"`
 	Provenance
+
+	// asleep says that the light phases of the night are sleep without a stage (asleepOnly sets it).
+	asleep bool
 }
 
 // Sleep lists sleep sessions by bedtime start.
@@ -670,32 +673,34 @@ type SleepPhase struct {
 
 // SleepPhases lists the phases of one session of the user.
 func SleepPhases(ctx context.Context, db Querier, tenantID, userID uuid.UUID, sessionID int64, q Query) (Page[SleepPhase], error) {
-	n, err := q.normalize(false)
-	if err != nil {
+	if _, err := q.normalize(false); err != nil {
 		return Page[SleepPhase]{}, err
 	}
 	if err := userExists(ctx, db, tenantID, userID); err != nil {
 		return Page[SleepPhase]{}, err
 	}
+	s, err := sleepSession(ctx, db, keysFor(ctx, tenantID, userID), tenantID, userID, sessionID)
+	if err != nil {
+		return Page[SleepPhase]{}, err
+	}
+	return SleepPhasesOf(ctx, db, tenantID, userID, s, q)
+}
+
+// SleepPhasesOf lists the phases of a session that Sleep listed for the user. The light phases of a night
+// that reads as sleep without a stage are "asleep": the list has made that test for its whole page, so a
+// read of many sessions does not make it again for each.
+func SleepPhasesOf(ctx context.Context, db Querier, tenantID, userID uuid.UUID, session SleepSession, q Query) (Page[SleepPhase], error) {
+	n, err := q.normalize(false)
+	if err != nil {
+		return Page[SleepPhase]{}, err
+	}
 	keys := keysFor(ctx, tenantID, userID)
-	prov, err := parentProvenance(ctx, db, keys, "sleep_sessions", tenantID, userID, sessionID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Page[SleepPhase]{}, ErrNotFound
-	}
-	if err != nil {
-		return Page[SleepPhase]{}, err
-	}
-	// A night stored as light sleep that reads as sleep without a stage serves its light phases as "asleep".
-	unstaged, err := unstagedSession(ctx, db, keys, tenantID, userID, sessionID)
-	if err != nil {
-		return Page[SleepPhase]{}, err
-	}
-	l := list{table: "ohs_data.sleep_phases", timeCol: "start_date", parentCol: "session_id", parentID: sessionID,
+	l := list{table: "ohs_data.sleep_phases", timeCol: "start_date", parentCol: "session_id", parentID: session.ID,
 		cols: phaseSel.List("")}
 	return run(ctx, db, tenantID, userID, l, n, func(r pgx.Rows) (SleepPhase, time.Time, int64, error) {
-		s := SleepPhase{Provenance: prov}
+		s := SleepPhase{Provenance: session.Provenance}
 		err := phaseSel.Scan(ctx, keys, r, []any{&s.ID, &s.SessionID, &s.Phase, &s.StartDate, &s.EndDate, &s.DurationS, &s.IngestedAt})
-		if unstaged && s.Phase == model.SleepStageLight {
+		if session.asleep && s.Phase == model.SleepStageLight {
 			s.Phase = model.SleepStageAsleep
 		}
 		utc(&s.StartDate)

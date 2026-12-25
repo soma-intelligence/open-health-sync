@@ -347,8 +347,10 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 The `phase` of a sleep phase is `deep`, `rem`, `light`, `asleep` or `awake` (a phone's `in_bed` marker
 is also kept as it comes). `asleep` is sleep the source did not split into stages: it counts in
 `total_sleep_seconds` and in none of `deep_sleep_seconds`, `rem_sleep_seconds` and `light_sleep_seconds`.
-A night stored as light sleep by a source that has neither deep nor REM sleep in the 28 days around it is
-read the same way: its `light_sleep_seconds` is 0 and its light phases are served as `asleep`.
+Older versions stored it as light sleep. A night of Apple Health or Health Connect stored that way is read the
+same way as a new one when its source has neither deep nor REM sleep in the 28 days around it: its
+`light_sleep_seconds` is 0 and its light phases are served as `asleep`. So are the light phases of a Fitbit or
+Health Connect night whose session has a total and no light, deep or REM sleep.
 
 The `type` of `workouts` is the listed name of a sport: `american_football`, `archery`,
 `australian_football`, `badminton`, `barre`, `baseball`, `basketball`, `bowling`, `boxing`,
