@@ -141,7 +141,8 @@ with `status=connected` or `status=error`.
 
 The `redirectUri` must be https (http only for localhost): the server refuses a custom scheme such
 as `myapp://` with a 400 ([present limits](../connect-page.md#present-limits)). To come back into the
-app, register the address as a universal link.
+app, use `callback: .https(host:path:)` below, or a universal link to open the address outside
+`ASWebAuthenticationSession`.
 
 ```swift
 // Backend
@@ -157,8 +158,10 @@ let session = ASWebAuthenticationSession(
 session.start()
 ```
 
-The host must be a domain associated with the app: add it to the app's Associated Domains, as
-described in Apple's
+The host must be associated with the app through associated web credentials. Add
+`webcredentials:app.example.com` to the app's Associated Domains, and list the app under
+`webcredentials` in the `apple-app-site-association` file of `app.example.com`, as described in
+Apple's
 [Supporting associated domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains).
 
 The SDK supports iOS 15, where `callback:` does not exist. There, make the address a page of yours
