@@ -416,8 +416,9 @@ class OpenHealthSync:
 
         The user's status becomes `deleting` at once: reads of their data return 404 and
         the user's tokens stop working, so uploads get 401 (410 only for an upload whose
-        token was accepted just before). A background job then revokes provider connections (best effort),
-        deletes the user's raw files and every row of the user, then the user.
+        token was accepted just before). A background job then revokes provider connections (best effort; a grant that
+        another user of this server shares through the same provider account is kept until the last
+        of them goes), deletes the user's raw files and every row of the user, then the user.
         `GET /v1/deletions/{job_id}` tells when it is done.
         """
         return self._request(
@@ -752,8 +753,9 @@ class OpenHealthSync:
         already collected is kept (204).
 
         The grant is revoked at the provider unless another connection on this server uses the
-        same provider account: then it stays until the last of them is disconnected. The answer
-        does not say which case it was.
+        same provider account: then it stays until the last of them is disconnected, and that last
+        disconnection revokes its own grant (a provider such as Oura revokes one access token at a
+        time). The answer does not say which case it was.
 
         With `delete_data=true` the user's data from this provider is erased too: the
         disconnect happens at once, then a background job deletes every record, raw file and

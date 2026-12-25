@@ -31,7 +31,7 @@ AdminSettingsPatch = Dict[str, Optional[str]]
 # `connection.needs_reauth`: a provider refused the user's grant; the user must connect again.
 # `connection.broken`: a connection stopped syncing; `reason` says why and `action` what fixes
 # it (`reconnect`: send the user through the connect flow; `wait`: it resumes by itself).
-# `connection.restored`: a broken connection synced again.
+# `connection.restored`: a broken connection synced again, or a permission the user had withdrawn was given back (sent then, before any sync).
 # `tag.created`, `tag.updated`, `tag.deleted`: a time tag of the user was created, changed
 # or deleted through the API.
 # `consent.granted`, `consent.revoked`: a user granted or revoked data categories of a source.
