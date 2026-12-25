@@ -73,6 +73,8 @@ release may change the API, the configuration or the database schema.
   the vault, once a file of the night is read again, since migration `0068` adds the column `has_sleep` that says it
   for a sealed row. An export of the Health app and the iOS SDK store a night of the watch once. A Health Connect sleep or
   workout names its application, so the merged view can tell two of them apart. The application is kept for new records only.
+- A workout that the merged view leaves out no longer hides a third one, whose time the better ranked workout does
+  not cover.
 - A stored order of sources that names `health_connect` for `sleep` or `workouts` no longer matches the new Health Connect
   sleeps and workouts of an application the server knows: their source is that application (`samsung_health`, for
   instance). Add it to the order with `PUT /v1/users/{id}/source-priorities`.

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/internal/etl"
+	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
@@ -121,6 +122,31 @@ func TestSourceWornByItsSlug(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, pg.Records, 1)
 			assert.Equal(t, 300.0, pg.Records[0].Value, "stored before the rule")
+		}
+	})
+}
+
+// A workout that a better ranked one hides does not hide a third one, whose time the first does not have.
+func TestHiddenWorkoutHidesNoOther(t *testing.T) {
+	day := time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC)
+	eachWornUser(t, day, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write func(string, *model.MapResult)) {
+		order := []string{"polar", "garmin", "strava"}
+		for i, span := range [][2]int{{0, 30}, {0, 60}, {31, 60}} {
+			w := model.Workout{Provider: order[i], ExternalID: order[i], ActivityType: "running",
+				StartDate: day.Add(time.Duration(span[0]) * time.Minute), EndDate: day.Add(time.Duration(span[1]) * time.Minute)}
+			w.ContentHash = model.ComputeContentHash(map[string]string{"provider": order[i]})
+			write(order[i], &model.MapResult{Workouts: []model.Workout{w}})
+		}
+		policy := fusion.NewPolicy(fusion.Priorities{fusion.MetricWorkouts: order}, nil)
+		for name, q := range map[string]Query{"all": {}, "bounded": {Start: day, End: day.Add(time.Hour)}} {
+			q.Policy = &policy
+			pg, err := Workouts(ctx, f.pool, f.tenant, user, q)
+			require.NoError(t, err)
+			var got []string
+			for _, w := range pg.Records {
+				got = append(got, w.Provider)
+			}
+			assert.ElementsMatch(t, []string{"polar", "strava"}, got, name)
 		}
 	})
 }

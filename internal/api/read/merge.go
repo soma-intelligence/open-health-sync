@@ -207,15 +207,15 @@ type family struct {
 	holds func(x string) string
 	// chain is how many records in a row the lookup follows to know whether
 	// the better ranked record is listed itself: a record that is left out
-	// covers nothing. 0 does not look. A family with a chain has a key and
-	// holds.
+	// covers nothing. 0 does not look. A family with a chain has a key.
 	chain int
 }
 
-// sleepChain is the chain of sleep sessions. It falls short only when five
-// sources or more follow one another in one night, each matching the next and
-// better ranked: the last one can then be left out although it is not covered.
-const sleepChain = 3
+// sessionChain is the chain of sleep sessions and workouts. It falls short only
+// when five sources or more follow one another in one night, each matching the
+// next and better ranked: the last one can then be left out although it is not
+// covered.
+const sessionChain = 3
 
 var (
 	quantityFamily = family{
@@ -251,7 +251,7 @@ var (
 		stream: parentStream,
 		wear:   parentWear,
 		holds:  holdsSleep,
-		chain:  sleepChain,
+		chain:  sessionChain,
 	}
 	workoutFamily = family{
 		key:   fusion.MetricWorkouts,
@@ -260,6 +260,7 @@ var (
 		same:   func(string, string) string { return "TRUE" },
 		stream: parentStream,
 		wear:   parentWear,
+		chain:  sessionChain,
 	}
 )
 
@@ -464,8 +465,11 @@ func (f family) coveredInChain(mp *mergeParams, a string) string {
 	// The place of x: full records first, then by source, then worn on the
 	// body first, then by stream key (see covered).
 	fields := func(x string) string {
-		at := x + "." + f.start
-		return at + " AS s, coalesce(" + x + "." + f.end + ", " + at + ") AS e, " + f.holds(x) + " AS holds, " +
+		at, holds := x+"."+f.start, "0"
+		if f.holds != nil {
+			holds = f.holds(x)
+		}
+		return at + " AS s, coalesce(" + x + "." + f.end + ", " + at + ") AS e, " + holds + " AS holds, " +
 			rank(mp.order(f.key), x) + " AS src, " + f.wear(x) + " AS wear, " + f.streamKey(x) + " AS stream"
 	}
 	var hidden func(x string, hop int) string

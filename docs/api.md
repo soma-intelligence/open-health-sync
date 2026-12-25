@@ -493,7 +493,7 @@ tie goes to the provider name, so a sample seen twice is listed once. The device
 when the source sends one (`device_type` in `metadata`); without it, a name with "watch" in it is, and so is
 everything from Garmin, Oura, Polar, Ultrahuman and WHOOP. A sleep session that holds no sleep, such as
 the time in bed of a phone, ranks after every one that holds some, whatever the order of sources. A
-sleep session that is left out covers no other one. The order of sources is resolved per
+sleep session or a workout that is left out covers no other one. The order of sources is resolved per
 metric, most specific first: the user's order for the metric, for its group (`activity`,
 `heart`, `recovery`, `body`, `sleep`, `workouts`), for every metric (`*`), then the built-in
 order of the group, which names every source. A source missing from an order ranks after every listed one.
