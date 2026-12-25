@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -57,9 +58,20 @@ func TestDisconnectKeepsAGrantSomeoneElseUses(t *testing.T) {
 	assert.Equal(t, "unsubscribe", calls[2].action)
 }
 
+// Two disconnections of one provider account wait for each other: the second
+// sees what the first did, so the grant is revoked once, by the last one.
 func TestTwoDisconnectsAtOnceRevokeOnce(t *testing.T) {
 	e := newConnEnv(t)
+	ctx := context.Background()
 	userB := sharedAccount(t, e)
+
+	// Hold the account lock of grantShared: both disconnections must queue
+	// behind it. Without the lock they would not wait.
+	hold, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = hold.Rollback(ctx) }) // so a failure does not hang the pool
+	_, err = hold.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('ohs_sync.grant:`+fakeSlug+`::shared', 0))`)
+	require.NoError(t, err)
 	var wg sync.WaitGroup
 	for user, key := range map[uuid.UUID]string{e.userA: e.keyA, userB: e.keyB} {
 		wg.Go(func() {
@@ -67,6 +79,10 @@ func TestTwoDisconnectsAtOnceRevokeOnce(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, rec.Code)
 		})
 	}
+	require.Eventually(t, func() bool {
+		return e.scalar(t, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`) == 2
+	}, 10*time.Second, 50*time.Millisecond, "both disconnections wait for the account lock")
+	require.NoError(t, hold.Commit(ctx))
 	wg.Wait()
 	assert.Len(t, e.fake.revokedTokens(), 1)
 }
@@ -78,6 +94,9 @@ func TestErasureAndSharedGrants(t *testing.T) {
 
 	require.NoError(t, e.deps.RevokeAll(ctx, e.tenantA, e.userA))
 	assert.Empty(t, e.fake.revokedTokens(), "user B stays")
+	// RevokeAll leaves the row active: only the user's status says who is
+	// being erased.
+	require.Equal(t, collect.StatusActive, e.connStatus(t, e.userA))
 
 	// Both people being erased: neither keeps the grant alive for the other.
 	_, err := e.pool.Exec(ctx, `UPDATE ohs_core.end_users SET status = 'deleting'`)
@@ -114,5 +133,28 @@ func TestGrantsOfTwoApplicationsAreNotShared(t *testing.T) {
 	e.connect(t, e.keyB, b.ID, "shared")
 	e.disconnect(t, e.keyA, e.userA)
 	assert.True(t, log.has("revoke:tenant-a-app"))
+	assert.Equal(t, collect.StatusActive, e.connStatus(t, b.ID))
+}
+
+// A subscribe that a disconnection raced is undone at the provider, unless
+// another connection on the same provider account holds the registration.
+func TestRacedSubscribeUndoKeepsASharedAccount(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	b, err := e.store.CreateUser(ctx, e.tenantB, "b-1")
+	require.NoError(t, err)
+	e.connect(t, e.keyB, b.ID, "shared")
+	_, err = e.sched.SubscribePending(ctx, 10)
+	require.NoError(t, err)
+	e.connect(t, e.keyA, e.userA, "shared")
+
+	hook := func() { e.disconnect(t, e.keyA, e.userA) }
+	e.fake.onSubscribe.Store(&hook)
+	_, err = e.sched.SubscribePending(ctx, 10)
+	require.NoError(t, err)
+
+	calls := e.fake.subscriptionCalls()
+	require.Len(t, calls, 2, "B's subscribe and A's, no undo: %v", calls)
+	assert.Equal(t, "subscribe", calls[1].action)
 	assert.Equal(t, collect.StatusActive, e.connStatus(t, b.ID))
 }

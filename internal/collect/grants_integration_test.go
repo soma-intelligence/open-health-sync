@@ -87,6 +87,7 @@ func TestGrantPausedThenRevoked(t *testing.T) {
 
 func TestGrantNoticeLeavesADisconnectedUserAlone(t *testing.T) {
 	e := newConnEnv(t)
+	e.addEndpoint(t)
 	e.connect(t, e.keyA, e.userA, "pu-1")
 	e.disconnect(t, e.keyA, e.userA)
 	for _, change := range []string{"revoked", "paused", "resumed"} {
@@ -94,6 +95,75 @@ func TestGrantNoticeLeavesADisconnectedUserAlone(t *testing.T) {
 		assert.Equal(t, collect.StatusDisconnected, e.connStatus(t, e.userA), change)
 	}
 	e.notifyGrant(t, "pu-unknown", "revoked")
+	assert.Empty(t, e.events(t, "connection.broken"))
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_sync.connections WHERE broken_reason IS NOT NULL`))
+}
+
+// A notice that waited for the connection's row while the user disconnected
+// does not break the connection it finds changed afterwards.
+func TestGrantNoticeWaitingForARowRechecksTheConnection(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	e.addEndpoint(t)
+	e.connect(t, e.keyA, e.userA, "pu-1")
+
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `SELECT 1 FROM ohs_sync.connections WHERE user_id = $1 FOR UPDATE`, e.userA)
+	require.NoError(t, err)
+	done := make(chan int, 1)
+	go func() {
+		body := []byte(`{"userid":"pu-1","grant":"revoked"}`)
+		req := httptest.NewRequest(http.MethodPost, "/inbound/"+fakeSlug, bytes.NewReader(body))
+		req.Header.Set("X-Fake-Signature", sign(body))
+		rec := httptest.NewRecorder()
+		e.mux.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+	require.Eventually(t, func() bool {
+		return e.scalar(t, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND state = 'active'`) >= 1
+	}, 10*time.Second, 50*time.Millisecond, "the notice waits for the row")
+	_, err = tx.Exec(ctx, `UPDATE ohs_sync.connections SET status = 'disconnected',
+		access_token_enc = NULL, refresh_token_enc = NULL WHERE user_id = $1`, e.userA)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit(ctx))
+	require.Equal(t, http.StatusOK, <-done)
+
+	assert.Equal(t, collect.StatusDisconnected, e.connStatus(t, e.userA))
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_sync.connections WHERE broken_reason IS NOT NULL`))
+	assert.Empty(t, e.events(t, "connection.broken"))
+}
+
+// A first backfill that the pause parked is asked for again on resume.
+func TestGrantResumedQueuesAParkedFirstBackfillAgain(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	t0 := time.Now().Truncate(time.Second)
+	e.setNow(t0)
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	e.notifyGrant(t, "pu-1", "paused")
+	require.Equal(t, 5, e.jobs(t, e.userA, "parked"))
+
+	e.setNow(t0.Add(2 * time.Hour))
+	e.notifyGrant(t, "pu-1", "resumed")
+	_, err := e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 5, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs
+		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA), "the backfill windows are pending again")
+}
+
+// A subscription dropped while the connection was paused is queued again.
+func TestGrantResumedQueuesTheSubscriptionAgain(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	_, err := e.sched.SubscribePending(ctx, 10)
+	require.NoError(t, err)
+	e.notifyGrant(t, "pu-1", "paused")
+	e.exec(t, `UPDATE ohs_sync.inbound_subscriptions SET status = 'removed' WHERE user_id = $1`, e.userA)
+
+	e.notifyGrant(t, "pu-1", "resumed")
+	assert.Equal(t, "pending", e.subStatus(t))
 }
 
 // A paused connection still holds a live grant: another person's disconnection

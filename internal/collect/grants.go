@@ -56,7 +56,7 @@ func (h *Handlers) applyGrants(ctx context.Context, provider string, t pushTarge
 			continue
 		}
 		owners, err := ownersIn(ctx, tx, provider, t, ev.ProviderUserID,
-			[]string{StatusActive, StatusNeedsReauth}, " FOR SHARE OF u")
+			[]string{StatusActive, StatusNeedsReauth}, " FOR SHARE OF u FOR UPDATE OF c")
 		if err != nil {
 			return err
 		}
@@ -86,14 +86,22 @@ func (h *Handlers) applyGrants(ctx context.Context, provider string, t pushTarge
 }
 
 // resume gives back a connection that a provider notice paused, and pulls what
-// happened while it was paused.
+// happened while it was paused. A first backfill that the pause parked is
+// asked for again (initial_backfill_at is cleared, so the scheduler queues it
+// afresh), and a push subscription that was dropped meanwhile is queued again.
 func (h *Handlers) resume(ctx context.Context, tx pgx.Tx, o inboundOwner, provider string, now time.Time) error {
 	var since *time.Time
 	err := tx.QueryRow(ctx, `
-		UPDATE ohs_sync.connections SET status = 'active', schedule_after = '-infinity', updated_at = now()
-		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND status = 'needs_reauth'
-		  AND broken_reason = 'missing_scope' AND access_token_enc IS NOT NULL
-		RETURNING broken_since`, o.tenant, o.user, provider).Scan(&since)
+		UPDATE ohs_sync.connections c SET status = 'active', schedule_after = '-infinity', updated_at = now(),
+			initial_backfill_at = CASE WHEN EXISTS (
+				SELECT 1 FROM ohs_sync.pull_jobs j
+				WHERE j.tenant_id = c.tenant_id AND j.user_id = c.user_id AND j.provider = c.provider
+				  AND j.status = 'parked' AND j.trigger = 'backfill'
+				  AND j.from_time >= c.initial_backfill_at - make_interval(secs => $4::double precision))
+			THEN NULL ELSE c.initial_backfill_at END
+		WHERE c.tenant_id = $1 AND c.user_id = $2 AND c.provider = $3 AND c.status = 'needs_reauth'
+		  AND c.broken_reason = 'missing_scope' AND c.access_token_enc IS NOT NULL
+		RETURNING c.broken_since`, o.tenant, o.user, provider, MaxBackfillWindow.Seconds()).Scan(&since)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -102,6 +110,20 @@ func (h *Handlers) resume(ctx context.Context, tx pgx.Tx, o inboundOwner, provid
 	}
 	if err := markRestored(ctx, tx, o.tenant, o.user, provider, now); err != nil {
 		return err
+	}
+	if _, ok := h.d.subscriber(provider); ok {
+		var status string
+		err := tx.QueryRow(ctx, `SELECT status FROM ohs_sync.inbound_subscriptions
+			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND topic = $4`,
+			o.tenant, o.user, provider, subscriptionTopic).Scan(&status)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("look up subscription: %w", err)
+		}
+		if err != nil || status == subRemoved {
+			if err := h.d.enqueueSubscription(ctx, tx, o.tenant, o.user, provider); err != nil {
+				return err
+			}
+		}
 	}
 	if !h.d.allowed(o.tenant, provider) {
 		return nil

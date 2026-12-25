@@ -313,7 +313,9 @@ func (s *Scheduler) subscribeOne(ctx context.Context, sub subRef) (bool, error) 
 	// call ran: the disconnect may have unsubscribed before this subscribe
 	// landed. Undo it with the tokens it used, holding no lock; a new
 	// incarnation is left pending for its own attempt.
-	if callErr == nil {
+	// Another live connection on the same provider account keeps the
+	// registration: the undo would cut that person off.
+	if callErr == nil && !s.sharedAfterRace(rctx, log, c) {
 		uctx, ucancel := context.WithTimeout(rctx, subscribeTimeout)
 		if err := sc.Unsubscribe(uctx, conn, sub.callback); err != nil {
 			log.WarnContext(ctx, "collect: undo of a subscribe raced by a disconnect failed", "error", safeErr(err))
@@ -321,6 +323,27 @@ func (s *Scheduler) subscribeOne(ctx context.Context, sub subRef) (bool, error) 
 		ucancel()
 	}
 	return true, nil
+}
+
+// sharedAfterRace asks, in a short transaction, whether another live
+// connection uses the provider account of c. When the check fails it answers
+// true: a registration left alive harms less than cutting someone else off.
+func (s *Scheduler) sharedAfterRace(ctx context.Context, log *slog.Logger, c connRow) bool {
+	tx, err := s.d.Pool.Begin(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "collect: shared grant check failed, undo of a raced subscribe skipped", "error", safeErr(err))
+		return true
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	shared, err := grantShared(ctx, tx, c.provider, c.providerUserID, c.keys, c.tenant, c.user)
+	if err != nil {
+		log.WarnContext(ctx, "collect: shared grant check failed, undo of a raced subscribe skipped", "error", safeErr(err))
+		return true
+	}
+	if shared {
+		log.InfoContext(ctx, "collect: undo of a raced subscribe skipped, another connection uses the same provider account")
+	}
+	return shared
 }
 
 // recordOutcome records the result of attempt (attempts, lease) on the row,

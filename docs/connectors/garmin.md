@@ -249,7 +249,10 @@ modes Garmin offers are handled:
   (`missing_scope`); giving one of them back resumes it and pulls the time in between, on apps
   that may pull. With one of the two left, the types not granted are skipped as before. A late
   deregistration that arrives after the user connected again asks them to connect once more:
-  Garmin's notice carries no time. See
+  Garmin's notice carries no time. A permission notice delivered late or twice can in the same way
+  pause a connection until the person connects again or changes a permission again. Notices are
+  trusted on the inbound token alone (see above): whoever holds `OHS_GARMIN_INBOUND_TOKEN` and a
+  Garmin user id can end or pause that user's connection, so keep the token secret. See
   [sync history and connection health](../sync-health.md).
 - Summary types the connector does not handle (activity details, Move IQ, women's health and
   others) are answered 200 and ignored.

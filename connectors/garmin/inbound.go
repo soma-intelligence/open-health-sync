@@ -52,7 +52,9 @@ import (
 // skips a type that is not granted. The permission change of a user with the
 // greatest changeTimeInSeconds counts (the later item on a tie), a deregistration
 // wins over any permission change, and a permission list that cannot be read
-// changes nothing.
+// changes nothing. Like pushes, these notices are trusted on the inbound token
+// and the shape of the body alone: whoever holds the token and a Garmin user id
+// can end or pause that user's connection.
 
 // ErrBadToken reports a notification without the configured inbound token.
 // The inbound route answers it with 401.

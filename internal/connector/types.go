@@ -79,8 +79,8 @@ type Connection struct {
 //
 // With Grant set, the event says something about the grant itself and carries
 // no data: only ProviderUserID is read, the other fields are ignored. The core
-// marks every live connection of ProviderUserID accordingly, whatever its
-// status is, and announces it with the usual webhooks.
+// marks every connection of ProviderUserID that is active or needs_reauth
+// accordingly, and announces it with the usual webhooks.
 type InboundEvent struct {
 	ProviderUserID string
 	DataType       string
