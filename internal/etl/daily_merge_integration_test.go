@@ -144,6 +144,24 @@ func TestDerivedDayOfTwoZones(t *testing.T) {
 	}
 }
 
+// The day is read again in the zone of its last upload: a record of another zone dated on it still meets what
+// hides it, long before midnight in that zone.
+func TestDerivedDayHidesARecordOfAnotherZone(t *testing.T) {
+	lines := []string{
+		stepsBetween("2026-05-09T16:00:00Z", "2026-05-09T17:00:00Z", 700, "Apple Watch", "Europe/Paris"),
+		stepsBetween("2026-05-09T16:30:00Z", "2026-05-09T16:50:00Z", 650, "iPhone", "Asia/Tokyo"), // the 10th there
+		stepsBetween("2026-05-10T09:00:00Z", "2026-05-10T10:00:00Z", 1000, "iPhone", "Europe/Paris"),
+	}
+	for shift := range lines {
+		e := newEnv(t)
+		e.register("apple_health", quantityMap)
+		for i := range lines {
+			e.process(e.upload(e.tenant, e.user, "apple_health", "step_count", lines[(i+shift)%len(lines)]))
+		}
+		assert.Equal(t, []daySteps{{"2026-05-09", 700}, {"2026-05-10", 1000}}, e.dailySteps("apple_health"))
+	}
+}
+
 // A deleted record gives back what it hid, on its day and on the day before.
 func TestDerivedDayAfterADeletion(t *testing.T) {
 	for _, aliased := range []bool{false, true} {
