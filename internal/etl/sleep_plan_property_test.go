@@ -4,7 +4,9 @@ package etl
 
 import (
 	"cmp"
+	"flag"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -85,117 +87,202 @@ func (st *sleepStore) apply(plan sleepPlan) {
 	st.sessions = slices.DeleteFunc(st.sessions, func(s nightSession) bool { return slices.Contains(plan.drop, s.id) })
 }
 
-// merged are the sessions the merged view lists (api/read/merge.go covered): keys orders two streams that
+// sleeps reports whether the session has some time asleep, as has_sleep says.
+func sleeps(s nightSession) bool { return secondsAsleep(s.held) > 0 }
+
+// merged are the sessions the merged view lists (api/read/merge.go coveredInChain): keys orders two streams that
 // are both worn or both not, as the names do on clear rows and their hashes on sealed ones.
 func (st *sleepStore) merged(keys func(a, b string) int) []nightSession {
-	rank := func(a, b nightSession) int {
-		wear := func(s nightSession) int {
-			if namesWatch(cmp.Or(s.given.Name, s.source.Name)) {
-				return 0
-			}
-			return 1
+	first := func(b bool) int {
+		if b {
+			return 0
 		}
-		return cmp.Or(cmp.Compare(wear(a), wear(b)), keys(sourceKey(a.source), sourceKey(b.source)))
+		return 1
+	}
+	rank := func(a, b nightSession) int {
+		worn := func(s nightSession) bool {
+			return namesWatch(cmp.Or(s.given.Name, sourceKey(s.given), s.added.Name, s.source.Name))
+		}
+		return cmp.Or(cmp.Compare(first(sleeps(a)), first(sleeps(b))), cmp.Compare(first(worn(a)), first(worn(b))), keys(a.stream(), b.stream()))
+	}
+	var covered func(a nightSession, hops int) bool
+	covered = func(a nightSession, hops int) bool {
+		return slices.ContainsFunc(st.sessions, func(b nightSession) bool {
+			return rank(b, a) < 0 && sameNight(a.start, a.end, b.start, b.end) && (hops > 3 || !covered(b, hops+1))
+		})
 	}
 	var out []nightSession
 	for _, a := range st.sessions {
-		if !slices.ContainsFunc(st.sessions, func(b nightSession) bool { return rank(b, a) < 0 && sameNight(a.start, a.end, b.start, b.end) }) {
+		if !covered(a, 1) {
 			out = append(out, a)
 		}
 	}
 	return out
 }
 
-// inventedNight is one night: times in bed, a watch, a sleep application and the export's copy of the watch.
-type inventedNight struct {
-	beds, watch, app, export []sleepStage
+// inventedNights are the samples of a few days, by the source that wrote them.
+type inventedNights struct {
+	beds    []sleepStage
+	sources map[string][]sleepStage // by sourceKey, "" for the stages of nobody
+	copies  []sleepStage            // an export of what the first watch wrote
+	once    bool                    // one night of signed stages, without a nap or a gap that cuts it
 }
 
-func inventNight(r *rand.Rand, base time.Time) inventedNight {
+func inventNights(r *rand.Rand, base time.Time) inventedNights {
 	phone := model.SleepSource{Name: "iPhone", BundleID: "com.apple.health.P"}
 	watch := model.SleepSource{Name: "Lea's Apple Watch", BundleID: "com.apple.health.W"}
 	app := model.SleepSource{Name: "Dormir", BundleID: "com.example.dormir"}
 	if r.IntN(2) == 0 {
 		app = model.SleepSource{Name: "Aube", BundleID: "aaa.aube"}
 	}
-	at := func(minute int) time.Time { return base.Add(time.Duration(minute) * time.Minute) }
+	one := func(n int) bool { return r.IntN(n) == 0 }
+	n, plain := inventedNights{sources: map[string][]sleepStage{}, once: true}, one(2)
+	who := []model.SleepSource{watch, app}
+	gap, nights := 50, 1
+	if !plain {
+		who = nil
+		if !one(3) {
+			who = append(who, watch)
+		}
+		if one(4) {
+			who = append(who, model.SleepSource{Name: "Old Watch", BundleID: []string{"com.apple.health.A", "zzz"}[r.IntN(2)]})
+		}
+		if !one(5) {
+			who = append(who, app)
+		}
+		if one(4) {
+			who = append(who, model.SleepSource{Name: "Nuit", BundleID: "mmm.nuit"})
+		}
+		switch r.IntN(10) {
+		case 0:
+			who, n.once = append(who, model.SleepSource{}), false
+		case 1:
+			who = append(who, model.SleepSource{Device: "Strap 3"})
+		}
+		if one(2) {
+			gap, nights, n.once = 50+r.IntN(150), 1+r.IntN(2), false
+		}
+	}
+	fraction := time.Duration(r.IntN(2)*432) * time.Millisecond // as the SDK writes it, and the export does not
+	at := func(minute int) time.Time { return base.Add(time.Duration(minute)*time.Minute + fraction) }
 	// score cuts [from, to] into stages, with a gap now and then.
-	score := func(s model.SleepSource, from, to int) []sleepStage {
-		var out []sleepStage
+	score := func(s model.SleepSource, from, to int) {
 		for from < to {
 			end := min(to, from+10+r.IntN(110))
 			p := mkPhase([]string{model.SleepStageLight, model.SleepStageDeep, model.SleepStageREM, model.SleepStageAwake, model.SleepStageAsleep}[r.IntN(5)],
 				at(from), end-from)
 			p.Source = s
-			out = append(out, p)
+			n.sources[sourceKey(s)] = append(n.sources[sourceKey(s)], p)
 			from = end
-			if r.IntN(6) == 0 {
-				from += r.IntN(50)
+			if one(6) {
+				from += r.IntN(gap)
 			}
 		}
-		return out
-	}
-	from, to := r.IntN(60), 300+r.IntN(240)
-	n := inventedNight{watch: score(watch, from, to), app: score(app, from+r.IntN(60)-30, to+r.IntN(60)-30)}
-	for _, p := range n.watch {
-		p.Source.BundleID = ""
-		n.export = append(n.export, p)
 	}
 	bed := func(from, to int) {
 		p := mkPhase("in_bed", at(from), to-from)
-		if p.Source = phone; r.IntN(4) == 0 {
+		if p.Source = phone; one(4) {
 			p.Source = app
+			if !plain && len(who) > 0 {
+				p.Source = who[r.IntN(len(who))]
+			}
 		}
 		n.beds = append(n.beds, p)
-	}
-	switch r.IntN(7) {
-	case 0: // the whole night
-		bed(from-r.IntN(40), to+r.IntN(40))
-	case 1: // the evening on the sofa, then the night
-		bed(from-90, from-45+r.IntN(60))
-		bed(from-r.IntN(20), to+r.IntN(20))
-	case 2: // cut in the middle
-		cut := from + 60 + r.IntN(to-from-120)
-		bed(from-r.IntN(30), cut)
-		bed(cut+r.IntN(40), to+r.IntN(30))
-	case 3: // only the evening
-		bed(from-90, from-45+r.IntN(80))
-	case 4: // only the morning
-		bed(to-r.IntN(60), to+30+r.IntN(60))
-	case 5: // two that overlap
-		bed(from-r.IntN(40), to+r.IntN(40))
-		bed(from+r.IntN(120)-60, to+r.IntN(120)-60)
-	case 6: // anywhere
-		for range 1 + r.IntN(2) {
-			start := from - 60 + r.IntN(to-from)
-			bed(start, start+10+r.IntN(400))
+		if !plain && one(5) { // its copy in an export
+			p.StartDate, p.EndDate = p.StartDate.Add(-fraction), p.EndDate.Add(-fraction)
+			p.Source.BundleID = ""
+			n.beds = append(n.beds, p)
 		}
+	}
+	for night := range nights {
+		from := night*24*60 + r.IntN(60)
+		to := from + 240 + r.IntN(300)
+		for _, s := range who {
+			if s == watch {
+				score(s, from, to)
+				continue
+			}
+			score(s, from+r.IntN(60)-30, to+r.IntN(60)-30)
+		}
+		switch r.IntN(8) {
+		case 0: // the whole night
+			bed(from-r.IntN(40), to+r.IntN(40))
+		case 1: // the evening on the sofa, then the night
+			bed(from-90, from-45+r.IntN(60))
+			bed(from-r.IntN(20), to+r.IntN(20))
+		case 2: // cut in the middle
+			cut := from + 60 + r.IntN(to-from-120)
+			bed(from-r.IntN(30), cut)
+			bed(cut+r.IntN(40), to+r.IntN(30))
+		case 3: // only the evening
+			bed(from-90, from-45+r.IntN(80))
+		case 4: // only the morning
+			bed(to-r.IntN(60), to+30+r.IntN(60))
+		case 5: // two that overlap
+			bed(from-r.IntN(40), to+r.IntN(40))
+			bed(from+r.IntN(120)-60, to+r.IntN(120)-60)
+		case 6: // anywhere
+			for range 1 + r.IntN(3) {
+				start := from - 60 + r.IntN(to-from)
+				bed(start, start+10+r.IntN(400))
+			}
+		}
+		if !plain && one(3) { // a nap, in bed or not
+			n.once = false
+			start := from + 14*60 + r.IntN(120)
+			for _, s := range who {
+				if one(2) {
+					score(s, start+r.IntN(10), start+20+r.IntN(60))
+				}
+			}
+			for range r.IntN(3) {
+				bed(start-r.IntN(20), start+20+r.IntN(80))
+			}
+		}
+	}
+	for _, p := range n.sources[watch.BundleID] {
+		p.StartDate, p.EndDate = p.StartDate.Add(-fraction), p.EndDate.Add(-fraction)
+		p.Source.BundleID = ""
+		n.copies = append(n.copies, p)
 	}
 	return n
 }
 
-// Invented nights, cut into random uploads read in random order, twice each: no stage is in two sessions,
-// each source's minutes are stored once, and the merged view gives the watch's figures.
+// uploads cuts the samples into uploads, a source at a time or several together.
+func (n inventedNights) uploads(r *rand.Rand) (files [][]sleepStage) {
+	parts := [][]sleepStage{n.beds, n.copies}
+	for _, k := range slices.Sorted(maps.Keys(n.sources)) {
+		parts = append(parts, n.sources[k])
+	}
+	for _, part := range parts {
+		lines := slices.Clone(part)
+		r.Shuffle(len(lines), func(i, j int) { lines[i], lines[j] = lines[j], lines[i] })
+		for len(lines) > 0 {
+			k := 1 + r.IntN(len(lines))
+			if len(files) > 0 && r.IntN(4) == 0 {
+				i := r.IntN(len(files))
+				files[i] = append(files[i], lines[:k]...)
+			} else {
+				files = append(files, slices.Clone(lines[:k]))
+			}
+			lines = lines[k:]
+		}
+	}
+	return files
+}
+
+var propertyNights = flag.Uint64("sleep.nights", 2000, "how many invented nights TestSleepPlanProperty checks")
+
+// Invented nights, cut into random uploads read in random order, twice each. After every upload no stage is
+// in two sessions, each source has its stages once, the merged view lists sleep wherever there is some, and the
+// same upload read again moves nothing. At the end no upload does, and the merged view gives one source's figures.
 func TestSleepPlanProperty(t *testing.T) {
 	base := time.Date(2026, 6, 25, 22, 0, 0, 0, time.UTC)
-	for seed := range uint64(2000) {
+	orders := []func(a, b string) int{cmp.Compare[string], func(a, b string) int { return cmp.Compare(b, a) }}
+	for seed := range *propertyNights {
 		r := rand.New(rand.NewPCG(seed, 1))
-		n := inventNight(r, base)
-		var files [][]sleepStage // each line lands in one upload
-		for _, source := range [][]sleepStage{n.beds, n.watch, n.app, n.export} {
-			lines := slices.Clone(source)
-			r.Shuffle(len(lines), func(i, j int) { lines[i], lines[j] = lines[j], lines[i] })
-			for len(lines) > 0 {
-				k := 1 + r.IntN(len(lines))
-				if len(files) > 0 && r.IntN(4) == 0 {
-					i := r.IntN(len(files))
-					files[i] = append(files[i], lines[:k]...)
-				} else {
-					files = append(files, slices.Clone(lines[:k]))
-				}
-				lines = lines[k:]
-			}
-		}
+		n := inventNights(r, base)
+		files := n.uploads(r)
 		// The first readings are in random order, and so are the second ones among them.
 		order := r.Perm(len(files))
 		for _, i := range r.Perm(len(files)) {
@@ -204,7 +291,8 @@ func TestSleepPlanProperty(t *testing.T) {
 		}
 
 		st := &sleepStore{}
-		sent := map[string]map[stageID]int{"watch": {}, "app": {}}
+		_, nobodys := n.sources[""]
+		sent := map[string]map[stageID]int{}
 		what := func(step int) string {
 			return fmt.Sprintf("seed %d, after upload %d of %d: %s", seed, step+1, len(order), st.describe(base))
 		}
@@ -213,52 +301,120 @@ func TestSleepPlanProperty(t *testing.T) {
 				if p.Phase == "in_bed" {
 					continue
 				}
-				k := "app"
-				if namesWatch(p.Source.Name) {
-					k = "watch"
+				k := sourceKey(p.Source)
+				switch {
+				case nobodys: // which source has a stage that nobody signed is not known
+					k = ""
+				case p.Source.Name == "Lea's Apple Watch":
+					k = "com.apple.health.W"
+				}
+				if sent[k] == nil {
+					sent[k] = map[stageID]int{}
 				}
 				sent[k][p.id()] = p.DurationS
 			}
 			st.upload(files[i])
-			require.Equal(t, sent, st.contents(t, what(step)), what(step))
+			before := what(step)
+			again := st.upload(files[i])
+			again.held = 0
+			require.Equal(t, sleepPlan{}, again, "read again at once, from %s\nto %s", before, st.describe(base))
+			require.Equal(t, sent, st.contents(t, nobodys, what(step)), what(step))
+			for _, keys := range orders {
+				st.requireSleepListed(t, keys, what(step))
+			}
 		}
 		for _, f := range files { // nothing moves any more
 			plan := st.upload(f)
-			require.Empty(t, plan.sessions, what(len(order)))
-			require.Empty(t, plan.remove, what(len(order)))
-			require.Empty(t, plan.drop, what(len(order)))
-			require.Empty(t, plan.release, what(len(order)))
+			plan.held = 0
+			require.Equal(t, sleepPlan{}, plan, what(len(order)))
 		}
-		for _, keys := range []func(a, b string) int{cmp.Compare[string], func(a, b string) int { return cmp.Compare(b, a) }} {
-			got, want := map[string]int{}, map[string]int{}
-			for _, s := range st.merged(keys) {
-				for _, p := range s.held {
-					got[p.id().phase] += p.DurationS
-				}
-			}
-			for id, seconds := range sent["watch"] {
-				want[id.phase] += seconds
-			}
-			require.Equal(t, want, got, "the merged view, "+what(len(order)-1))
+		for _, keys := range orders {
+			st.requireFigures(t, n, keys, what(len(order)-1))
 		}
 	}
 }
 
-// contents are the stages stored for the watch and the application. It fails on a stage in two sessions.
-func (st *sleepStore) contents(t *testing.T, what string) map[string]map[stageID]int {
-	out := map[string]map[stageID]int{"watch": {}, "app": {}}
+// requireSleepListed fails when a session with sleep is neither listed nor in the night of a listed one that
+// has sleep too.
+func (st *sleepStore) requireSleepListed(t *testing.T, keys func(a, b string) int, what string) {
+	listed := st.merged(keys)
+	for _, s := range st.sessions {
+		if sleeps(s) {
+			require.True(t, slices.ContainsFunc(listed, func(l nightSession) bool {
+				return l.id == s.id || (sleeps(l) && sameNight(s.start, s.end, l.start, l.end))
+			}), "session %d has sleep and the merged view has none of that night, %s", s.id, what)
+		}
+	}
+}
+
+// contents are the stages stored for each source, all under "" when one is nobody. It fails on a stage in two
+// sessions.
+func (st *sleepStore) contents(t *testing.T, nobodys bool, what string) map[string]map[stageID]int {
+	out := map[string]map[stageID]int{}
 	for _, s := range st.sessions {
 		for _, p := range s.held {
-			k := "app"
-			if namesWatch(cmp.Or(s.given.Name, s.source.Name)) && (s.synthesized || s.given.Name != "") {
-				k = "watch"
+			src := s.source
+			if !s.synthesized {
+				src = s.given
+			}
+			k := sourceKey(src)
+			switch {
+			case nobodys:
+				k = ""
+			case src.Name == "Lea's Apple Watch":
+				k = "com.apple.health.W"
+			}
+			if out[k] == nil {
+				out[k] = map[stageID]int{}
 			}
 			_, twice := out[k][p.id()]
-			require.False(t, twice, "a stage stored twice, %s", what)
+			require.False(t, twice && !nobodys, "a stage stored twice, %s", what)
 			out[k][p.id()] = p.DurationS
 		}
 	}
 	return out
+}
+
+// requireFigures checks what the merged view gives at the end. A watch that is alone has all its sleep listed,
+// once. And a night that no gap cuts is that of one source, of a watch when one has sleep.
+func (st *sleepStore) requireFigures(t *testing.T, n inventedNights, keys func(a, b string) int, what string) {
+	// The minutes awake are left out: a time in bed that holds nothing else has no sleep, and another empty one
+	// can hide it.
+	figures := func(ps []sleepStage) map[string]int {
+		out := map[string]int{}
+		for _, p := range ps {
+			if p.Phase != model.SleepStageAwake {
+				out[p.id().phase] += p.DurationS
+			}
+		}
+		return out
+	}
+	var all, watch []sleepStage
+	for _, s := range st.merged(keys) {
+		all = append(all, s.held...)
+		if src := cmp.Or(s.given, s.source); sleeps(s) && src.Name == "Lea's Apple Watch" {
+			watch = append(watch, s.held...)
+		}
+	}
+	var nights, watches []map[string]int
+	for k, ps := range n.sources {
+		if secondsAsleep(ps) == 0 {
+			continue
+		}
+		nights = append(nights, figures(ps))
+		if namesWatch(ps[0].Source.Name) {
+			watches = append(watches, figures(ps))
+		}
+		if _, nobodys := n.sources[""]; k == "com.apple.health.W" && !nobodys && len(n.sources["zzz"])+len(n.sources["com.apple.health.A"]) == 0 {
+			require.Equal(t, secondsAsleep(ps), secondsAsleep(watch), "the sleep of the watch, "+what)
+		}
+	}
+	if len(watches) > 0 {
+		nights = watches
+	}
+	if n.once && len(nights) > 0 {
+		require.Contains(t, nights, figures(all), "the merged view, "+what)
+	}
 }
 
 func (st *sleepStore) describe(base time.Time) string {

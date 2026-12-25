@@ -30,30 +30,40 @@ import (
 //  1. A night is a run of samples, of all sources, with no gap longer than
 //     sleepSessionGap. A source is a bundle, else a name, else a device. In one
 //     night a name without a bundle (an export) is the one bundle of that name;
-//     when two bundles have the name, it stays a source of its own.
+//     when two bundles have the name, it stays a source of its own. The stages
+//     that name nothing are one more source, which is nobody.
 //  2. The stages of a source are in the times in bed it was given, each in the
 //     one that contains it or else in the nearest, or in sessions built from
 //     them, one per run; never in both. Two sources never share a session. Of
 //     two times in bed that match in the merged view, one alone holds stages:
 //     the one the source recorded itself, else the longest.
-//  3. All times in bed of a night are given the same source: the one another
-//     time in bed holds already, else the one that recorded a time in bed, else
-//     a watch, else the one with the most time asleep, else the first name.
-//     What a time in bed was given stays when other sources come later.
+//  3. All times in bed of a night are given the same source: the one a time in
+//     bed holds already, else the one that recorded a time in bed, else a
+//     watch, else the one with the most time asleep, else the first name, and
+//     nobody only when the night has no other. What was given stays when other
+//     sources come later. Without a watch, the source that comes first can
+//     therefore decide whose figures a time in bed has.
 //  4. Rule 3 yields to the goal. When the view would add up two sources, the
 //     times in bed of the night are given a source anew, and when that does not
-//     help either, none: every source then has its built sessions.
-//  5. A session stored before the stages kept their source holds stages and
-//     does not say whose. It keeps them, and a copy of one of them is not
-//     stored again. It also takes the stages that follow, when a single source
-//     brings them and none overlaps a stage it holds; from then on, those of
-//     that source alone. In such a night no other time in bed is given a source.
-//  6. A stage without a source goes to any time in bed of its night, or else to
-//     a built session of such stages.
+//     help either, none: every source then has its built sessions. A time in
+//     bed without sleep hides nothing in the view. What no choice can cure
+//     stays: a piece of one source that lies less than half inside the night of
+//     another one is listed beside it.
+//  5. A time in bed or a built session that holds stages and does not say whose
+//     was stored before the stages kept their source, or holds nobody's. It
+//     keeps them, and a copy of one of them is not stored again. It also takes
+//     the stages that follow, when a single source brings them and none
+//     overlaps a stage it holds; from then on, those of that source alone.
+//     Rules 3 and 4 apply to the other times in bed of its night.
 //
 // Rules 1 to 4 depend on the content of the night and on what its times in bed
-// were given, not on how the uploads were cut. The rest of the work, reading
-// and writing, is in sleep_sessionize.go.
+// were given, not on how the uploads were cut: a file read again moves nothing.
+// Two limits. Rule 5 cannot tell the stages it added from those it had, so in a
+// night that has stages of nobody the figures of a source can be in two
+// sessions. And a batch sees sleepReach around it, so an application that
+// writes sleep around the clock has sessions of several days, which can still
+// join when their files are read again. The rest of the work, reading and
+// writing, is in sleep_sessionize.go.
 
 // sleepSessionGap is the largest gap between two samples of the same night.
 // watchOS emits stage segments roughly back to back; a larger gap starts a new
@@ -91,6 +101,16 @@ func (s *nightSession) unknown() bool {
 		return sourceKey(s.source) == ""
 	}
 	return len(s.held) > 0 && sourceKey(s.given) == ""
+}
+
+// stream is what the merged view tells the source of the session apart by
+// (parentSource). A source known by its device alone has none.
+func (s *nightSession) stream() string { return firstNonEmpty(s.source.BundleID, s.source.Name) }
+
+// worn reports whether the merged view takes the session for a watch's
+// (parentWorn).
+func (s *nightSession) worn() bool {
+	return namesWatch(firstNonEmpty(s.given.Name, s.added.Name, sourceKey(s.given), s.source.Name))
 }
 
 // span is the time the session takes in its night, with its stages.
@@ -245,8 +265,6 @@ type nightSources struct {
 	names  sourceNames
 	of     map[string]model.SleepSource
 	stages map[string][]sleepStage
-	// unknown says that the night has stages of unknown source: rule 5 or 6.
-	unknown bool
 	// added is the source rule 5 adds to the sessions of unknown source.
 	added model.SleepSource
 }
@@ -346,7 +364,6 @@ func sourcesOf(n sleepNight) (ns nightSources, held int) {
 	for k, ps := range fresh {
 		ns.stages[k] = append(ns.stages[k], ps...)
 	}
-	ns.unknown = len(before) > 0 || len(ns.stages[""]) > 0
 	return ns, held
 }
 
@@ -392,27 +409,18 @@ type target struct {
 	stages []sleepStage
 }
 
+// nobody is the choice that gives the times in bed of a night no stages.
+const nobody = "\x00"
+
 // planNight adds to plan what changes in the night n.
 func planNight(n sleepNight, plan *sleepPlan) {
 	ns, held := sourcesOf(n)
 	plan.held += held
-
-	given := make([]string, len(n.anchors)) // the source each time in bed has
-	for i := range n.anchors {
-		if !n.anchors[i].unknown() {
-			given[i] = ns.names.key(n.anchors[i].given)
-		}
-	}
-	if ns.unknown {
-		ns.change(n, ns.layout(n, given), plan)
-		return
-	}
-	none := make([]string, len(given))
 	var best []target
 	least := math.MaxInt
-	for _, choice := range [][]string{ns.choose(n, given), ns.choose(n, none), none} {
-		ts := ns.layout(n, choice)
-		if extra := ns.countedTwice(ts); extra < least {
+	for _, k := range ns.choices(n) {
+		ts := ns.layout(n, k)
+		if extra := ns.countedTwice(n, ts); extra < least {
 			best, least = ts, extra
 		}
 		if least == 0 {
@@ -422,15 +430,12 @@ func planNight(n sleepNight, plan *sleepPlan) {
 	ns.change(n, best, plan)
 }
 
-// choose gives a source to the times in bed that have none in given (rule 3).
-func (ns *nightSources) choose(n sleepNight, given []string) []string {
+// choices are the sources to give to the times in bed of the night, the first
+// one before the others (rules 3 and 4).
+func (ns *nightSources) choices(n sleepNight) []string {
 	asleep := map[string]int{}
 	for k, ps := range ns.stages {
-		for _, p := range ps {
-			if p.Phase != model.SleepStageAwake {
-				asleep[k] += p.DurationS
-			}
-		}
+		asleep[k] = secondsAsleep(ps)
 	}
 	best := func(keys []string) string {
 		pick := ""
@@ -441,18 +446,23 @@ func (ns *nightSources) choose(n sleepNight, given []string) []string {
 		}
 		return pick
 	}
-	var own []string
-	for _, a := range n.anchors {
-		own = append(own, ns.names.key(a.source))
+	var given, own []string
+	for i := range n.anchors {
+		given = append(given, ns.names.key(n.anchors[i].given))
+		own = append(own, ns.names.key(n.anchors[i].source))
 	}
-	k := cmp.Or(best(given), best(own), best(slices.Sorted(maps.Keys(ns.stages))))
-	out := slices.Clone(given)
-	for i := range out {
-		if out[i] == "" {
-			out[i] = k
+	anew := cmp.Or(best(own), best(slices.Sorted(maps.Keys(ns.stages))))
+	return []string{cmp.Or(best(given), anew), anew, nobody}
+}
+
+// secondsAsleep is the time asleep of the stages.
+func secondsAsleep(ps []sleepStage) (n int) {
+	for _, p := range ps {
+		if p.Phase != model.SleepStageAwake {
+			n += p.DurationS
 		}
 	}
-	return out
+	return n
 }
 
 // betterStages reports whether a time in bed takes the stages of a before
@@ -467,14 +477,23 @@ func betterStages(a, b model.SleepSource, aSeconds, bSeconds int) bool {
 	return firstNonEmpty(a.Name, sourceKey(a)) < firstNonEmpty(b.Name, sourceKey(b))
 }
 
-// layout puts every stage in a session, given the source of each time in bed
-// (rules 2 and 6). The stages a time in bed holds without saying whose stay.
-func (ns *nightSources) layout(n sleepNight, given []string) []target {
+// layout puts every stage in a session, the times in bed of the night being
+// given the stages of the source key (rule 2). Those that hold stages without
+// saying whose keep them, and take those of nobody.
+func (ns *nightSources) layout(n sleepNight, key string) []target {
 	var out []target
 	for _, k := range slices.Sorted(maps.Keys(ns.stages)) {
 		var beds []nightSession
-		for i, a := range n.anchors {
-			if k == "" || given[i] == k {
+		for _, a := range n.anchors {
+			switch {
+			case a.unknown():
+				if k == "" {
+					beds = append(beds, a)
+				}
+			case k == key:
+				// Its own times: what it held until now is in the stages of its
+				// source, and must not weigh on where they go.
+				a.from, a.to = time.Time{}, time.Time{}
 				beds = append(beds, a)
 			}
 		}
@@ -538,53 +557,134 @@ func sameNight(aStart, aEnd, bStart, bEnd time.Time) bool {
 	return shared >= 0 && shared.Seconds() >= fusion.RuleFor(fusion.MetricSleep).MinShare*shorter.Seconds()
 }
 
-// countedTwice is how many seconds of stages the merged view would list beside
-// those of the source it prefers. A watch's sessions rank first; which of two
-// other sources ranks first is not known here, so each has to cover the other.
-func (ns *nightSources) countedTwice(ts []target) int {
-	by := map[string][]target{}
-	var watches, others []string
+// listing is a session with stages as the merged view compares it.
+type listing struct {
+	key        string // of the source of its stages
+	stream     string // what the view tells sources apart by
+	sleeps     bool   // some of its stages are sleep
+	worn       bool
+	start, end time.Time
+	seconds    int // of its stages
+}
+
+// tier is the part of the view's order that the planner knows: sleep first,
+// then a watch.
+func (l listing) tier() int {
+	switch {
+	case l.sleeps && l.worn:
+		return 0
+	case l.sleeps:
+		return 1
+	case l.worn:
+		return 2
+	}
+	return 3
+}
+
+// listings are the sessions with stages that the night n would have with ts. A
+// time in bed without any hides none of them.
+func (ns *nightSources) listings(n sleepNight, ts []target) []listing {
+	var out []listing
+	add := func(key string, s nightSession, stages []sleepStage) {
+		l := listing{key: key, stream: s.stream(), sleeps: secondsAsleep(stages) > 0, worn: s.worn(),
+			start: s.start, end: latest(s.start, s.end)}
+		for _, p := range stages {
+			l.seconds += p.DurationS
+		}
+		out = append(out, l)
+	}
+	in := map[int64]bool{}
 	for _, t := range ts {
-		if by[t.key] == nil {
-			if namesWatch(ns.of[t.key].Name) {
-				watches = append(watches, t.key)
-			} else {
-				others = append(others, t.key)
+		p, _ := ns.session(n, t, nil)
+		stages := t.stages
+		if t.anchor != nil {
+			in[t.anchor.id] = true
+			if t.anchor.unknown() {
+				stages = slices.Concat(t.anchor.held, t.stages)
 			}
 		}
-		by[t.key] = append(by[t.key], t)
+		add(t.key, p.nightSession, stages)
 	}
-	// beside counts the stages of a in the sessions that match none of b.
-	beside := func(a, b []target) int {
-		n := 0
-		for _, t := range a {
-			if slices.ContainsFunc(b, func(o target) bool { return sameNight(t.start, t.end, o.start, o.end) }) {
-				continue
-			}
-			for _, p := range t.stages {
-				n += p.DurationS
-			}
-		}
-		return n
-	}
-	first, sum := watches, 0
-	if len(watches) == 0 {
-		first = others
-	} else {
-		var worn []target
-		for _, k := range watches {
-			worn = append(worn, by[k]...)
-		}
-		for _, k := range others {
-			sum += beside(by[k], worn)
+	for _, a := range n.anchors {
+		if a.unknown() && !in[a.id] {
+			add("", a, a.held)
 		}
 	}
-	for i, a := range first {
-		for _, b := range first[i+1:] {
-			sum += beside(by[a], by[b]) + beside(by[b], by[a])
+	return out
+}
+
+// countedTwice is how many seconds of stages the merged view can list beside
+// those of the source it lists first, with the sessions ts. Which of two
+// streams of one tier comes first is not known here (their names decide on
+// clear rows, the hashes of these on sealed ones), so it is the worst of all
+// orders.
+func (ns *nightSources) countedTwice(n sleepNight, ts []target) int {
+	ls := ns.listings(n, ts)
+	if !slices.ContainsFunc(ls, func(l listing) bool { return l.key != ls[0].key }) {
+		return 0
+	}
+	var streams []string
+	for _, l := range ls {
+		if !slices.Contains(streams, l.stream) {
+			streams = append(streams, l.stream)
 		}
 	}
-	return sum
+	slices.Sort(streams)
+	worst := 0
+	eachOrder(streams, func(order []string) { worst = max(worst, besideFirst(ls, order)) })
+	return worst
+}
+
+// besideFirst is countedTwice for one order of the streams. It lists what the
+// view does (api/read/merge.go covered): a session is left out when a listed
+// one of another stream or tier comes before it and matches it.
+func besideFirst(ls []listing, order []string) int {
+	ls = slices.Clone(ls)
+	slices.SortStableFunc(ls, func(a, b listing) int {
+		return cmp.Or(cmp.Compare(a.tier(), b.tier()), cmp.Compare(slices.Index(order, a.stream), slices.Index(order, b.stream)),
+			a.start.Compare(b.start), a.end.Compare(b.end), cmp.Compare(a.key, b.key))
+	})
+	var listed []listing
+	beside := 0
+	for _, l := range ls {
+		if slices.ContainsFunc(listed, func(o listing) bool {
+			return (o.stream != l.stream || o.tier() != l.tier()) && sameNight(l.start, l.end, o.start, o.end)
+		}) {
+			continue
+		}
+		listed = append(listed, l)
+		if l.key != listed[0].key {
+			beside += l.seconds
+		}
+	}
+	return beside
+}
+
+// mostOrdered is how many streams eachOrder puts in every order: 120 of them.
+// A night of more takes each stream first once.
+const mostOrdered = 5
+
+// eachOrder calls fn with the orders of streams, in a slice fn must not keep.
+func eachOrder(streams []string, fn func([]string)) {
+	if len(streams) > mostOrdered {
+		for i := range streams {
+			fn(slices.Concat(streams[i:], streams[:i]))
+		}
+		return
+	}
+	var place func(k int)
+	place = func(k int) {
+		if k == len(streams) {
+			fn(streams)
+			return
+		}
+		for i := k; i < len(streams); i++ {
+			streams[k], streams[i] = streams[i], streams[k]
+			place(k + 1)
+			streams[k], streams[i] = streams[i], streams[k]
+		}
+	}
+	place(0)
 }
 
 // change adds to plan what takes the stored night n to the sessions ts.

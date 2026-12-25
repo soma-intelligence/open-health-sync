@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,7 +35,16 @@ const (
 	metaStagesSource     = "stages_source"      // the key of nightSession.given
 	metaStagesAdded      = "stages_added"       // the key of nightSession.added
 	metaStagesSourceName = "stages_source_name" // the name of either
+	// metaStagesSourceDevice is the device of either when it is all that
+	// names the source: its key would read as a bundle.
+	metaStagesSourceDevice = "stages_source_device"
 )
+
+// sleepReach is how far beyond its own samples a batch looks for the rest of
+// its nights. A stored night can reach further than the batch, and the next
+// one further still: with an application that writes sleep around the clock
+// they would be one night as long as its history.
+const sleepReach = 72 * time.Hour
 
 var (
 	// sleepNightLock serializes the night grouping of one user, so the two
@@ -47,23 +57,35 @@ var (
 		WHERE tenant_id = $1 AND user_id = $2 AND start_date BETWEEN $3::timestamptz - interval '1 day' AND $4
 		  AND coalesce(end_date, start_date) >= $3
 		GROUP BY session_id`
-	// sleepNightsAround selects the provider's sessions that reach into
-	// [$4, $5], and those of the ids $6, on the alias r.
-	sleepNightsAround = `r.provider = $3 AND r.bedtime_start BETWEEN $4::timestamptz - interval '36 hours' AND $5::timestamptz + interval '36 hours'
+	// sleepNightsAround selects, on the alias r, the provider's sessions that
+	// start in [$7, $8] and reach into [$4, $5] or are of the ids $6.
+	sleepNightsAround = `r.provider = $3 AND r.bedtime_start BETWEEN $7 AND $8
 		AND ((r.bedtime_start <= $5 AND coalesce(r.bedtime_end, r.bedtime_start) >= $4) OR r.id = ANY($6))`
 	// sleepNightsRead reads them. Their sources are in the metadata, which may
 	// be sealed: the rows are opened in Go (openRows).
 	sleepNightsRead = `SELECT id, content_hash, sealed, bedtime_start, coalesce(bedtime_end, bedtime_start) AS until,
-		coalesce(synthesized, false) AS synthesized, total_sleep_seconds, metadata
+		coalesce(synthesized, false) AS synthesized, total_sleep_seconds, has_sleep, metadata
 		FROM ohs_data.sleep_sessions r WHERE r.tenant_id = $1 AND r.user_id = $2 AND ` + sleepNightsAround
+	// sleepNightsFar reads what names the sources of the provider's sessions of
+	// the ids $4 that start outside [$5, $6].
+	sleepNightsFar = `SELECT id, content_hash, sealed, bedtime_start, metadata FROM ohs_data.sleep_sessions
+		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND id = ANY($4) AND bedtime_start NOT BETWEEN $5 AND $6`
+	// sleepStagesFar lists the stages of the sessions $3 that reach into [$4, $5].
+	sleepStagesFar = `SELECT session_id, content_hash, sealed, phase, start_date, end_date, duration_s
+		FROM ohs_data.sleep_phases WHERE tenant_id = $1 AND user_id = $2 AND session_id = ANY($3)
+		  AND start_date BETWEEN $4::timestamptz - interval '1 day' AND $5 AND coalesce(end_date, start_date) >= $4`
+	// sleepSessionHolds fills has_sleep of the sealed rows stored before that
+	// column, found by their ids and starts.
+	sleepSessionHolds = `UPDATE ohs_data.sleep_sessions s SET has_sleep = g.holds
+		FROM unnest($3::bigint[], $4::timestamptz[], $5::boolean[]) AS g(id, at, holds)
+		WHERE s.tenant_id = $1 AND s.user_id = $2 AND s.id = g.id AND s.bedtime_start = g.at
+		  AND s.bedtime_start BETWEEN $6 AND $7 AND s.has_sleep IS NULL AND s.sealed IS NOT NULL`
 	// sleepStagesRemove deletes the stages that left their session.
 	sleepStagesRemove = `DELETE FROM ohs_data.sleep_phases
 		WHERE tenant_id = $1 AND user_id = $2 AND content_hash = ANY($3)`
 	sleepSessionDrop = `DELETE FROM ohs_data.sleep_sessions
 		WHERE tenant_id = $1 AND user_id = $2 AND id = ANY($3)`
 	sleepSessionEnd = `UPDATE ohs_data.sleep_sessions SET bedtime_end = $5
-		WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND bedtime_start = $4`
-	sleepSessionWorn = `UPDATE ohs_data.sleep_sessions SET worn = $5
 		WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND bedtime_start = $4`
 	// sleepStagesOf lists the stages of the sessions $3, for their figures.
 	sleepStagesOf = `SELECT session_id, content_hash, sealed, phase, duration_s FROM ohs_data.sleep_phases
@@ -91,13 +113,13 @@ func (w *Writer) writeSleepNights(ctx context.Context, tx TxLike, sc scope, stag
 	}
 	// The batch's sessions are written already, so stored has them, with what
 	// an earlier batch gave them.
-	stored, err := storedNightSessions(ctx, tx, sc, batch, sessions)
+	batch, stored, err := storedNightSessions(ctx, tx, sc, batch, sessions)
 	if err != nil {
 		return err
 	}
 	plan := planSleepNights(batch, stored)
-	if plan.held > 0 {
-		c.add(tPhases, 0, plan.held)
+	if held := plan.held + len(stages) - len(batch); held > 0 {
+		c.add(tPhases, 0, held)
 	}
 	for i := range plan.sessions {
 		if err := w.writePlanned(ctx, tx, sc, &plan.sessions[i], c); err != nil {
@@ -159,7 +181,7 @@ func buildSleepSession(ctx context.Context, tx TxLike, sc scope, s *nightSession
 	md := map[string]any{"synthesized": true}
 	for k, v := range map[string]string{"sourceName": s.source.Name, "sourceBundleId": s.source.BundleID,
 		"device": s.source.Device, MetadataTimezone: s.source.Zone,
-		metaStagesAdded: sourceKey(s.added), metaStagesSourceName: s.added.Name} {
+		metaStagesAdded: sourceKey(s.added), metaStagesSourceName: s.added.Name, metaStagesSourceDevice: deviceAlone(s.added)} {
 		if v != "" {
 			md[k] = v
 		}
@@ -265,12 +287,6 @@ func settleSleepSessions(ctx context.Context, tx TxLike, sc scope, plan sleepPla
 		if err := rewriteRow(ctx, tx, sc, tSleep, r); err != nil {
 			return fmt.Errorf("sleep figures from stages: %w", err)
 		}
-		if noted {
-			// rewriteRow leaves the promoted columns as they are.
-			if _, err := tx.Exec(ctx, sleepSessionWorn, sc.tenant, sc.user, id, r["bedtime_start"], parentWorn(r["metadata"])); err != nil {
-				return fmt.Errorf("sleep session worn: %w", err)
-			}
-		}
 	}
 	return nil
 }
@@ -279,7 +295,8 @@ func settleSleepSessions(ctx context.Context, tx TxLike, sc scope, plan sleepPla
 // its stages come from, and reports whether that changed it.
 func noteStagesSource(r Row, s nightSession) (bool, error) {
 	want := map[string]string{metaStagesSource: sourceKey(s.given), metaStagesAdded: sourceKey(s.added),
-		metaStagesSourceName: firstNonEmpty(s.given.Name, s.added.Name)}
+		metaStagesSourceName:   firstNonEmpty(s.given.Name, s.added.Name),
+		metaStagesSourceDevice: firstNonEmpty(deviceAlone(s.given), deviceAlone(s.added))}
 	changed := false
 	for k, v := range want {
 		changed = changed || textOf(metaText(r["metadata"], k)) != v
@@ -316,9 +333,12 @@ func noteStagesSource(r Row, s nightSession) (bool, error) {
 }
 
 // storedNightSessions returns the provider's stored sessions of the nights of
-// the batch's stages and sessions, with their stages. The span it reads widens
-// with what it finds, since a stored night can reach further than the batch.
-func storedNightSessions(ctx context.Context, tx TxLike, sc scope, stages []sleepStage, sessions []nightSession) ([]nightSession, error) {
+// the batch's stages and sessions, with their stages, and the stages of the
+// batch that are left to place. The span it reads widens with what it finds,
+// since a stored night can reach further than the batch, up to sleepReach. A
+// session that starts further away stays as it is, and the stages it has are
+// not placed again.
+func storedNightSessions(ctx context.Context, tx TxLike, sc scope, stages []sleepStage, sessions []nightSession) ([]sleepStage, []nightSession, error) {
 	var lo, hi time.Time
 	widen := func(start, end time.Time) {
 		if lo.IsZero() || start.Before(lo) {
@@ -334,21 +354,26 @@ func storedNightSessions(ctx context.Context, tx TxLike, sc scope, stages []slee
 		widen(s.start, s.end)
 		batch[s.id] = true
 	}
+	first, last := lo, hi // of the batch
+	floor, ceil := lo.Add(-sleepReach), hi.Add(sleepReach)
 	var stored []nightSession
+	var rows []Row
+	var holders []int64
 	for {
 		wantLo, wantHi := lo, hi
 		from, to := lo.Add(-sleepSessionGap), hi.Add(sleepSessionGap)
-		spans, holders, err := phaseSpans(ctx, tx, sc, from, to)
+		spans, ids, err := phaseSpans(ctx, tx, sc, from, to)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		around := []any{sc.provider, from, to, holders}
+		holders = ids
+		around := []any{sc.provider, from, to, holders, floor, ceil}
 		if err := convertLegacy(ctx, tx, sc, tSleep, sleepNightsAround, around...); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		rows, err := collectRows(openRows(ctx, tx, sc.uv, tSleep, sleepNightsRead, append([]any{sc.tenant, sc.user}, around...)))
+		rows, err = collectRows(openRows(ctx, tx, sc.uv, tSleep, sleepNightsRead, append([]any{sc.tenant, sc.user}, around...)))
 		if err != nil {
-			return nil, fmt.Errorf("stored sleep nights: %w", err)
+			return nil, nil, fmt.Errorf("stored sleep nights: %w", err)
 		}
 		stored = make([]nightSession, len(rows))
 		for i, r := range rows {
@@ -362,16 +387,25 @@ func storedNightSessions(ctx context.Context, tx TxLike, sc scope, stages []slee
 			_, figures := r.int("total_sleep_seconds")
 			s.bare = !figures
 			s.from, s.to = spans[s.id].from, spans[s.id].to
-			s.source = model.SleepSource{Name: textOf(metaText(md, "sourceName")), BundleID: textOf(metaText(md, "sourceBundleId")),
-				Device: textOf(metaText(md, "device")), Zone: textOf(metaText(md, MetadataTimezone))}
-			name := textOf(metaText(md, metaStagesSourceName))
-			s.given = notedSource(textOf(metaText(md, metaStagesSource)), name)
-			s.added = notedSource(textOf(metaText(md, metaStagesAdded)), name)
+			s.readSources(md)
 			widen(s.span())
+		}
+		if lo.Before(floor) {
+			lo = floor
+		}
+		if hi.After(ceil) {
+			hi = ceil
 		}
 		if lo.Equal(wantLo) && hi.Equal(wantHi) {
 			break
 		}
+	}
+	if err := noteSleepHeld(ctx, tx, sc, rows, floor, ceil); err != nil {
+		return nil, nil, err
+	}
+	stages, err := dropFarStages(ctx, tx, sc, stages, stored, holders, first, last)
+	if err != nil {
+		return nil, nil, err
 	}
 	// A long batch can have few nights in its span: the others are left alone.
 	var near []nightSession
@@ -380,18 +414,127 @@ func storedNightSessions(ctx context.Context, tx TxLike, sc scope, stages []slee
 			near = append(append(near, n.anchors...), n.built...)
 		}
 	}
-	return near, heldStages(ctx, tx, sc, near)
+	return stages, near, heldStages(ctx, tx, sc, near)
 }
 
-// notedSource is the source a session's metadata names by its key and name.
-func notedSource(key, name string) model.SleepSource {
+// readSources sets what the metadata md of the stored session says of its
+// sources.
+func (s *nightSession) readSources(md any) {
+	text := func(key string) string { return textOf(metaText(md, key)) }
+	s.source = model.SleepSource{Name: text("sourceName"), BundleID: text("sourceBundleId"),
+		Device: text("device"), Zone: text(MetadataTimezone)}
+	name, device := text(metaStagesSourceName), text(metaStagesSourceDevice)
+	s.given = notedSource(text(metaStagesSource), name, device)
+	s.added = notedSource(text(metaStagesAdded), name, device)
+}
+
+// notedSource is the source a session's metadata names by its key, and by its
+// name or, when it has nothing else, its device.
+func notedSource(key, name, device string) model.SleepSource {
 	switch key {
 	case "":
 		return model.SleepSource{}
 	case name:
 		return model.SleepSource{Name: name}
+	case device:
+		return model.SleepSource{Device: device}
 	}
 	return model.SleepSource{Name: name, BundleID: key}
+}
+
+// deviceAlone is the device of a source that has no other name, else "".
+func deviceAlone(s model.SleepSource) string {
+	if s.BundleID != "" || s.Name != "" {
+		return ""
+	}
+	return s.Device
+}
+
+// noteSleepHeld fills has_sleep of the rows sealed before that column (read by
+// sleepNightsRead, starting in [from, to]), so that reading a file of the
+// night again is enough for the merged view to rank them.
+func noteSleepHeld(ctx context.Context, tx TxLike, sc scope, rows []Row, from, to time.Time) error {
+	var ids []int64
+	var starts []time.Time
+	var holds []bool
+	for _, r := range rows {
+		if r["sealed"] == nil || r["has_sleep"] != nil {
+			continue
+		}
+		id, _ := r.int("id")
+		start, _ := r["bedtime_start"].(time.Time)
+		ids, starts = append(ids, id), append(starts, start)
+		holds = append(holds, holdsSleep(func(c string) any { return r[c] }))
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, sleepSessionHolds, sc.tenant, sc.user, ids, starts, holds, from, to); err != nil {
+		return fmt.Errorf("note which sleep sessions hold sleep: %w", err)
+	}
+	return nil
+}
+
+// dropFarStages leaves out of stages, which lie in [from, to], those that a
+// session too far away to be in near already has: holders are the sessions
+// with a phase there.
+func dropFarStages(ctx context.Context, tx TxLike, sc scope, stages []sleepStage, near []nightSession, holders []int64, from, to time.Time) ([]sleepStage, error) {
+	read := make(map[int64]bool, len(near))
+	for _, s := range near {
+		read[s.id] = true
+	}
+	ids := slices.DeleteFunc(slices.Clone(holders), func(id int64) bool { return read[id] })
+	if len(stages) == 0 || len(ids) == 0 {
+		return stages, nil
+	}
+	rows, err := collectRows(openRows(ctx, tx, sc.uv, tSleep, sleepNightsFar,
+		[]any{sc.tenant, sc.user, sc.provider, ids, from.Add(-sleepReach), to.Add(sleepReach)}))
+	if err != nil {
+		return nil, fmt.Errorf("sleep sessions that start far away: %w", err)
+	}
+	if len(rows) == 0 {
+		return stages, nil
+	}
+	far := make(map[int64]*nightSession, len(rows))
+	ids = ids[:0]
+	for _, r := range rows {
+		s := &nightSession{}
+		s.id, _ = r.int("id")
+		s.readSources(r["metadata"])
+		far[s.id], ids = s, append(ids, s.id)
+	}
+	held := map[stageID][]model.SleepSource{}
+	for r, err := range openRows(ctx, tx, sc.uv, tPhases, sleepStagesFar, []any{sc.tenant, sc.user, ids, from, to}) {
+		if err != nil {
+			return nil, fmt.Errorf("stages of sleep sessions that start far away: %w", err)
+		}
+		p := storedStage(r)
+		s := far[p.session]
+		src := s.source
+		if sourceKey(s.given) != "" {
+			src = s.given
+		}
+		held[p.id()] = append(held[p.id()], src)
+	}
+	return slices.DeleteFunc(stages, func(p sleepStage) bool {
+		return slices.ContainsFunc(held[p.id()], func(s model.SleepSource) bool {
+			a, b := sourceKey(s), sourceKey(p.Source)
+			return a == b || a == "" || b == "" ||
+				(s.Name == p.Source.Name && s.Name != "" && (s.BundleID == "" || p.Source.BundleID == ""))
+		})
+	}), nil
+}
+
+// storedStage is the stage of a row of sleep_phases.
+func storedStage(r Row) sleepStage {
+	p := sleepStage{hash: r.text("content_hash")}
+	p.Phase = r.text("phase")
+	p.session, _ = r.int("session_id")
+	p.StartDate, _ = r["start_date"].(time.Time)
+	p.EndDate, _ = r["end_date"].(time.Time)
+	seconds, _ := r.int("duration_s")
+	p.DurationS = int(seconds)
+	return p
 }
 
 type timeSpan struct{ from, to time.Time }
@@ -428,15 +571,10 @@ func heldStages(ctx context.Context, tx TxLike, sc scope, stored []nightSession)
 		if err != nil {
 			return fmt.Errorf("stages of stored sleep nights: %w", err)
 		}
-		p := sleepStage{hash: r.text("content_hash")}
-		if p.Phase = r.text("phase"); p.Phase == "in_bed" {
+		p := storedStage(r)
+		if p.Phase == "in_bed" {
 			continue
 		}
-		p.session, _ = r.int("session_id")
-		p.StartDate, _ = r["start_date"].(time.Time)
-		p.EndDate, _ = r["end_date"].(time.Time)
-		seconds, _ := r.int("duration_s")
-		p.DurationS = int(seconds)
 		s := at[p.session]
 		p.Source = s.source
 		if !s.synthesized {

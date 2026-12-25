@@ -235,7 +235,8 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 				}
 			}
 		}
-		parentID, isNew, err := writeSleepSession(ctx, tx, sc, sleepSessionRow(sc, p, s), s.Replaceable)
+		row := sleepSessionRow(sc, p, s)
+		parentID, isNew, err := writeSleepSession(ctx, tx, sc, row, s.Replaceable)
 		if err != nil {
 			return fmt.Errorf("insert sleep session: %w", err)
 		}
@@ -243,6 +244,14 @@ func (w *Writer) writeSleepWithPhases(ctx context.Context, tx TxLike, sc scope, 
 			c.add(tSleep, 1, 0)
 		} else {
 			c.add(tSleep, 0, 1)
+			if sc.uv != nil && s.TotalSleepSeconds != nil {
+				// A row sealed before the column has_sleep learns it here.
+				holds := holdsSleep(func(c string) any { return deref(row[sleepShape.index[c]]) })
+				if _, err := tx.Exec(ctx, sleepSessionHolds, sc.tenant, sc.user, []int64{parentID}, []time.Time{s.BedtimeStart},
+					[]bool{holds}, s.BedtimeStart, s.BedtimeStart); err != nil {
+					return fmt.Errorf("note that a sleep session holds sleep: %w", err)
+				}
+			}
 			if s.Replaceable {
 				if err := advanceParent(ctx, tx, sc, sleepSessionAdvance, s.ContentHash, s.BedtimeStart); err != nil {
 					return fmt.Errorf("advance capture time of sleep session: %w", err)

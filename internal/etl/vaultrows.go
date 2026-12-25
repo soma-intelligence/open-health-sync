@@ -27,10 +27,11 @@ import (
 // HMAC of the plain hash the mapper computed, so dedup still works and the seal
 // command can derive the same value from a stored clear row. The promoted clear
 // columns (source_key, worn, tz, derived, synthesized, summary_date) are filled
-// from the record, as migration 0050 filled them from stored rows.
+// from the record, as migration 0050 filled them from stored rows, and so is
+// has_sleep (migration 0068).
 //
 // Without keys (no vault configured) the writer writes clear rows as before,
-// with the promoted columns filled too, source_key aside.
+// with the promoted columns filled too, source_key and has_sleep aside.
 //
 // Whatever Go must compute on a sealed value (a daily sum, sleep totals, the
 // latest wins merge of an upsert) reads the rows through openRows, which opens
@@ -651,9 +652,10 @@ func storedRows(ctx context.Context, tx TxLike, sc scope, table, timeCol, timeTy
 
 // rewriteRow writes back the sensitive columns of a stored row Go changed
 // (r holds every sealed column of the table, opened): sealed again with keys,
-// as clear columns without. The promoted columns stay as they are. The row is
-// found by its id. With keys, a row still clear is converted (convertRow): its
-// content_hash is keyed too.
+// as clear columns without. The promoted columns of a sleep session follow,
+// since they are read from its figures and its metadata; those of another
+// table stay as they are. The row is found by its id. With keys, a row still
+// clear is converted (convertRow): its content_hash is keyed too.
 func rewriteRow(ctx context.Context, tx TxLike, sc scope, table string, r Row) error {
 	if sc.uv != nil && r["sealed"] == nil {
 		return convertRow(ctx, tx, sc, table, r, sc.hash(r.text("content_hash")))
@@ -687,6 +689,12 @@ func rewriteRow(ctx context.Context, tx TxLike, sc scope, table string, r Row) e
 		}
 		for _, c := range t.Sealed {
 			set = append(set, c.Name+" = NULL")
+		}
+	}
+	if table == tSleep {
+		for i, v := range deriveSleep(sc, func(c string) any { return r[c] }) {
+			args = append(args, v)
+			set = append(set, fmt.Sprintf("%s = $%d", sleepPromoted[i], len(args)))
 		}
 	}
 	locate := "id = $3"
@@ -882,7 +890,7 @@ func namesWatch(vals ...any) bool {
 var (
 	quantityPromoted = []string{"source_key", "worn", "tz", "derived", "synthesized", "summary_date"}
 	parentPromoted   = []string{"source_key", "worn"}
-	sleepPromoted    = []string{"source_key", "worn", "synthesized"}
+	sleepPromoted    = []string{"source_key", "worn", "synthesized", "has_sleep"}
 	tzPromoted       = []string{"tz"}
 	derivedPromoted  = []string{"derived"}
 )
@@ -911,13 +919,28 @@ func deriveWorkout(sc scope, get func(string) any) []any {
 
 // parentWorn reports whether a sleep session or a workout comes from a watch
 // (api/read/merge.go parentWear). For a session that took the stages of another
-// source, that source decides.
+// source, that source decides, by its key when it has no name.
 func parentWorn(md any) bool {
-	return namesWatch(firstNonEmpty(metaText(md, metaStagesSourceName), metaText(md, "sourceName")))
+	return namesWatch(firstNonEmpty(metaText(md, metaStagesSourceName), metaText(md, metaStagesSource), metaText(md, "sourceName")))
 }
 
 func deriveSleep(sc scope, get func(string) any) []any {
-	return append(deriveWorkout(sc, get), metaTrue(get("metadata"), "synthesized"))
+	var sleeps any // NULL without keys: the figures of a clear row say it
+	if sc.uv != nil {
+		sleeps = holdsSleep(get)
+	}
+	return append(deriveWorkout(sc, get), metaTrue(get("metadata"), "synthesized"), sleeps)
+}
+
+// holdsSleep reports whether a session has some time asleep, with stages or as
+// a total alone (api/read/merge.go holdsSleep).
+func holdsSleep(get func(string) any) bool {
+	for _, name := range []string{"total_sleep_seconds", "deep_sleep_seconds", "rem_sleep_seconds", "light_sleep_seconds"} {
+		if v, ok := comparable(get(name)).(int64); ok && v > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func deriveTZ(sc scope, get func(string) any) []any {

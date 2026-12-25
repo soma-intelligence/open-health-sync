@@ -171,6 +171,20 @@ func TestMergedSleepAndWorkouts(t *testing.T) {
 	assert.Equal(t, []int64{watch}, e.ids(base2+"/sleep"), "one night, two apps")
 	assert.Len(t, e.ids(base2+"/sleep?view=all"), 2)
 
+	// A session without sleep covers none that has some, whatever the user's order says. A total without
+	// stages is sleep, and a stage is too.
+	u3 := e.user(e.tenantA, "m-2c")
+	base3 := "/v1/users/" + u3.String()
+	r := e.do("PUT", base3+"/source-priorities", e.keyA, map[string]any{"priorities": map[string]any{"sleep": []string{"apple_health"}}})
+	require.Equal(t, http.StatusOK, r.code, string(r.body))
+	e.sleepSession(u3, "apple_health", at(-1, 0), at(7, 0))
+	total := e.sleepSession(u3, "oura", at(-1, 15), at(6, 45))
+	e.exec(`UPDATE ohs_data.sleep_sessions SET total_sleep_seconds = 25200 WHERE id = $1`, total)
+	assert.Equal(t, []int64{total}, e.ids(base3+"/sleep"), "the time in bed is empty")
+	stages := e.sleepSession(u3, "apple_health", at(-1, 5), at(6, 55))
+	e.exec(`UPDATE ohs_data.sleep_sessions SET deep_sleep_seconds = 3600, metadata = '{"sourceName":"Dormir"}' WHERE id = $1`, stages)
+	assert.Equal(t, []int64{stages}, e.ids(base3+"/sleep"), "between two nights with sleep the order decides")
+
 	run := e.workout(u, "polar", at(8, 0), at(9, 0))
 	e.workout(u, "strava", at(8, 1), at(9, 2))
 	walk := e.workout(u, "strava", at(18, 0), at(18, 40))
