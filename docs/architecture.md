@@ -61,7 +61,9 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
    moved replaces the stored copy of the same provider record instead of adding a second one. Records go to the `ohs_data` hypertables. Daily totals for step count, energy,
    distance and flights are derived per user, provider and local day when the provider sent no
    daily summary of its own; steps, energy and distance a provider sends by the interval only are added up
-   the same way, and never on top of a total of the day. The local day comes from the sample's `timezone` metadata, else from the
+   the same way, and never on top of a total of the day. The resting heart rate and the HRV (RMSSD) of a day
+   are the mean of the records of the provider's best ranked source, dated by the day they end on; a daily
+   summary of the provider that lacks one of them gets a derived row with that figure alone. The local day comes from the sample's `timezone` metadata, else from the
    user's time zone, else it is the UTC day. A figure the provider sends with a date and no time
    zone (`DateOnly`) is moved to that date in the user's zone, from local midnight. The day sent
    again once the zone is known, or after it changed, replaces the stored copy, unless that copy

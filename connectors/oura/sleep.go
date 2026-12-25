@@ -49,7 +49,7 @@ var hypnogramStages = map[byte]string{
 // Identity. The session is hashed on the Oura id and its start, never on its
 // values, and is Replaceable: a corrected copy of the period replaces the
 // stored figures and its hypnogram replaces the stored phases (a copy whose
-// start moved supersedes the stored one, by the Oura id). The two samples are
+// start moved supersedes the stored one, by the Oura id). The three samples are
 // Replaceable too, hashed on the Oura id, so they follow a corrected night.
 //
 // Removed periods. A period of type "deleted" (removed in the Oura app or by
@@ -58,7 +58,8 @@ var hypnogramStages = map[byte]string{
 // phases and samples, and no later copy is stored.
 //
 // HRV. Oura's average_hrv is an RMSSD in milliseconds. It fills the session's
-// HRV column, labelled in metadata ("hrv_method": "rmssd"), and is never
+// HRV column, labelled in metadata ("hrv_method": "rmssd"), and that of the main
+// sleep is a sample too, hrv_rmssd, which the day takes its HRV from. It is never
 // emitted as hrv_sdnn.
 func mapSleep(line []byte, userID string) (*model.MapResult, error) {
 	var s Sleep
@@ -142,16 +143,17 @@ func mapSleep(line []byte, userID string) (*model.MapResult, error) {
 	}
 	if s.Type == sleepTypeLongSleep {
 		for _, m := range []struct {
-			quantityType string
-			value        *float64
+			quantityType, unit string
+			value              *float64
 		}{
-			{quantityType: model.QTRestingHeartRate, value: s.LowestHeartRate},
-			{quantityType: model.QTRespiratoryRate, value: s.AverageBreath},
+			{quantityType: model.QTRestingHeartRate, unit: "bpm", value: s.LowestHeartRate},
+			{quantityType: model.QTRespiratoryRate, unit: "bpm", value: s.AverageBreath},
+			{quantityType: model.QTHRVRMSSD, unit: "ms", value: s.AverageHRV},
 		} {
 			if m.value == nil || *m.value <= 0 {
 				continue
 			}
-			res.QuantitySamples = append(res.QuantitySamples, sleepSample(userID, s.ID, m.quantityType, *m.value, start, end, md))
+			res.QuantitySamples = append(res.QuantitySamples, sleepSample(userID, s.ID, m.quantityType, m.unit, *m.value, start, end, md))
 		}
 	}
 	return res, nil
@@ -159,9 +161,9 @@ func mapSleep(line []byte, userID string) (*model.MapResult, error) {
 
 // sleepSample is one figure of a night, Replaceable and keyed by the Oura id.
 // Its hash leaves the start out, so it is SupersedeMoved: a corrected copy
-// whose start moved replaces the sample stored under the old start. Both
-// figures are per minute and stored as "bpm".
-func sleepSample(userID, ouraID, qt string, v float64, start, end time.Time, md map[string]any) model.QuantitySample {
+// whose start moved replaces the sample stored under the old start. The figures
+// per minute are stored as "bpm".
+func sleepSample(userID, ouraID, qt, unit string, v float64, start, end time.Time, md map[string]any) model.QuantitySample {
 	smd := map[string]any{"oura_sleep_id": ouraID}
 	if tz, ok := md["timezone"]; ok {
 		smd["timezone"] = tz
@@ -174,7 +176,7 @@ func sleepSample(userID, ouraID, qt string, v float64, start, end time.Time, md 
 		ExternalID:      fmt.Sprintf("%s_%s", ouraID, qt),
 		QuantityType:    qt,
 		Value:           v,
-		Unit:            "bpm",
+		Unit:            unit,
 		IsPrimarySource: true,
 		StartDate:       start,
 		EndDate:         end,

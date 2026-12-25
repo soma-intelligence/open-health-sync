@@ -98,7 +98,8 @@ job's tenant and user only:
   (`model.MetadataSummaryDate`, `YYYY-MM-DD`), and deletes a summary left without any figure.
   Only summary figure names are accepted; any other name is ignored;
 - derives the daily totals (steps, energy, distance, flights) of the days of its removed
-  samples, and of the day before and after, again, and drops a derived day left without any sample;
+  samples, and of the day before and after, again, with the resting heart rate and HRV of the days its
+  `resting_heart_rate` and `hrv_rmssd` samples counted in, and drops a derived day left without any sample;
 - records a tombstone in `ohs_data.deleted_records`. A record whose id is tombstoned is never
   written again, so a re-pull, an old raw object processed again, or a deletion that arrives
   before the record cannot bring it back. Applying a deletion twice is harmless.

@@ -210,8 +210,8 @@ func mapWebhook(line []byte, _ string) (*model.MapResult, error) {
 	}
 	d := model.Deletion{Provider: Slug, ExternalID: deletedRecordID(wh.Type, string(wh.ID))}
 	if wh.Type != EventWorkoutDeleted {
-		// A recovery fills recovery_score and resting_hr of its day's
-		// summary. A sleep's deletion removes its recovery too (WHOOP deletes
+		// A recovery fills recovery_score, resting_hr and hrv_avg_ms of its
+		// day's summary. A sleep's deletion removes its recovery too (WHOOP deletes
 		// it with the sleep, and its samples are stored under the sleep id),
 		// so both clear them, on the day the recovery samples name.
 		d.ClearSummaryFields = recoverySummaryFields

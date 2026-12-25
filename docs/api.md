@@ -524,7 +524,8 @@ ranked source that has it, and `sources` names that source per figure:
 ```
 
 `id`, the provenance and `metadata` are those of the day's best ranked row. With `view=all`,
-`daily` holds one row per provider and day.
+`daily` holds one row per provider and day, and a second one when the server fills the resting heart
+rate or the HRV that the provider's own summary lacks.
 
 A row the server added up itself has `derived: true` in `metadata`, and `totals` there says what each
 total is made of, by quantity type:
@@ -542,6 +543,12 @@ Some sources send steps, active energy and walking distance by the interval (`st
 `active_energy_burned_intraday`, `distance_walking_running_intraday`). A day for which a provider sent no
 total of the type is the sum of its interval records, under the name of the total (`step_count`) in `totals`.
 The two are never added.
+
+`resting_hr` and `hrv_avg_ms` of a row the server wrote are the mean of the `resting_heart_rate` and
+`hrv_rmssd` records of the day, those of the best ranked source of the provider alone. `figures` in
+`metadata` says for each how many `records` it is the mean of and from which `source`. A record belongs to
+the date its provider gives it, else to the local day it ends on, so a night belongs to the day of waking.
+`hrv_avg_ms` is an RMSSD: `hrv_sdnn` never fills it ([hrv.md](hrv.md)).
 
 The order of sources is applied when the row is written. A new order writes the user's days again, in the
 background, and sends no webhook for them.

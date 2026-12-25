@@ -65,6 +65,13 @@ release may change the API, the configuration or the database schema.
 - `/daily` had no steps, distance or active energy for a Fitbit user, because Fitbit sends them by the
   interval. A day without a total is now the sum of its interval records. A background pass fills the stored
   days.
+- `/daily` fills `hrv_avg_ms`, which no connector did, and `resting_hr` for the sources that send it as
+  samples (it had WHOOP and Garmin alone). `hrv_avg_ms` is an RMSSD: SDNN never fills it. Each is the mean of the
+  day's records of one source, and `metadata.figures` names it. A night counts for the day of waking. Oura's
+  HRV of the night is a sample too (`hrv_rmssd`), WHOOP fills the day itself, and a deleted recovery clears it.
+  With `view=all`, a provider that sends its own summary can have a second row for the day, with the figures its
+  summary lacks. A background pass fills the stored days from the stored samples; Oura's HRV gets there when its
+  raw files are read again.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.
 - Disconnecting or erasing a user no longer cuts another user linked to the same provider account.

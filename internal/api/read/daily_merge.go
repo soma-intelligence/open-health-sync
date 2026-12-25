@@ -16,17 +16,19 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
-// The merged view of the daily summaries. A day has one row per source, and
-// each figure of the day belongs to the best ranked row that holds it: by the
-// user's order of sources for the figure's metric, then by id. The figures
-// are sealed, so SQL cannot tell which rows hold one: it selects the rows of
-// whole days on clear columns and the ranking runs here on the opened rows.
+// The merged view of the daily summaries. A day has one row per source, or two when
+// the ETL derives the heart figures a provider's own summary lacks. Each figure of
+// the day belongs to the best ranked row that holds it: by the user's order of
+// sources for the figure's metric, then as dailyRow.before says. The figures are
+// sealed, so SQL cannot tell which rows hold one: it selects the rows of whole days
+// on clear columns and the ranking runs here on the opened rows.
 
 // dailyRow is one stored summary with what ranks it.
 type dailyRow struct {
-	d    DailySummary
-	day  time.Time // midnight UTC of the summary's date
-	slug string    // coalesce(source_slug, provider)
+	d       DailySummary
+	day     time.Time // midnight UTC of the summary's date
+	slug    string    // coalesce(source_slug, provider)
+	derived bool      // written by the ETL from the samples, not sent by the provider
 }
 
 // figures are the figures of d, in the order of dailyFields.
@@ -45,6 +47,9 @@ func figureSet(f any) bool {
 	}
 	return false
 }
+
+// HasFigure reports whether the summary holds any figure.
+func (d *DailySummary) HasFigure() bool { return slices.ContainsFunc(d.figures(), figureSet) }
 
 // figureCopy sets the figure dst to the value of src.
 func figureCopy(dst, src any) {
@@ -75,12 +80,16 @@ func sourceRank(order []string, slug string) int {
 	return 1000000
 }
 
-// before reports whether row a ranks before row b under order: by source,
-// then by id.
+// before reports whether row a ranks before row b under order: by source, then
+// what the provider sent before what is derived from its samples (a day can have
+// both, and the first says more of the day), then by id.
 func (a *dailyRow) before(b *dailyRow, order []string) bool {
 	ra, rb := sourceRank(order, a.slug), sourceRank(order, b.slug)
 	if ra != rb {
 		return ra < rb
+	}
+	if a.derived != b.derived {
+		return b.derived
 	}
 	return a.d.ID < b.d.ID
 }
@@ -156,7 +165,7 @@ func maskDay(rows []dailyRow, p fusion.Policy) []bool {
 // over alias s, with its own conditions), by date then id, grouped by day.
 // args are the statement's arguments; $1 and $2 are the tenant and the user.
 func dailyDays(ctx context.Context, db Querier, keys *vault.Reader, days string, args []any) ([][]dailyRow, error) {
-	rows, err := db.Query(ctx, `SELECT `+dailySel.List("d")+` FROM ohs_data.daily_summaries d
+	rows, err := db.Query(ctx, `SELECT `+dailySel.List("d")+`, coalesce(d.derived, false) FROM ohs_data.daily_summaries d
 		WHERE d.tenant_id = $1 AND d.user_id = $2 AND d.summary_date IN (`+days+`)
 		ORDER BY d.summary_date, d.id`, args...)
 	if err != nil {
@@ -167,7 +176,7 @@ func dailyDays(ctx context.Context, db Querier, keys *vault.Reader, days string,
 	for rows.Next() {
 		var r dailyRow
 		var day time.Time
-		if err := dailySel.Scan(ctx, keys, rows, r.d.dest(&day)); err != nil {
+		if err := dailySel.Scan(ctx, keys, rows, r.d.dest(&day), &r.derived); err != nil {
 			return nil, fmt.Errorf("read: daily summaries: scan: %w", err)
 		}
 		r.day = r.d.finish(day)

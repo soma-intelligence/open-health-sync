@@ -346,6 +346,17 @@ func TestDerivedDaysDoNotDependOnArrival(t *testing.T) {
 					Unit: "count", StartDate: at, EndDate: at.Add(time.Duration(minutes[rnd.IntN(len(minutes))]) * time.Minute),
 					SourceName: sources[rnd.IntN(len(sources))], Metadata: md, ContentHash: id, ExternalID: id})
 			}
+			for i := range 30 { // the figures of the heart, a few on a date their provider names
+				at := first.Add(time.Duration(rnd.IntN(7*24*12)) * 5 * time.Minute)
+				md := map[string]any{MetadataTimezone: zones[rnd.IntN(5)]}
+				if rnd.IntN(4) == 0 {
+					md[model.MetadataSummaryDate] = at.AddDate(0, 0, rnd.IntN(4)-2).Format(time.DateOnly)
+				}
+				id := fmt.Sprintf("h%d-%d", round, i)
+				recs = append(recs, model.QuantitySample{Provider: "dev", QuantityType: []string{model.QTRestingHeartRate, model.QTHRVRMSSD}[rnd.IntN(2)],
+					Value: float64(400+rnd.IntN(400)) / 10, Unit: "bpm", StartDate: at, EndDate: at.Add(time.Duration(minutes[rnd.IntN(len(minutes))]) * time.Minute),
+					SourceName: sources[rnd.IntN(len(sources))], Metadata: md, ContentHash: id, ExternalID: id})
+			}
 			for order := range 2 {
 				user := e.newUser(e.tenant)
 				rnd.Shuffle(len(recs), func(i, j int) { recs[i], recs[j] = recs[j], recs[i] })
@@ -359,7 +370,8 @@ func TestDerivedDaysDoNotDependOnArrival(t *testing.T) {
 					write(&model.MapResult{QuantitySamples: slices.Clone(part)})
 				}
 				for i := range 6 {
-					write(&model.MapResult{Deletions: []model.Deletion{{Provider: "dev", ExternalID: fmt.Sprintf("r%d-%d", round, i)}}})
+					write(&model.MapResult{Deletions: []model.Deletion{{Provider: "dev", ExternalID: fmt.Sprintf("r%d-%d", round, i)},
+						{Provider: "dev", ExternalID: fmt.Sprintf("h%d-%d", round, i)}}})
 				}
 				got := e.summaries(user)
 				if order == 0 {
@@ -419,7 +431,7 @@ func TestRestateDays(t *testing.T) {
 			k := dayKey{provider: "beta", day: day}
 			_, err = tx.Exec(ctx, derivedDrop, sc.tenant, sc.user, []string{derivedHash(sc, k.provider, k.day)}, []time.Time{day})
 			require.NoError(t, err)
-			row, err := dailyShape.finish(sc, derivedRow(sc, k, time.UTC, derivedHash(sc, k.provider, k.day), map[string]DayTotal{model.QTStepCount: {Value: 9999}}))
+			row, err := dailyShape.finish(sc, derivedRow(sc, k, time.UTC, derivedHash(sc, k.provider, k.day), map[string]DayTotal{model.QTStepCount: {Value: 9999}}, nil))
 			require.NoError(t, err)
 			columns := dailyShape.columns(sc)
 			_, err = tx.Exec(ctx, insertHead(tDaily, columns)+placeholders(1, len(columns)), row...)

@@ -2328,7 +2328,9 @@ export class OpenHealthSync {
    * In the merged view (the default), one summary per local calendar day: each figure
    * comes from the best ranked source that has it, and `sources` names that source per
    * figure; `id`, the provenance and `metadata` are those of the day's best ranked row.
-   * With `view=all`, one row per provider and day. `start` and `end` compare as dates.
+   * With `view=all`, one row per provider and day, and a second one when the server fills
+   * the resting heart rate or the HRV that the provider's own summary lacks. `start` and
+   * `end` compare as dates.
    */
   listDaily(
     userId: string,

@@ -1324,7 +1324,18 @@ export interface DailyMetadata {
    * the interval records of a source has the name of the total (`step_count`).
    */
   totals?: Record<string, DayTotal>;
+  /**
+   * What is behind the heart figures of a derived day, by figure (`resting_hr`,
+   * `hrv_avg_ms`). Each is the mean of the records of one source.
+   */
+  figures?: Record<string, DayFigure>;
   [member: string]: unknown;
+}
+
+export interface DayFigure {
+  /** How many records the figure is the mean of. */
+  records: number;
+  source: DaySource;
 }
 
 export interface DayTotal {
@@ -1379,6 +1390,7 @@ export interface DailySummary {
   distance_m?: number | null;
   floors_climbed?: number | null;
   resting_hr?: number | null;
+  /** An RMSSD, in milliseconds. SDNN never fills it. */
   hrv_avg_ms?: number | null;
   /**
    * Provider fields kept as is, plus timezone (IANA name) when known. The named fields are

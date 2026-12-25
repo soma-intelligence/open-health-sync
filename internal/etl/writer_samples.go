@@ -430,7 +430,7 @@ func mergeUpserts(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, t
 // timescaledb.max_tuples_decompressed_per_dml_transaction: the job fails with
 // SQLSTATE 53400, and every retry leaves the decompressed rows dead. A SELECT
 // decompresses in memory and writes nothing.
-const quantitySupersedeFind = `SELECT q.id, q.start_date, q.end_date, q.quantity_type, q.provider, q.tz FROM ohs_data.quantity_samples q
+const quantitySupersedeFind = `SELECT q.id, q.provider, to_char(q.summary_date, 'YYYY-MM-DD'), q.quantity_type, q.start_date, q.end_date, q.tz FROM ohs_data.quantity_samples q
 	JOIN unnest($3::text[], $4::text[], $5::text[], $6::timestamptz[]) AS n(provider, external_id, quantity_type, start_date)
 	  ON q.provider = n.provider AND q.external_id COLLATE "C" = n.external_id
 	  AND q.quantity_type = n.quantity_type AND q.start_date <> n.start_date
@@ -498,15 +498,12 @@ func supersedeMovedSamples(ctx context.Context, tx TxLike, sc scope, samples []m
 	}
 	type stored struct {
 		id       int64
-		start    time.Time
-		end      *time.Time
-		qt       string
 		provider string
-		tz       *string
+		removedSample
 	}
 	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (stored, error) {
 		var s stored
-		err := r.Scan(&s.id, &s.start, &s.end, &s.qt, &s.provider, &s.tz)
+		err := r.Scan(&s.id, &s.provider, &s.SummaryDate, &s.QuantityType, &s.StartDate, &s.EndDate, &s.Timezone)
 		return s, err
 	})
 	if err != nil {
@@ -520,32 +517,33 @@ func supersedeMovedSamples(ctx context.Context, tx TxLike, sc scope, samples []m
 		}
 	}
 	for _, s := range found {
-		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, s.start, s.id, s.provider); err != nil {
+		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, s.StartDate, s.id, s.provider); err != nil {
 			return fmt.Errorf("supersede moved samples: %w", err)
 		}
-		sc.removed(s.provider, s.qt, s.start, s.end, s.tz)
+		sc.removed(s.provider, s.removedSample)
 	}
 	return nil
 }
 
-// quantityFiled returns the zone and the end of the stored copies of samples ($3
-// to $6: position, quantity type, content hash and start); $7 and $8 bound the
+// quantityFiled returns the end, the zone and the date they name of the stored copies of
+// samples ($3 to $6: position, quantity type, content hash and start); $7 and $8 bound the
 // starts.
-const quantityFiled = `SELECT k.i, q.provider, q.end_date, q.tz FROM ohs_data.quantity_samples q
+const quantityFiled = `SELECT k.i, q.provider, q.end_date, q.tz, to_char(q.summary_date, 'YYYY-MM-DD') FROM ohs_data.quantity_samples q
 	JOIN unnest($3::int[], $4::text[], $5::text[], $6::timestamptz[]) AS k(i, kind, hash, at)
 	  ON q.quantity_type = k.kind AND q.start_date = k.at AND q.content_hash = k.hash
 	WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.start_date BETWEEN $7 AND $8`
 
 // staleRefiled notes the days a stored sample was on when a Replaceable copy with
 // the same start names another zone or ends elsewhere: the new copy takes the zone
-// and the end with it, and no longer hides what it hid there.
+// and the end with it, and no longer hides what it hid there. The day of a heart sample
+// is noted whether it changes or not.
 func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) error {
 	var idx []int32
 	var types, hashes []string
 	var starts []time.Time
 	var wd window
 	for i, s := range samples {
-		if s.Replaceable && feedsDay(s.QuantityType) {
+		if s.Replaceable && inDay(s.QuantityType) {
 			idx, types, hashes, starts = append(idx, int32(i)), append(types, s.QuantityType), append(hashes, s.ContentHash), append(starts, s.StartDate)
 			wd.extend(s.StartDate)
 		}
@@ -565,6 +563,7 @@ func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.Quan
 		Provider string
 		End      *time.Time
 		Zone     *string
+		Date     *string
 	}
 	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[filed])
 	if err != nil {
@@ -573,8 +572,8 @@ func staleRefiled(ctx context.Context, tx TxLike, sc scope, samples []model.Quan
 	for _, f := range found {
 		s := samples[f.I]
 		moved := !s.EndDate.IsZero() && (f.End == nil || f.End.UnixMicro() != s.EndDate.UnixMicro())
-		if moved || !localDate(s.StartDate, zoneMetadata(f.Zone)).Equal(dateOnly(s.StartDate.In(sc.location(s.Metadata)))) {
-			goneDays(sc.stale, f.Provider, s.StartDate, f.End, f.Zone)
+		if dayMeans[s.QuantityType] != "" || moved || !localDate(s.StartDate, zoneMetadata(f.Zone)).Equal(dateOnly(s.StartDate.In(sc.location(s.Metadata)))) {
+			removedSample{f.Date, s.QuantityType, s.StartDate, f.End, f.Zone}.addDays(sc.stale, f.Provider)
 		}
 	}
 	return nil

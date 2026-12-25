@@ -86,7 +86,7 @@ func TestOuraPullThenDeleteWebhook(t *testing.T) {
 			WHERE tenant_id = $1 AND user_id = $2 AND external_id LIKE 'sleep-0001\_%'`, e.tenant, e.user).Scan(&n))
 		return n
 	}
-	require.Equal(t, 2, nightSamples())
+	require.Equal(t, 3, nightSamples())
 	phasesBefore := e.count("sleep_phases")
 
 	// The user deletes the night and a session in the Oura app.

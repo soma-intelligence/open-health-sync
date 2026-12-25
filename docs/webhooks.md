@@ -92,8 +92,8 @@ event never has that field. See [Debugging (sandbox)](#debugging-sandbox).
 ```
 
 `first_day` and `last_day` are calendar days (the user's local day where the source gives a time
-zone). They cover the days the records start on and every day whose daily totals changed: a record
-that crosses midnight can change the day beside its own. So the natural follow-up is a read of that window:
+zone). They cover the days the records start on and every day whose daily figures changed: a record
+that crosses midnight can change the day beside its own, and a night counts for the day of waking. So the natural follow-up is a read of that window:
 `GET /v1/users/{user_id}/sleep?start=2026-10-11&end=2026-10-13`. One sync can produce several
 `data.written` events (one per raw object: a provider pull is one object per data type). An
 upload that only repeats stored records sends nothing.

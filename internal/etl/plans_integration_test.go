@@ -106,6 +106,7 @@ func TestRangeReadsDoNotNeedPlannerStatistics(t *testing.T) {
 	assert.Zero(t, e.joinWaste(hourSamples, e.tenant, e.user, types, buckets, first, end), "the samples of the hours")
 	assert.Zero(t, e.joinWaste(derivedSamples, e.tenant, e.user, idx, providers, zones, lo, hi, lo, hi, []string{"step_count"}, first, end, []string{}),
 		"the samples of the days")
+	assert.Zero(t, e.joinWaste(meanSamples, e.tenant, e.user, idx, providers, lo, lo, lo, hi, []string{"step_count"}, first, end), "the heart records of the days")
 
 	// The buckets of the hours: none is stale, and each finds its group
 	// without going through the others.
@@ -118,7 +119,7 @@ func TestRangeReadsDoNotNeedPlannerStatistics(t *testing.T) {
 	assert.Zero(t, e.joinWaste(hourStale, e.tenant, e.user, types, buckets, first, end, types, provs, keys, none, worn, none, buckets,
 		[]string{"step_count"}), "the stale buckets")
 
-	for name, sql := range map[string]string{"hourSamples": hourSamples, "derivedSamples": derivedSamples, "hourStale": hourStale} {
+	for name, sql := range map[string]string{"hourSamples": hourSamples, "derivedSamples": derivedSamples, "meanSamples": meanSamples, "hourStale": hourStale} {
 		assert.Empty(t, e.joinFilters(sql), name)
 	}
 }

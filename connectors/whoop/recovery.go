@@ -23,7 +23,7 @@ const recoverySuffix = "_recovery"
 // recoverySummaryFields are the daily summary figures a recovery fills. A
 // deletion of the recovery (or of its sleep) clears them on the day its
 // samples name (model.MetadataSummaryDate).
-var recoverySummaryFields = []string{"recovery_score", "resting_hr"}
+var recoverySummaryFields = []string{"recovery_score", "resting_hr", "hrv_avg_ms"}
 
 // recoveryRecordID is the record id of a recovery: "<sleep id>_recovery", or,
 // for a recovery without a sleep id (the API documents it as always present),
@@ -44,7 +44,7 @@ func recoveryRecordID(sleepID, cycleID string) string {
 //
 // WHOOP's HRV is the RMSSD of the night (hrv_rmssd_milli), a different
 // statistic from the SDNN that hrv_sdnn holds, so it lands under its own key,
-// hrv_rmssd. The summary's hrv_avg_ms is left empty for the same reason.
+// hrv_rmssd. The hrv_avg_ms of a daily summary is an RMSSD, so the recovery fills it.
 //
 // A recovery has no time of its own besides created_at, which WHOOP sets when
 // it scores the night, shortly after waking: the samples are stamped with it.
@@ -109,10 +109,11 @@ func mapRecovery(line []byte, userID string) (*model.MapResult, error) {
 	add(model.QTOxygenSaturation, "percent", sc.SpO2Percentage)
 	add(model.QTSkinTemperature, "celsius", sc.SkinTempCelsius)
 
-	if sc.RecoveryScore != nil || sc.RestingHeartRate != nil {
+	if sc.RecoveryScore != nil || sc.RestingHeartRate != nil || sc.HRVRMSSDMilli != nil {
 		d := dailySummary(userID, day, offset, at)
 		d.RecoveryScore = sc.RecoveryScore
 		d.RestingHR = sc.RestingHeartRate
+		d.HRVAvgMs = sc.HRVRMSSDMilli
 		d.RecordID = id
 		res.DailySummaries = append(res.DailySummaries, d)
 	}

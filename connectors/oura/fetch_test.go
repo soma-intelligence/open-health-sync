@@ -140,7 +140,7 @@ func TestFetchThenMap(t *testing.T) {
 	require.Len(t, sl.SleepSessions, 2, "the night and the nap")
 	assert.Equal(t, []model.Deletion{{Provider: Slug, ExternalID: "sleep-0003"}}, sl.Deletions, "the deleted period")
 	assert.Len(t, sl.SleepPhases, 11+2)
-	assert.Len(t, sl.QuantitySamples, 2, "resting heart rate and respiratory rate of the main sleep only")
+	assert.Len(t, sl.QuantitySamples, 3, "resting heart rate, respiratory rate and HRV of the main sleep only")
 
 	rd := mapEmitted(t, c, sink, DataTypeDailyReadiness)
 	assert.Len(t, rd.QuantitySamples, 6)

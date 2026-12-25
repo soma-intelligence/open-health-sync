@@ -51,6 +51,7 @@ Metadata = Dict[str, Any]
 #   basal_kcal (float)
 #   distance_cycling_m (float)
 #   totals (Dict[str, DayTotal]): What each total of a derived day is made of, by quantity type. A total added up from the interval records of a source has the name of the total (`step_count`).
+#   figures (Dict[str, DayFigure]): What is behind the heart figures of a derived day, by figure (`resting_hr`, `hrv_avg_ms`). Each is the mean of the records of one source.
 DailyMetadata = Dict[str, Any]
 
 # Orders of source slugs, best first, keyed by metric, group or `*`.
@@ -1349,6 +1350,12 @@ class NutritionLog(_NutritionLogRequired, total=False):
     external_id: Optional[str]
 
 
+class DayFigure(TypedDict):
+    # How many records the figure is the mean of.
+    records: int
+    source: DaySource
+
+
 class _DayTotalRequired(TypedDict):
     # The total, in the unit of the quantity type.
     value: float
@@ -1413,6 +1420,7 @@ class DailySummary(_DailySummaryRequired, total=False):
     distance_m: Optional[float]
     floors_climbed: Optional[int]
     resting_hr: Optional[float]
+    # An RMSSD, in milliseconds. SDNN never fills it.
     hrv_avg_ms: Optional[float]
     # Merged view only: the source of each figure, keyed by the figure's name
     # (for example `{"step_count": "apple_health", "readiness_score": "oura"}`).
@@ -3031,6 +3039,7 @@ __all__ = [
     "DailyMetadata",
     "DailySummary",
     "DailySummaryPage",
+    "DayFigure",
     "DaySource",
     "DayTotal",
     "DeleteConnectionResponse",

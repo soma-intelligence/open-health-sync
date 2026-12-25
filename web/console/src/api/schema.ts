@@ -1153,7 +1153,9 @@ export interface paths {
          * @description In the merged view (the default), one summary per local calendar day: each figure
          *     comes from the best ranked source that has it, and `sources` names that source per
          *     figure; `id`, the provenance and `metadata` are those of the day's best ranked row.
-         *     With `view=all`, one row per provider and day. `start` and `end` compare as dates.
+         *     With `view=all`, one row per provider and day, and a second one when the server fills
+         *     the resting heart rate or the HRV that the provider's own summary lacks. `start` and
+         *     `end` compare as dates.
          *
          */
         get: operations["listDaily"];
@@ -5948,8 +5950,19 @@ export interface components {
             totals?: {
                 [key: string]: components["schemas"]["DayTotal"];
             };
+            /** @description What is behind the heart figures of a derived day, by figure (`resting_hr`,
+             *     `hrv_avg_ms`). Each is the mean of the records of one source.
+             *      */
+            figures?: {
+                [key: string]: components["schemas"]["DayFigure"];
+            };
         } & {
             [key: string]: unknown;
+        };
+        DayFigure: {
+            /** @description How many records the figure is the mean of. */
+            records: number;
+            source: components["schemas"]["DaySource"];
         };
         DayTotal: {
             /** @description The total, in the unit of the quantity type. */
@@ -5999,6 +6012,7 @@ export interface components {
             distance_m?: number | null;
             floors_climbed?: number | null;
             resting_hr?: number | null;
+            /** @description An RMSSD, in milliseconds. SDNN never fills it. */
             hrv_avg_ms?: number | null;
             metadata: components["schemas"]["DailyMetadata"];
             /** @description Merged view only: the source of each figure, keyed by the figure's name

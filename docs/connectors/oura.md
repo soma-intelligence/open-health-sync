@@ -196,7 +196,7 @@ secret, please report it.
 | Oura data | Canonical records |
 |---|---|
 | Daily activity | quantity samples per local day: `step_count`, `active_energy_burned`, `distance_walking_running` (Oura's equivalent walking distance), `total_energy_burned` (its total calories, which fills `total_kcal` of the day), `light_activity_time`, `moderate_activity_time`, `vigorous_activity_time` and `sedentary_time` (Oura's low, medium and high activity time and sedentary time, sent in seconds, stored in minutes); the activity score, total calories and time per intensity also stay in metadata |
-| Sleep | a sleep session per sleep period (nights, naps, rest), with its stages from the 5 minute hypnogram (`deep`, `light`, `rem`, `awake`), average HRV, lowest heart rate (as resting heart rate) and average breathing rate. The main sleep of a day also gives `resting_heart_rate` and `respiratory_rate` samples |
+| Sleep | a sleep session per sleep period (nights, naps, rest), with its stages from the 5 minute hypnogram (`deep`, `light`, `rem`, `awake`), average HRV, lowest heart rate (as resting heart rate) and average breathing rate. The main sleep of a day also gives `resting_heart_rate`, `respiratory_rate` and `hrv_rmssd` samples; the first and the last fill `resting_hr` and `hrv_avg_ms` of the day of waking |
 | Daily readiness | `readiness_score` (0 to 100), `readiness_hrv_balance` (the HRV balance contributor, an index, not milliseconds), `body_temperature_deviation` (degrees Celsius); the other contributors in metadata |
 | Daily SpO2 | `oxygen_saturation`, the night's average in percent, and `breathing_disturbance_index` (unit `count/h`), Oura's breathing disturbance index, stored in events per hour. Each is stored when the day has it, and an index of 0 is stored. The index also stays in the metadata of the SpO2 sample. The index is Oura's own figure: it is not the same measure as another vendor's breathing figure, and the two must not be compared. It is filed under the `respiratory` consent category. It is a reading for your own trends, not a medical measurement. Days stored before this release are filled in by the re-process recipe in [self-hosting.md](../self-hosting.md#operating-notes). |
 | Heart rate | `heart_rate` samples, with what the ring was doing (`awake`, `rest`, `sleep`, `workout`...) in metadata. Oura sends readings in UTC, so they carry no time zone and are filed under their UTC day |
@@ -209,7 +209,8 @@ secret, please report it.
 Notes:
 
 - **HRV.** Oura's sleep HRV is an RMSSD. It fills the session's HRV column, marked
-  `"hrv_method": "rmssd"` in metadata, and is never stored as `hrv_sdnn`.
+  `"hrv_method": "rmssd"` in metadata, and that of the main sleep is an `hrv_rmssd` sample too. It is
+  never stored as `hrv_sdnn`. Nights stored before get the sample when their raw files are read again.
 - **Time zones.** Oura gives a UTC offset, not a zone name. The connector records the offset
   (`utc_offset`) and a zone with that offset at that instant as `timezone`, so a record lands on
   the user's local day: the fixed-offset zone for a whole number of hours (`Etc/GMT-1` for
@@ -240,12 +241,12 @@ Notes:
   replaceable. A re-sent copy is not stored twice: a corrected copy replaces the stored figures
   (a figure it leaves out keeps its stored value), a corrected hypnogram replaces the stored
   sleep phases, and a copy whose start moved replaces the stored session or workout of the same
-  Oura id. The `resting_heart_rate` and `respiratory_rate` samples of a night follow the
+  Oura id. The `resting_heart_rate`, `respiratory_rate` and `hrv_rmssd` samples of a night follow the
   corrected copy too, a copy whose start moved included: the samples under the old start are
   replaced, not kept beside the new ones.
 - **Deletes.** A sleep period Oura marks `deleted`, or one the user rejected (type `rest`),
-  removes the stored session of that Oura id, with its phases and its `resting_heart_rate` and
-  `respiratory_rate` samples, and a tombstone keeps any later copy of it from being stored. A
+  removes the stored session of that Oura id, with its phases and its `resting_heart_rate`,
+  `respiratory_rate` and `hrv_rmssd` samples, and a tombstone keeps any later copy of it from being stored. A
   pull sees such a period as long as Oura still lists it. With webhooks on, a `delete`
   notification of a sleep period, workout or session does the same: the notification is stored
   verbatim as a raw object (data type `webhook`) for every connection of that Oura user, and

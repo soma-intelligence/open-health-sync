@@ -246,8 +246,8 @@ func TestMapSleep_Night(t *testing.T) {
 	assert.Equal(t, model.SleepStageAwake, res.SleepPhases[0].Phase)
 	assert.Equal(t, 600, res.SleepPhases[0].DurationS)
 
-	// The main sleep re-emits resting heart rate and respiratory rate.
-	require.Len(t, res.QuantitySamples, 2)
+	// The main sleep re-emits resting heart rate, respiratory rate and HRV.
+	require.Len(t, res.QuantitySamples, 3)
 	assertCanonical(t, res.QuantitySamples)
 	m := byType(res.QuantitySamples)
 	assert.InDelta(t, 50.0, m[model.QTRestingHeartRate].Value, 1e-9)
@@ -260,6 +260,17 @@ func TestMapSleep_Night(t *testing.T) {
 	assert.Equal(t, "sleep-0001_resting_heart_rate", m[model.QTRestingHeartRate].ExternalID)
 	_, hasSDNN := m[model.QTHRVSDNN]
 	assert.False(t, hasSDNN, "Oura HRV is RMSSD, never hrv_sdnn")
+}
+
+func TestMapSleep_HRVIsASampleToo(t *testing.T) {
+	res := mustMap(t, DataTypeSleep, edit(t, fixture(t, DataTypeSleep, 0), map[string]any{"type": "long_sleep", "average_hrv": 47}))
+	s, ok := byType(res.QuantitySamples)[model.QTHRVRMSSD]
+	require.True(t, ok)
+	assert.Equal(t, 47.0, s.Value)
+	assert.Equal(t, "ms", s.Unit)
+	assert.True(t, s.SupersedeMoved)
+	assert.True(t, res.SleepSessions[0].BedtimeStart.Equal(s.StartDate))
+	assert.True(t, res.SleepSessions[0].BedtimeEnd.Equal(s.EndDate))
 }
 
 // A nap is a session with its stages, without the resting figures.

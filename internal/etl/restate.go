@@ -30,7 +30,7 @@ import (
 // (Restater.Share).
 
 // restateRules is the version of the rules the pass applies. A release that adds or changes a step raises it.
-const restateRules = 3
+const restateRules = 4
 
 // restateLock is the advisory lock of the process that makes the pass. Losing it
 // (its connection dropped) is harmless: see restateStore.
@@ -746,16 +746,21 @@ func restateDays(ctx context.Context, tx pgx.Tx, sc scope, after string) (string
 
 const (
 	// daysNext is the first day from $3 on that can have a total: that of the
-	// first derived row, or of the first additive sample ($4) by its earliest
-	// local date. Any provider will do, so it stops at the first row.
+	// first derived row, of the first additive sample ($4) by its earliest local
+	// date, or of the first heart sample ($5) by the earliest date its provider can
+	// give it (meanBefore, meanAfter). Any provider will do, so it stops at the first
+	// row. The month it leads to can have nothing.
 	daysNext = `SELECT least(
 		(SELECT summary_date FROM ohs_data.daily_summaries
 			WHERE tenant_id = $1 AND user_id = $2 AND derived AND summary_date >= $3::date ORDER BY summary_date LIMIT 1),
 		(SELECT greatest($3::date, ((start_date AT TIME ZONE 'UTC') - INTERVAL '12 hours')::date) FROM ohs_data.quantity_samples
 			WHERE tenant_id = $1 AND user_id = $2 AND quantity_type = ANY($4)
-			  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '14 hours' ORDER BY start_date LIMIT 1))`
-	// daysProviders are the providers after $5 with a derived row or an additive
-	// sample in [$3, $6).
+			  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '14 hours' ORDER BY start_date LIMIT 1),
+		(SELECT greatest($3::date, ((start_date AT TIME ZONE 'UTC') - INTERVAL '8 days')::date) FROM ohs_data.quantity_samples
+			WHERE tenant_id = $1 AND user_id = $2 AND quantity_type = ANY($5)
+			  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '39 hours' ORDER BY start_date LIMIT 1))`
+	// daysProviders are the providers after $5 with a derived row, an additive
+	// sample or a heart sample ($7, meanSamples) in [$3, $6).
 	daysProviders = `SELECT min(p) FROM (
 		SELECT provider COLLATE "C" AS p FROM ohs_data.daily_summaries
 			WHERE tenant_id = $1 AND user_id = $2 AND derived AND summary_date >= $3::date AND summary_date < $6::date
@@ -763,7 +768,15 @@ const (
 		SELECT provider COLLATE "C" FROM ohs_data.quantity_samples
 			WHERE tenant_id = $1 AND user_id = $2 AND quantity_type = ANY($4)
 			  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '14 hours'
-			  AND start_date < ($6::date::timestamp AT TIME ZONE 'UTC') + INTERVAL '12 hours') s
+			  AND start_date < ($6::date::timestamp AT TIME ZONE 'UTC') + INTERVAL '12 hours'
+		UNION ALL
+		SELECT provider COLLATE "C" FROM ohs_data.quantity_samples
+			WHERE tenant_id = $1 AND user_id = $2 AND quantity_type = ANY($7)
+			  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '39 hours'
+			  AND start_date < ($6::date::timestamp AT TIME ZONE 'UTC') + INTERVAL '8 days'
+			  AND (summary_date >= $3::date AND summary_date < $6::date OR summary_date IS NULL
+			    AND greatest(end_date, start_date) BETWEEN ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '14 hours'
+			      AND ($6::date::timestamp AT TIME ZONE 'UTC') + INTERVAL '12 hours')) s
 		WHERE p > $5`
 	// daysMany says whether a provider has more than $7 additive samples there.
 	daysMany = `SELECT count(*) > $7 FROM (SELECT 1 FROM ohs_data.quantity_samples
@@ -798,7 +811,7 @@ func nextDaysPart(ctx context.Context, tx pgx.Tx, sc scope, after string) (provi
 		if !month.IsZero() {
 			from, to = month, month.AddDate(0, 1, 0)
 			var next *string
-			if err := tx.QueryRow(ctx, daysProviders, sc.tenant, sc.user, from, dayTypes, provider, to).Scan(&next); err != nil {
+			if err := tx.QueryRow(ctx, daysProviders, sc.tenant, sc.user, from, dayTypes, provider, to, meanTypes).Scan(&next); err != nil {
 				return fail(err)
 			}
 			if next != nil {
@@ -808,7 +821,7 @@ func nextDaysPart(ctx context.Context, tx pgx.Tx, sc scope, after string) (provi
 			month = to
 		}
 		var day *time.Time
-		if err := tx.QueryRow(ctx, daysNext, sc.tenant, sc.user, month, dayTypes).Scan(&day); err != nil {
+		if err := tx.QueryRow(ctx, daysNext, sc.tenant, sc.user, month, dayTypes, meanTypes).Scan(&day); err != nil {
 			return fail(err)
 		}
 		if day == nil {

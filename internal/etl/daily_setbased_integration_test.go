@@ -37,30 +37,37 @@ func perDayDerive(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*tim
 	upsert := insertHead(tDaily, columns) + placeholders(1, len(columns)) + tail
 	for _, k := range sortedDays(days) {
 		hash := derivedHash(sc, k.provider, k.day)
-		var own bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM ohs_data.daily_summaries
-				WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND summary_date = $4 AND content_hash <> $5)`,
-			sc.tenant, sc.user, k.provider, k.day, hash).Scan(&own); err != nil {
-			return written, skipped, err
-		}
-		if own {
-			if _, err := tx.Exec(ctx, drop, sc.tenant, sc.user, hash, k.day); err != nil {
-				return written, skipped, err
-			}
-			continue
-		}
 		sums, loc, err := naiveTotals(ctx, tx, sc, k)
 		if err != nil {
 			return written, skipped, err
 		}
+		figures, heartLoc, err := naiveFigures(ctx, tx, sc, k)
+		if err != nil {
+			return written, skipped, err
+		}
+		for r, err := range openRows(ctx, tx, sc.uv, tDaily, `SELECT * FROM ohs_data.daily_summaries
+			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND summary_date = $4 AND content_hash <> $5`,
+			[]any{sc.tenant, sc.user, k.provider, k.day, hash}) {
+			if err != nil {
+				return written, skipped, err
+			}
+			sums = nil
+			for f := range figures {
+				if r[f] != nil {
+					delete(figures, f)
+				}
+			}
+		}
 		if len(sums) == 0 {
+			loc = heartLoc
+		}
+		if len(sums)+len(figures) == 0 {
 			if _, err := tx.Exec(ctx, drop, sc.tenant, sc.user, hash, k.day); err != nil {
 				return written, skipped, err
 			}
 			continue
 		}
-		row, err := dailyShape.finish(sc, derivedRow(sc, k, loc, hash, sums))
+		row, err := dailyShape.finish(sc, derivedRow(sc, k, loc, hash, sums, figures))
 		if err != nil {
 			return written, skipped, err
 		}
@@ -207,6 +214,72 @@ func naiveTotals(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string
 	return totals, first.zone, nil
 }
 
+// naiveFigures looks for the heart records of a day among all those of the user.
+func naiveFigures(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string]DayFigure, *time.Location, error) {
+	orders, err := fusion.LoadPriorities(ctx, tx, sc.tenant, sc.user)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := map[string]DayFigure{}
+	var first dayRecord
+	for qt, field := range map[string]string{model.QTRestingHeartRate: "resting_hr", model.QTHRVRMSSD: "hrv_avg_ms"} {
+		bySource := map[DaySource][]dayRecord{}
+		for r, err := range openRows(ctx, tx, sc.uv, tQuantity, `SELECT * FROM ohs_data.quantity_samples
+			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND quantity_type = $4`, []any{sc.tenant, sc.user, k.provider, qt}) {
+			if err != nil {
+				return nil, nil, err
+			}
+			rec := dayRecord{start: r["start_date"].(time.Time), zone: sampleLocation(map[string]any{MetadataTimezone: r.text("tz")})}
+			last := rec.start
+			if end, ok := r["end_date"].(time.Time); ok && end.After(rec.start) {
+				last = end.Add(-time.Microsecond)
+			}
+			date := last.In(rec.zone).Format(time.DateOnly)
+			if s := textOf(metaText(r["metadata"], model.MetadataSummaryDate)); s != "" {
+				date = s
+			}
+			if date != k.day.Format(time.DateOnly) {
+				continue
+			}
+			rec.value, _ = r.float("value")
+			get := func(c string) any { return r[c] }
+			src := DaySource{Source: recordSlug(get), Name: r.text("source_name"), Worn: quantityWorn(recordSlug(get), r["metadata"], get), Share: 1}
+			bySource[src] = append(bySource[src], rec)
+		}
+		order := fusion.NewPolicy(orders, nil).Order(qt)
+		var best *DaySource
+		for src := range bySource {
+			rank := func(s DaySource) string {
+				i, unworn := slices.Index(order, s.Source), 0
+				if i < 0 {
+					i = len(order)
+				}
+				if !s.Worn {
+					unworn = 1
+				}
+				return fmt.Sprintf("%06d|%d|%06d|%s", i, unworn, 999999-len(bySource[s]), s.key())
+			}
+			if best == nil || rank(src) < rank(*best) {
+				best = &src
+			}
+		}
+		if best == nil {
+			continue
+		}
+		sum := new(big.Rat)
+		for _, r := range bySource[*best] {
+			sum.Add(sum, ratOf(r.value))
+			if first.zone == nil || r.start.Before(first.start) || r.start.Equal(first.start) && r.zone.String() < first.zone.String() {
+				first = r
+			}
+		}
+		f := DayFigure{Records: len(bySource[*best]), Source: *best}
+		f.value, _ = sum.Quo(sum, big.NewRat(int64(f.Records), 1)).Float64()
+		out[field] = f
+	}
+	return out, first.zone, nil
+}
+
 type deriveFunc func(context.Context, TxLike, scope, map[dayKey]*time.Location) (int, int, error)
 
 func (e *env) deriveWith(user uuid.UUID, fn deriveFunc, days map[dayKey]*time.Location) (int, int) {
@@ -250,7 +323,7 @@ func (e *env) summaries(user uuid.UUID) []string {
 	e.t.Helper()
 	rows, err := e.read().Query(context.Background(), `
 		SELECT concat_ws('|', provider, source_slug, summary_date, step_count, active_kcal, total_kcal, distance_m,
-		                 floors_climbed, readiness_score, resting_hr, metadata::text, captured_at)
+		                 floors_climbed, readiness_score, resting_hr, hrv_avg_ms, metadata::text, captured_at)
 		FROM ohs_data.daily_summaries WHERE tenant_id = $1 AND user_id = $2
 		ORDER BY provider, summary_date, derived`, e.tenant, user)
 	require.NoError(e.t, err)
@@ -313,13 +386,16 @@ func testDeriveDailySummariesMatchesPerDayReference(t *testing.T, e *env) {
 		samples = append(samples,
 			sample("dev", model.QTStepCount, 250, at, "", ""),
 			sample("other", model.QTStepCount, 333, at, "", "ring"),
-			sample("other", model.QTHeartRate, 61, at, "", "ring"), // not additive
+			sample("other", model.QTHeartRate, 61, at, "", "ring"), // in no daily figure
+			sample("other", model.QTRestingHeartRate, 50+float64(h), at, "", "ring"),
 		)
 	}
 	steps := 4321
+	// A figure the summary of the 7th does not hold.
+	samples = append(samples, sample("dev", model.QTHRVRMSSD, 44, time.Date(2026, 3, 7, 5, 0, 0, 0, la), "America/Los_Angeles", "watch"))
 	acc := &model.MapResult{
 		QuantitySamples: samples,
-		// 2026-03-07 has a provider summary of its own: no derived row.
+		// 2026-03-07 has a provider summary of its own: no total is derived.
 		DailySummaries: []model.DailySummary{{Provider: "dev", SummaryDate: time.Date(2026, 3, 7, 0, 0, 0, 0, time.UTC),
 			StepCount: &steps, ContentHash: "own"}},
 	}
@@ -392,11 +468,11 @@ func testDeriveDailySummariesStatementCount(t *testing.T, e *env) {
 	require.NoError(t, err)
 	assert.Equal(t, [2]int{40, 0}, [2]int{n, k})
 	// One lock, one read of the order of sources, one summary lookup, two reads of
-	// the samples (31 days and 9), one upsert; with keys, one more lookup for
-	// derived rows still stored clear.
-	want := 6
+	// the samples (31 days and 9) and two of the heart records, one upsert; with
+	// keys, one more lookup for derived rows still stored clear.
+	want := 8
 	if !e.clear {
-		want = 7
+		want = 9
 	}
 	assert.Equal(t, want, counting.n)
 }

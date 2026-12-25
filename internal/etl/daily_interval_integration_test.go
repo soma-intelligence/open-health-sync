@@ -199,7 +199,7 @@ func TestDeriveIntervalsStatementCount(t *testing.T) {
 		total := part
 		total.QuantityType, total.ContentHash, total.Value = model.QTStepCount, "total", 90
 		days := map[dayKey]*time.Location{{provider: "dev", day: dateOnly(at)}: time.UTC}
-		base := 5 // the lock, the order of sources, the summaries, the samples, the upsert
+		base := 6 // the lock, the order of sources, the summaries, the samples, the heart records, the upsert
 		if !e.clear {
 			base++ // the derived rows still stored clear
 		}

@@ -240,7 +240,12 @@ func describeSource(day time.Time, all []dayRecord) DaySource {
 	if len(recs) == 0 {
 		recs = all
 	}
-	src := DaySource{Source: all[0].source.Source}
+	return describeRecords(recs)
+}
+
+// describeRecords is describeSource over all of recs, which are of one source.
+func describeRecords(recs []dayRecord) DaySource {
+	src := DaySource{Source: recs[0].source.Source}
 	pick := func(get func(DaySource) string) string {
 		var best dayRecord
 		var text string

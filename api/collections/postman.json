@@ -2031,7 +2031,7 @@
           "name": "Daily summaries",
           "request": {
             "method": "GET",
-            "description": "Daily summaries.\n\n`GET /v1/users/{id}/daily`\n\nIn the merged view (the default), one summary per local calendar day: each figure\ncomes from the best ranked source that has it, and `sources` names that source per\nfigure; `id`, the provenance and `metadata` are those of the day's best ranked row.\nWith `view=all`, one row per provider and day. `start` and `end` compare as dates.",
+            "description": "Daily summaries.\n\n`GET /v1/users/{id}/daily`\n\nIn the merged view (the default), one summary per local calendar day: each figure\ncomes from the best ranked source that has it, and `sources` names that source per\nfigure; `id`, the provenance and `metadata` are those of the day's best ranked row.\nWith `view=all`, one row per provider and day, and a second one when the server fills\nthe resting heart rate or the HRV that the provider's own summary lacks. `start` and\n`end` compare as dates.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/users/:id/daily",

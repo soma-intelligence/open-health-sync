@@ -97,7 +97,8 @@ source that has it, and `sources` names that source per figure:
  "sources": {"step_count": "apple_health", "readiness_score": "oura", "resting_hr": "whoop"}, ...}
 ```
 
-With `view=all`, `daily` holds one row per provider and day.
+With `view=all`, `daily` holds one row per provider and day, and a second one when the server fills the
+resting heart rate or the HRV that the provider's own summary lacks.
 
 Steps, energy, distance and floors of a provider that sends no daily summary, such as Apple Health
 or Health Connect, are added up by the server, record by record, as in `samples`: the watch, then the phone
