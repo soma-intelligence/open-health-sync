@@ -390,3 +390,30 @@ func TestMapActivity_TotalEnergyAndInactiveTime(t *testing.T) {
 	}
 	assert.Equal(t, map[string]float64{model.QTStepCount: 9000, model.QTTotalEnergyBurned: 2300}, got)
 }
+
+// A day whose start has an offset is that day at the offset; an offset no zone
+// can name leaves the date to the user's zone.
+func TestMapActivity_StartWithOffset(t *testing.T) {
+	plain, err := mapLine(t, DataTypeActivity, `{"start_time":"2026-03-04T00:00:00","steps":12000}`)
+	require.NoError(t, err)
+	assert.False(t, plain.QuantitySamples[0].SupersedeMoved)
+
+	res, err := mapLine(t, DataTypeActivity, `{"start_time":"2026-03-04T00:00:00-08:00","steps":12000}`)
+	require.NoError(t, err)
+	s := res.QuantitySamples[0]
+	assert.False(t, s.DateOnly)
+	assert.True(t, s.SupersedeMoved, "it replaces the copy sent without an offset")
+	assert.Equal(t, time.Date(2026, 3, 4, 8, 0, 0, 0, time.UTC), s.StartDate)
+	assert.Equal(t, time.Date(2026, 3, 5, 7, 59, 59, 0, time.UTC), s.EndDate)
+	assert.Equal(t, "Etc/GMT+8", s.Metadata["timezone"])
+	assert.Equal(t, -480, s.Metadata["utc_offset_minutes"])
+	assert.Equal(t, plain.QuantitySamples[0].ContentHash, s.ContentHash)
+
+	res, err = mapLine(t, DataTypeActivity, `{"start_time":"2026-03-04T00:00:00+05:30","steps":12000}`)
+	require.NoError(t, err)
+	s = res.QuantitySamples[0]
+	assert.True(t, s.DateOnly)
+	assert.Equal(t, time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), s.StartDate)
+	assert.Equal(t, 330, s.Metadata["utc_offset_minutes"])
+	assert.NotContains(t, s.Metadata, "timezone")
+}

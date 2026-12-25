@@ -17,7 +17,10 @@ import (
 // AccessLink gives the day's start as a local wall clock time without an
 // offset; its date is the user's local day. The samples span that date from
 // midnight UTC to one second before the next and are DateOnly: the ETL moves
-// them to that date in the user's zone. A day's total grows while
+// them to that date in the user's zone. Should the start carry an offset a zone
+// can name, the day is that date at the offset, and replaces the copy of the
+// day stored without one (SupersedeMoved: the external id names one figure of
+// one date). A day's total grows while
 // the day is open and Polar re-sends it, so the samples are Replaceable and
 // hashed on the date, not the value: the newest total replaces the stored
 // one.
@@ -29,7 +32,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 	if a.StartTime == "" {
 		return nil, fmt.Errorf("polar: activity: missing start_time")
 	}
-	st, _, err := parseTime(a.StartTime)
+	st, zoned, err := parseTime(a.StartTime)
 	if err != nil {
 		return nil, fmt.Errorf("polar: activity: %w", err)
 	}
@@ -38,6 +41,14 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 	end := start.AddDate(0, 0, 1).Add(-time.Second)
 
 	md := map[string]any{"date": date}
+	noZone := true
+	if zoned {
+		withOffset(md, offsetMinutes(st))
+		if _, named := md["timezone"]; named {
+			noZone = false
+			start, end = start.Add(-offsetOf(st)), end.Add(-offsetOf(st))
+		}
+	}
 	setIf(md, "total_calories", a.Calories)
 	setIf(md, "daily_activity", a.DailyActivity)
 	setIf(md, "inactivity_alert_count", a.InactivityAlertCount)
@@ -66,7 +77,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 			continue
 		}
 		s := sample(userID, "", fmt.Sprintf("%s_%s", date, m.quantityType), m.quantityType, m.unit, *m.v, start, end, copyMap(md))
-		s.Replaceable, s.DateOnly = true, true
+		s.Replaceable, s.DateOnly, s.SupersedeMoved = true, noZone, !noZone
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,
 			"provider":      Slug,
