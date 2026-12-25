@@ -3,10 +3,12 @@
 package collect
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,7 +47,7 @@ func (h *Handlers) applyGrants(ctx context.Context, provider string, t pushTarge
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	now := h.d.now()
-	for _, ev := range events {
+	for _, ev := range sortGrantEvents(events) {
 		if ev.ProviderUserID == "" {
 			continue
 		}
@@ -83,6 +85,18 @@ func (h *Handlers) applyGrants(ctx context.Context, provider string, t pushTarge
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// sortGrantEvents orders the notices by provider user id, so that two bodies
+// that name the same people always lock them in the same order and cannot wait
+// for each other. The sort is stable: one user's notices keep the order they
+// came in. The caller's slice is left as it is.
+func sortGrantEvents(events []connector.InboundEvent) []connector.InboundEvent {
+	out := slices.Clone(events)
+	slices.SortStableFunc(out, func(a, b connector.InboundEvent) int {
+		return cmp.Compare(a.ProviderUserID, b.ProviderUserID)
+	})
+	return out
 }
 
 // resume gives back a connection that a provider notice paused, and pulls what
