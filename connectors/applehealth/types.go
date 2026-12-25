@@ -316,6 +316,16 @@ var workoutActivityTypes = map[int]string{
 	84: "underwater_diving",
 }
 
+// workoutHashNames are the names four activities had before they got their listed one. A workout is
+// identified by a hash that holds the name of its activity, and is not Replaceable: these keep the name of
+// the workouts stored first, so a file read again does not store them twice.
+var workoutHashNames = map[int]string{
+	30: "mixed_metabolic_cardio_training",
+	68: "stairs",
+	82: "other",
+	83: "swimming_open_water",
+}
+
 // dietaryNutrient returns the nutrient name of a dietary HKQuantityType
 // identifier, and false for any other identifier.
 func dietaryNutrient(hkType string) (string, bool) {

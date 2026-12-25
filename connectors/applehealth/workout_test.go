@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 func TestWorkoutRunning(t *testing.T) {
@@ -200,5 +202,26 @@ func TestWorkoutActivityNames(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, result.Workouts, 1)
 		assert.Equal(t, want, result.Workouts[0].ActivityType, "type %v", raw)
+	}
+}
+
+// A workout stored before its activity had a listed name is the same workout when its file is read again:
+// the hash still holds the name of that time.
+func TestWorkoutHashKeepsTheOldName(t *testing.T) {
+	for raw, old := range map[float64]string{
+		30: "mixed_metabolic_cardio_training", 68: "stairs", 82: "other", 83: "swimming_open_water",
+		37: "running", 44: "stair_climbing", 73: "mixed_cardio", 3000: "other",
+	} {
+		result, err := New().mapRecord(map[string]any{
+			"startDate": "2025-03-01T07:00:00Z", "endDate": "2025-03-01T07:45:00Z",
+			"workoutActivityType": raw, "duration": 2700.0, "sourceName": "Apple Watch",
+			"metadata": map[string]any{},
+		}, "user-123")
+		require.NoError(t, err)
+		require.Len(t, result.Workouts, 1)
+		assert.Equal(t, model.ComputeContentHash(map[string]string{
+			"user_id": "user-123", "provider": "apple_health", "activity_type": old,
+			"start_date": "2025-03-01T07:00:00Z", "end_date": "2025-03-01T07:45:00Z",
+		}), result.Workouts[0].ContentHash, "type %v", raw)
 	}
 }

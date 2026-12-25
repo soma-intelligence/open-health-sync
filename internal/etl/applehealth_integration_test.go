@@ -9,11 +9,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/connectors/applehealth"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 // The SDK's own lines, through the real Apple Health connector, land in the
@@ -138,4 +140,34 @@ func TestAppleHealthNULCharactersLand(t *testing.T) {
 	require.NoError(t, e.read().QueryRow(context.Background(), `SELECT count(*) FROM ohs_data.failed_records
 		WHERE tenant_id = $1 AND user_id = $2 AND reason_code = 'validation'`, e.tenant, e.user).Scan(&failed))
 	assert.Equal(t, 1, failed, "the out of range line is recorded, its payload stripped of the NUL")
+}
+
+// A workout stored under the name its activity had before is the same workout when the file is read again.
+func TestAppleHealthWorkoutUnderItsOldNameIsNotStoredTwice(t *testing.T) {
+	e := newEnv(t)
+	e.reg.Register(applehealth.New())
+	old := map[int]string{30: "mixed_metabolic_cardio_training", 68: "stairs", 82: "other", 83: "swimming_open_water"}
+	var lines []string
+	at := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	for raw, name := range old {
+		start := at.Add(time.Duration(raw) * time.Hour)
+		lines = append(lines, line(map[string]any{
+			"workoutActivityType": raw, "startDate": start.Format(time.RFC3339), "endDate": start.Add(time.Hour).Format(time.RFC3339),
+			"duration": 3600, "sourceName": "Apple Watch", "metadata": map[string]any{},
+		}))
+		_, err := WriteSynthetic(context.Background(), e.pool, e.v, e.tenant, e.user, applehealth.Slug, &model.MapResult{
+			Workouts: []model.Workout{{
+				Provider: applehealth.Slug, ActivityType: name, StartDate: start, EndDate: start.Add(time.Hour),
+				ContentHash: model.ComputeContentHash(map[string]string{
+					"user_id": e.user.String(), "provider": applehealth.Slug, "activity_type": name,
+					"start_date": start.Format(time.RFC3339Nano), "end_date": start.Add(time.Hour).Format(time.RFC3339Nano),
+				}),
+			}},
+		})
+		require.NoError(t, err)
+	}
+	require.Equal(t, len(old), e.count("workouts"))
+	c := e.process(e.upload(e.tenant, e.user, applehealth.Slug, "mixed", lines...))
+	assert.Equal(t, TableCount{Skipped: len(old)}, c[tWorkouts])
+	assert.Equal(t, len(old), e.count("workouts"))
 }
