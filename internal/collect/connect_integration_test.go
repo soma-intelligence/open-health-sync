@@ -1266,3 +1266,33 @@ func TestSchedulePurgesLongExpiredUserTokens(t *testing.T) {
 	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-old'`))
 	assert.Equal(t, 2, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens`))
 }
+
+// A token being revoked holds its row: the purge goes past it and does not wait,
+// and takes the row on a later pass.
+func TestSchedulePurgeDoesNotWaitForALockedUserToken(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	now := time.Now()
+	e.setNow(now)
+	for _, hash := range []string{"test-hash-locked", "test-hash-free"} {
+		_, err := e.pool.Exec(ctx, `INSERT INTO ohs_core.user_tokens (hash, tenant_id, user_id, scopes, expires_at)
+			VALUES ($1, $2, $3, '{read}', $4)`, hash, e.tenantA, e.userA, now.Add(-40*24*time.Hour))
+		require.NoError(t, err)
+	}
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	_, err = tx.Exec(ctx, `SELECT 1 FROM ohs_core.user_tokens WHERE hash = 'test-hash-locked' FOR UPDATE`)
+	require.NoError(t, err)
+
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = e.sched.Schedule(short)
+	require.NoError(t, err, "the purge waited for the locked row")
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-free'`))
+	assert.Equal(t, 1, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-locked'`))
+	require.NoError(t, tx.Commit(ctx))
+	_, err = e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-locked'`))
+}

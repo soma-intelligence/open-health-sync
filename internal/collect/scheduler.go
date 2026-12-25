@@ -539,8 +539,11 @@ func (s *Scheduler) Schedule(ctx context.Context) (int, error) {
 	// Maintenance across tenants, like the two purges above: it deletes rows
 	// that no longer grant anything and reads no data. A batch keeps the first
 	// pass on an old instance short; the index user_tokens_expires serves it.
+	// A row that a revocation holds is skipped, never waited for: the next
+	// pass takes it.
 	if _, err := tx.Exec(ctx, `DELETE FROM ohs_core.user_tokens WHERE hash IN (
-		SELECT hash FROM ohs_core.user_tokens WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)`,
+		SELECT hash FROM ohs_core.user_tokens WHERE expires_at < $1 ORDER BY expires_at LIMIT $2
+		FOR UPDATE SKIP LOCKED)`,
 		now.Add(-userTokenGrace), userTokenPurgeBatch); err != nil {
 		return 0, fmt.Errorf("purge user tokens: %w", err)
 	}
