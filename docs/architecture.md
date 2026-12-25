@@ -76,13 +76,24 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
 Because the raw payload is the source of truth, a user can be re-processed from the raw store
 after a mapper fix ([self-hosting](self-hosting.md#operating-notes) has the requeue recipe).
 
+Some corrections need no raw file: the stored records hold what the new rule reads. A background
+pass of the `etl` role applies those, the way old rows are sealed: one process at a time, one user
+after another, resting so that it works half of the time at most. It works in transactions of one
+month of a user, under the locks the writer takes, and each one stores how far it got
+(`ohs_sync.restates`) with its changes, so a pass that is cut goes on from there and an upload can
+come at any moment. A user gets a pass when the rules of the binary are newer than those applied
+last, when the order of sources is set, and when a first time zone is set or learnt. Its one step
+today corrects the clear mark that says a Health Connect record comes from a device worn on the
+body, and the sealed hourly statistics of those hours. The code is `internal/etl/restate.go`.
+
 ## Storage
 
 Three schemas:
 
 - `ohs_core`: tenants, API keys, end users, user tokens, idempotency keys, deletion jobs.
 - `ohs_sync`: connections with encrypted OAuth tokens, OAuth states, pull jobs and coverage,
-  the sync log, inbound subscriptions, raw object registry, ETL jobs.
+  the sync log, inbound subscriptions, raw object registry, ETL jobs, how far the background pass
+  over stored records got.
 - `ohs_data`: the canonical tables (hypertables for time series, plain tables for sleep phases,
   workout tracks and the reference tables `quantity_codes` and `device_aliases`), plus
   `failed_records`.

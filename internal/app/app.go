@@ -135,8 +135,9 @@ type options struct {
 	// reloadEvery is how often the live settings are read; zero means
 	// settings.ReloadEvery.
 	reloadEvery time.Duration
-	// sealDelay is the wait before older data is sealed in the background;
-	// zero means the default of vault.AutoSealer.
+	// sealDelay is the wait before older data is sealed, and brought to the
+	// rules of this version, in the background; zero means the defaults of
+	// vault.AutoSealer and etl.Restater.
 	sealDelay time.Duration
 }
 
@@ -412,6 +413,10 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 			sealer := &vault.AutoSealer{Vault: keyVault, Pool: pool, Raw: raw, Rows: etl.Sealer{}, Delay: opts.sealDelay}
 			goRole("vault seal", func() error { return sealer.Run(ctx) })
 		}
+		// What a version with older rules stored is brought to the rules of
+		// this one, user by user.
+		rs := &etl.Restater{Pool: pool, Vault: keyVault, Delay: opts.sealDelay}
+		goRole("restate", func() error { return rs.Run(ctx) })
 		goRole("automation", func() error {
 			return automation.Start(ctx, automation.Deps{
 				Pool: pool, Store: raw, Metrics: etlMetrics,

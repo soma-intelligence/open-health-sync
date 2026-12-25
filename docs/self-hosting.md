@@ -470,6 +470,13 @@ with `ohs up` (or run `ohs migrate up` before `ohs serve`). Several processes on
 (split roles) must all run the same version: stop them all, migrate once, then start the new
 version everywhere.
 
+A release can also correct a rule that applies to what is already stored. The `etl` role then goes over
+the stored records in the background, one user at a time, from a minute after the start. It needs no
+command, works half of the time at most and goes on where it was after a restart. The
+[demo data](demo.md) (34,000 samples) took 0.1 seconds; a user with 210,000 Health Connect samples,
+all to correct, took 7 seconds of work, so about 15 with the rests. The log says
+[`restate: pass done`](observability.md#logs) at the end.
+
 With the Helm chart, see [Upgrading](helm.md#upgrading) there: a Job applies the migrations
 before the new pods start.
 

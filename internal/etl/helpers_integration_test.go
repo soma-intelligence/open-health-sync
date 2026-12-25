@@ -57,12 +57,20 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(pool.Close)
 	rs, err := rawstore.Open("file://" + t.TempDir())
 	require.NoError(t, err)
-	p, err := vault.OpenProvider(context.Background(), config.Vault{Provider: "local", RootKey: bytes.Repeat([]byte{7}, 32)})
-	require.NoError(t, err)
-	e := &env{t: t, pool: pool, rs: rs, reg: connector.NewRegistry(), v: vault.New(pool, p, vault.Options{CanOpen: true})}
+	e := &env{t: t, pool: pool, rs: rs, reg: connector.NewRegistry()}
+	e.v = e.freshVault()
 	e.tenant = e.newTenant()
 	e.user = e.newUser(e.tenant)
 	return e
+}
+
+// freshVault is a vault over the env's database with nothing in its cache, as a
+// process that just started has.
+func (e *env) freshVault() *vault.Vault {
+	e.t.Helper()
+	p, err := vault.OpenProvider(context.Background(), config.Vault{Provider: "local", RootKey: bytes.Repeat([]byte{7}, 32)})
+	require.NoError(e.t, err)
+	return vault.New(e.pool, p, vault.Options{CanOpen: true})
 }
 
 // keys returns the keys of a user of the env.

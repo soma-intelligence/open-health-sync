@@ -13,6 +13,16 @@ and `span_id`, so you can go from a log line to its trace and back. Lines about 
 `tenant_id`, `user_id`, `provider` and `job_id`; lines about ETL jobs and webhook deliveries
 carry the job, delivery and endpoint ids.
 
+The background pass that applies new rules to stored records
+([architecture.md](architecture.md#pipeline)) writes two:
+
+| Message | Level | Fields | Meaning |
+|---|---|---|---|
+| `restate: pass done` | info | `users`, `users_failed`, `rules`, `duration_ms` | A pass that had someone to visit ended. No line when nobody was due |
+| `restate: user failed; trying again later` | warn | `tenant_id`, `user_id`, `step`, `error` | One user's records stay under the older rule. The pass went on with the others and tries this user again five minutes after it ends |
+
+A pass that cannot reach the database or the keys logs `restate: pass failed; trying again`.
+
 ## Health
 
 A process that runs the `api` role answers `GET /healthz` (the server answers) and
