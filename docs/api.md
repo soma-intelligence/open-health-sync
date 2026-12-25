@@ -394,13 +394,17 @@ the IANA zone `tz` (default the user's time zone, then UTC). In the merged view 
 is one row per interval and nothing counts twice:
 
 - The days of `step_count`, `active_energy_burned`, `total_energy_burned`,
-  `distance_walking_running` and `flights_climbed`, in the user's own time zone, are the figures of
-  `/daily`. `provider` is the source that `/daily` names, `source` is empty, and `count`, `min` and
+  `distance_walking_running` and `flights_climbed` use `/daily` when both boundaries of
+  that date match the user's zone. `provider` is the source that `/daily` names,
+  `source` is empty, and `count`, `min` and
   `max` are those of the records behind the total. A day that the provider summed up itself, or whose
   records are not known, counts as one value.
 - The days of the other types that add up (minutes of activity, other distances, intraday counts,
-  insulin), and of those five in another time zone, are the sum of the merged records, those
+  insulin), and of those five when either boundary differs, are the sum of the merged records, those
   `samples` lists, by the day they start in. `provider` and `source` are the best ranked of the day.
+  Only samples of the requested type count here. A summary alone cannot be split across new
+  boundaries. For Fitbit data stored only as intervals, request `step_count_intraday` rather
+  than `step_count` when the boundaries differ.
 - Everything else, and every hour, comes from one source per interval, as `samples` ranks them, with
   one exception when the statistics come from the hourly aggregate. On an instance without the vault,
   or for rows it has not sealed yet, a ring or a band known by its device type alone (Health Connect)

@@ -362,7 +362,7 @@ export interface SampleStatsParams {
   /** Width of the intervals. */
   interval?: "hour" | "day";
   /**
-   * IANA time zone of the intervals; a day runs from local midnight to local midnight.
+   * IANA time zone of the intervals; a day starts at the first instant of the local date.
    * Default the user's time zone (`timezone`), then UTC.
    */
   tz?: string;
@@ -1982,15 +1982,16 @@ export class OpenHealthSync {
    * source-priorities). Where the row comes from:
    *
    * - Days of `step_count`, `active_energy_burned`, `total_energy_burned`,
-   *   `distance_walking_running` and `flights_climbed`, in the user's own time zone: the
-   *   figures of `/daily`. `provider` is then the source that `/daily` names for the figure
+   *   `distance_walking_running` and `flights_climbed`: the figures of `/daily` when
+   *   both boundaries of that day match the user's time zone. `provider` is then the source that `/daily` names for the figure
    *   and `source` is empty. `count`, `min` and `max` are those of the records behind the
    *   total; a day the provider summed up itself, or whose records are not known, counts as
    *   one value.
    * - Days of the other types that add up (minutes of activity, other distances, intraday
-   *   counts, insulin), and of the five above in another time zone: the sum of the merged
+   *   counts, insulin), and of the five above when either boundary differs: the sum of the merged
    *   records, those `/samples` lists, by the day they start in. `provider` and `source` are
-   *   the best ranked ones of the day.
+   *   the best ranked ones of the day. Only records of the requested type count here;
+   *   a daily summary alone or Fitbit intraday types cannot supply a missing sample.
    * - Everything else, and every hour: the best ranked source that recorded something in the
    *   interval. The choice is made per interval, not per record.
    *

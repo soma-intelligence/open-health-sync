@@ -58,9 +58,11 @@ release may change the API, the configuration or the database schema.
   the records: a record that crosses midnight can change the next day.
 - `/samples/stats` and the MCP tool `get_sample_stats` use the user's stored time zone when `tz` is absent,
   then UTC. Merged days of steps, energy, distance and floors use `/daily` when day boundaries match the
-  user's throughout the range. Other daily totals use merged records. When two Withings trackers
+  user's for that date. Other daily totals use merged records. When two Withings trackers
   report activity totals for the same day, the larger total counts once. `view=all` still gives one
-  row per source. The limits of a day move for users who have a time zone.
+  row per source. A day with no midnight starts at its first local instant, including in the twin.
+- Withings activity totals keep their provider date across skipped midnights. The background
+  pass repairs previously stored activity spans and derives the affected days again.
 - The Python server SDK types an object that can hold other keys as `Dict[str, Any]`: `DailyMetadata`, and also
   `FHIRLabUpload`, `FHIRClinicalResource` and `FHIRClinicalResourceMeta`, which were `TypedDict` classes. A class
   made from one of them, or a call such as `FHIRLabUpload(...)`, still runs; a type checker no longer names the keys.

@@ -119,7 +119,8 @@ lists the records of both.
 
 To check a step total, request `samples/stats?type=step_count&interval=day` for the same dates
 and compare `sum` with `step_count` in `daily`. Leave out `tz` to use the user's time zone.
-With a different `tz`, the server groups the merged samples by their start time in that zone.
+With a different `tz`, a date still uses `daily` if both boundaries match the user's zone.
+Otherwise the server groups samples of the requested type by their start time in that zone.
 A late walk can then count toward the next day.
 
 ## 5. Pick the order from your own data

@@ -94,7 +94,8 @@ there and an upload can come at any moment. A user gets a pass when the rules of
 newer than those applied last, when the order of sources is set, when a first time zone is set or
 learnt, and when an operator runs `ohs admin restate --all`. It has three steps. `dates` moves the
 figures stored for a date without a time zone to that date in the user's zone of today, computes the hours
-and the days they leave and reach again, and keeps the copy captured last when a date is stored twice. `worn` corrects the
+and the days they leave and reach again, and keeps the copy captured last when a date is stored twice. The same `dates`
+step repairs Withings activity spans around skipped midnights in the provider's zone. `worn` corrects the
 clear mark that says a Health Connect record comes from a device worn on the body, and the sealed hourly
 statistics of those hours. `days` derives the daily summaries again, one provider and month at a time, and
 writes only those that change; it sends no webhook. With a data retention set, it leaves the oldest two or
@@ -126,8 +127,8 @@ type, provider, source, unit and hour; `GET /v1/users/{id}/samples/stats` sums i
 local days and falls back to the samples when it is absent or the time zone has a
 half-hour offset. The merged days of the types that add up do not read it: they come from the
 daily summaries or from the merged samples. For steps, active and total energy, walking and
-running distance and flights climbed, a query in the user's own zone reads the same figures as
-`/daily`. In another zone it groups the merged samples by the day they start in. Sealing stored
+running distance and flights climbed, each day whose start and end match the user's zone uses
+`/daily`. On other days it groups merged samples by the day they start in. Sealing stored
 rows changes how the query opens the records, not which day or source it uses.
 
 Duplicates are dropped on write. Most tables do it with a unique index on `(tenant_id,
