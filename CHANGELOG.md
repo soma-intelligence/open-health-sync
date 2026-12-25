@@ -39,6 +39,8 @@ release may change the API, the configuration or the database schema.
   anything. It dropped the database, stopped at the first such grant and left `ohs` stopped.
 - The Swift, Kotlin, React Native and Flutter guides show a return address the server accepts (https), not a
   `myapp://` one that it answered with a 400.
+- The contract and the docs now say that coverage figures are those of the largest upload or pull of a day, not counts
+  of stored records. The figures did not change.
 
 ## [0.6.0] - 2026-12-23
 

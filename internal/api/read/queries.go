@@ -941,7 +941,8 @@ type CoverageQuery struct {
 	Start, End time.Time
 }
 
-// CoverageDay counts the records one provider landed for one local day.
+// CoverageDay is, for one provider and one local day, the size of the largest upload or pull.
+// It is not a count of stored records: see writeCoverage in internal/etl.
 type CoverageDay struct {
 	Provider     string           `json:"provider"`
 	Date         string           `json:"date"`
@@ -976,8 +977,8 @@ type Coverage struct {
 // variable so tests can lower it.
 var MaxCoverageDays = 10000
 
-// UserCoverage reports per provider per local day record counts (from
-// ohs_sync.pull_coverage), the user's unfinished ETL jobs and pulls, and the
+// UserCoverage reports, for each provider and local day, the size of the largest
+// upload or pull (from ohs_sync.pull_coverage), the user's unfinished ETL jobs and pulls, and the
 // lines the ETL rejected.
 func UserCoverage(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q CoverageQuery) (Coverage, error) {
 	if !q.Start.IsZero() && !q.End.IsZero() && q.Start.After(q.End) {

@@ -574,9 +574,10 @@ FHIR Observations ([fhir.md](fhir.md#nutrition-logs)).
 
 ### Knowing when an upload is processed
 
-Processing is asynchronous. `GET /v1/users/{id}/coverage` returns record counts per provider and
-local day, `pending_jobs` (work not finished yet: ETL jobs, and provider pulls queued or
-running) and `parked_jobs` (ETL work that exhausted its retries and needs an operator). After an
+Processing is asynchronous. `GET /v1/users/{id}/coverage` returns, for each provider and local day,
+the number of records of the largest upload or pull (not a count of stored records),
+`pending_jobs` (work not finished yet: ETL jobs, and provider pulls queued or running) and
+`parked_jobs` (ETL work that exhausted its retries and needs an operator). After an
 upload, or after a user connects a provider (the backfill), poll until `pending_jobs` is 0. A
 pull that keeps failing stays pending while it retries: `GET /v1/users/{id}/freshness` gives
 its `last_error`. A server that would rather not poll can subscribe to the `data.written`

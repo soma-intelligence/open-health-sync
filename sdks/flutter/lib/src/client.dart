@@ -288,7 +288,7 @@ class OhsClient {
         'limit': limit,
       });
 
-  /// Record counts per provider and day, and the jobs still processing.
+  /// For each provider and day, the size of the largest upload or pull, and the jobs still processing.
   Future<Coverage> getCoverage(
     String userId, {
     String? provider,

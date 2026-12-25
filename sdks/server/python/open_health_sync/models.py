@@ -1476,8 +1476,9 @@ class Coverage(TypedDict):
 class CoverageDay(TypedDict):
     provider: str
     date: str
-    # Sum over metrics.
+    # Sum of `metrics`.
     records: int
+    # Per metric, the number of records of the largest upload or pull for the day.
     metrics: Dict[str, int]
     last_synced_at: str
 

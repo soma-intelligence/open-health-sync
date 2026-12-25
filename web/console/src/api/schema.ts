@@ -1344,8 +1344,12 @@ export interface paths {
         };
         /**
          * What has landed, per provider and day, and what is still processing
-         * @description Record counts per provider per local day, and `pending_jobs`, the user's work not
-         *     finished yet: ETL jobs and provider pulls. After an upload or a provider connection,
+         * @description What each provider landed per local day, and `pending_jobs`, the user's work not
+         *     finished yet: ETL jobs and provider pulls. A figure is the number of records of the
+         *     largest upload or pull for that day and metric. It is not a count of stored records:
+         *     a day that arrived in several parts shows its largest part, and a deletion does not
+         *     lower it. Use it to see where data exists, not to check that an import is complete.
+         *     After an upload or a provider connection,
          *     poll until `pending_jobs` is 0 to know every part and every queued pull has been
          *     processed; then `rejected_records` above 0 means some lines were not stored.
          *     Not paged: at most 10000 days are returned, the earliest, and
@@ -6062,8 +6066,9 @@ export interface components {
                 provider: string;
                 /** Format: date */
                 date: string;
-                /** @description Sum over metrics. */
+                /** @description Sum of `metrics`. */
                 records: number;
+                /** @description Per metric, the number of records of the largest upload or pull for the day. */
                 metrics: {
                     [key: string]: number;
                 };

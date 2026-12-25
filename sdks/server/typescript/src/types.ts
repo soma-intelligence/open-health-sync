@@ -1479,8 +1479,9 @@ export interface Coverage {
 export interface CoverageDay {
   provider: string;
   date: string;
-  /** Sum over metrics. */
+  /** Sum of `metrics`. */
   records: number;
+  /** Per metric, the number of records of the largest upload or pull for the day. */
   metrics: Record<string, number>;
   last_synced_at: string;
 }
