@@ -16,7 +16,8 @@ import (
 // never written to hrv_sdnn.
 //
 // AccessLink dates a result but gives no time: the samples span the date
-// (midnight UTC to one second before the next). The averages Polar computes
+// (midnight UTC to one second before the next) and are DateOnly: the ETL moves
+// them to that date in the user's zone. The averages Polar computes
 // over the first hours of sleep (heart_rate_avg, beat_to_beat_avg), the ANS
 // charge (a -10 to +10 index relative to the user's last 28 days) and the
 // status codes are kept in the metadata. Polar may recompute a night, so the
@@ -52,7 +53,7 @@ func mapNightlyRecharge(line []byte, userID string) (*model.MapResult, error) {
 			continue
 		}
 		s := sample(userID, "", "nightly_recharge_"+n.Date, m.quantityType, m.unit, *m.v, start, end, copyMap(md))
-		s.Replaceable = true
+		s.Replaceable, s.DateOnly = true, true
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,
 			"provider":      Slug,

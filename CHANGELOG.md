@@ -83,6 +83,9 @@ release may change the API, the configuration or the database schema.
 - The contract and the docs now say that coverage figures are those of the largest upload or pull of a day, not counts
   of stored records. The figures did not change.
 - User tokens are deleted 30 days after they expire.
+- The totals and nightly figures that Polar, Fitbit, intervals.icu, Oura (SpO2, stress) and Ultrahuman send
+  with a date and no time zone belong to that date in the user's zone. West of UTC they were read a day
+  early.
 
 ## [0.6.0] - 2026-12-23
 

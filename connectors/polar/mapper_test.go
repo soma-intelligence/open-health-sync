@@ -253,6 +253,7 @@ func TestMapNightlyRecharge(t *testing.T) {
 		byType[q.QuantityType] = q
 		assert.True(t, q.Replaceable)
 		assert.Equal(t, time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), q.StartDate)
+		assert.True(t, q.DateOnly, "a date without a time zone")
 		assert.Equal(t, 1090.0, q.Metadata["beat_to_beat_avg_ms"])
 		assert.Equal(t, 55.0, q.Metadata["heart_rate_avg"])
 	}
@@ -288,6 +289,7 @@ func TestMapActivity(t *testing.T) {
 		assert.True(t, q.Replaceable)
 		assert.Equal(t, time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), q.StartDate)
 		assert.Equal(t, time.Date(2026, 3, 4, 23, 59, 59, 0, time.UTC), q.EndDate)
+		assert.True(t, q.DateOnly, "a date without a time zone")
 		assert.Equal(t, 2500.0, q.Metadata["total_calories"])
 		assert.Equal(t, 11400, q.Metadata["active_duration_s"])
 	}

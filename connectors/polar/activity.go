@@ -16,8 +16,8 @@ import (
 //
 // AccessLink gives the day's start as a local wall clock time without an
 // offset; its date is the user's local day. The samples span that date from
-// midnight UTC to one second before the next, so the ETL's local day (UTC
-// when no zone is given) is the date Polar named. A day's total grows while
+// midnight UTC to one second before the next and are DateOnly: the ETL moves
+// them to that date in the user's zone. A day's total grows while
 // the day is open and Polar re-sends it, so the samples are Replaceable and
 // hashed on the date, not the value: the newest total replaces the stored
 // one.
@@ -66,7 +66,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 			continue
 		}
 		s := sample(userID, "", fmt.Sprintf("%s_%s", date, m.quantityType), m.quantityType, m.unit, *m.v, start, end, copyMap(md))
-		s.Replaceable = true
+		s.Replaceable, s.DateOnly = true, true
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,
 			"provider":      Slug,

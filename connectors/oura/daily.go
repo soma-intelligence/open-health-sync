@@ -134,8 +134,8 @@ func mapDailyReadiness(line []byte, userID string) (*model.MapResult, error) {
 // mapDailySpO2 turns one daily_spo2 document into an oxygen_saturation
 // sample (the night's average, in percent) and a breathing_disturbance_index
 // sample (events per hour of sleep). Each is stored when present, an index of
-// 0 included. The document carries no timestamp, so its day is a UTC day. The
-// index also stays in the metadata of the SpO2 sample.
+// 0 included. The document carries no timestamp, so its day has no
+// zone (dateOnly). The index also stays in the metadata of the SpO2 sample.
 func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	var s DailySpO2
 	if err := decode(DataTypeDailySpO2, line, &s); err != nil {
@@ -159,5 +159,15 @@ func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	if len(out) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: out}, nil
+	return &model.MapResult{QuantitySamples: dateOnly(out)}, nil
+}
+
+// dateOnly marks the samples of a document that has a day and no timestamp:
+// they span the day in UTC, and the ETL moves them to that day in the user's
+// zone.
+func dateOnly(samples []model.QuantitySample) []model.QuantitySample {
+	for i := range samples {
+		samples[i].DateOnly = true
+	}
+	return samples
 }

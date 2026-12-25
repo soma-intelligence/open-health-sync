@@ -120,6 +120,7 @@ func TestMapDailyActivity(t *testing.T) {
 	assert.Equal(t, "2026-03-01_step_count", s.ExternalID)
 	assert.True(t, s.Replaceable)
 	assert.False(t, s.SupersedeMoved, "keyed by the day, not by one record's start")
+	assert.False(t, s.DateOnly, "the document has an offset")
 	assert.True(t, s.IsPrimarySource)
 }
 
@@ -370,6 +371,8 @@ func TestMapDailySpO2(t *testing.T) {
 	assert.True(t, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC).Equal(s.StartDate), "no timestamp: a UTC day")
 	assert.Equal(t, 5.0, s.Metadata["breathing_disturbance_index"])
 	assert.True(t, s.Replaceable)
+	assert.True(t, s.DateOnly, "a date without a time zone")
+	assert.True(t, res.QuantitySamples[1].DateOnly)
 
 	assert.True(t, isEmpty(mustMap(t, DataTypeDailySpO2, fixture(t, DataTypeDailySpO2, 1))), "no average and no index, nothing stored")
 }

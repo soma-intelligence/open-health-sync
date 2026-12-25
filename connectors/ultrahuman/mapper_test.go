@@ -139,6 +139,7 @@ func TestMap_Day(t *testing.T) {
 	seen := map[string]bool{}
 	for _, q := range res.QuantitySamples {
 		require.NotEmpty(t, q.ContentHash)
+		require.False(t, q.DateOnly, "the day has an offset: %s", q.QuantityType)
 		require.False(t, seen[q.ContentHash], "duplicate hash for %s at %s", q.QuantityType, q.StartDate)
 		seen[q.ContentHash] = true
 	}
@@ -219,13 +220,25 @@ func TestMap_NightRHRFallbackAndOffsets(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 330, res.QuantitySamples[0].Metadata["utc_offset_minutes"])
 	require.NotContains(t, res.QuantitySamples[0].Metadata, "timezone")
+	require.False(t, res.QuantitySamples[0].DateOnly, "the offset is known, a zone name or not")
 
-	// No day start at all: the date is read as a UTC day and flagged.
-	delete(fields["body"].(map[string]any)["data"].(map[string]any)["metric_data"].([]any)[0].(map[string]any)["object"].(map[string]any), "day_start_timestamp")
+	// No day start at all: the date is read as a UTC day and flagged. Its
+	// readings have their own time.
+	object := fields["body"].(map[string]any)["data"].(map[string]any)["metric_data"].([]any)[0].(map[string]any)["object"].(map[string]any)
+	metrics := fields["body"].(map[string]any)["data"].(map[string]any)
+	metrics["metric_data"] = append(metrics["metric_data"].([]any), map[string]any{"type": "hr", "object": map[string]any{
+		"values": []any{map[string]any{"value": 60, "timestamp": float64(utc("2026-03-09T01:00:00Z").Unix())}}}})
+	delete(object, "day_start_timestamp")
 	res, err = mapFields(t, fields)
 	require.NoError(t, err)
-	require.Equal(t, true, res.QuantitySamples[0].Metadata["local_date_as_utc"])
-	require.Equal(t, utc("2026-03-09T00:00:00Z"), res.QuantitySamples[0].StartDate)
+	got := byType(res)
+	rhr := got[model.QTRestingHeartRate]
+	require.Len(t, rhr, 1)
+	require.Equal(t, true, rhr[0].Metadata["local_date_as_utc"])
+	require.Equal(t, utc("2026-03-09T00:00:00Z"), rhr[0].StartDate)
+	require.True(t, rhr[0].DateOnly, "a date without a time zone")
+	require.Len(t, got[model.QTHeartRate], 1)
+	require.False(t, got[model.QTHeartRate][0].DateOnly, "a reading has its time")
 }
 
 func TestMap_PersonalAPIEnvelope(t *testing.T) {

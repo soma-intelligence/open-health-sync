@@ -55,6 +55,7 @@ type day struct {
 	date   string    // YYYY-MM-DD, the user's local date
 	start  time.Time // local midnight of date, in UTC
 	end    time.Time // start + 24 h
+	noZone bool      // the offset of date is not known: start is midnight UTC
 	base   map[string]any
 }
 
@@ -101,6 +102,7 @@ func mapMetricsDay(fields map[string]any, userID string) (*model.MapResult, erro
 			d.base["timezone"] = z
 		}
 	} else {
+		d.noZone = true
 		d.base["local_date_as_utc"] = true
 	}
 	d.end = d.start.Add(24 * time.Hour)
@@ -274,11 +276,12 @@ func (d day) series(t, qt, unit string, o seriesObject, conv func(v float64, uni
 
 // daily builds one figure of the day, covering the local day. It is hashed on
 // the date and Replaceable: a day pulled again while it is still running
-// replaces its figure.
+// replaces its figure. Without an offset it is DateOnly: the ETL moves it to
+// the date in the user's zone.
 func (d day) daily(qt, unit string, v float64) model.QuantitySample {
 	s := d.sample(qt, unit, v, d.start, d.end, copyMap(d.base))
 	s.ExternalID = d.date + "_" + qt
-	s.Replaceable = true
+	s.Replaceable, s.DateOnly = true, d.noZone
 	s.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id":       d.userID,
 		"provider":      Slug,

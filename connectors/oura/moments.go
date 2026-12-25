@@ -40,8 +40,8 @@ func mapDailySleep(line []byte, userID string) (*model.MapResult, error) {
 // recovery_high_time samples for its day: the time Oura classed as high
 // stress and as high recovery, sent in seconds and stored in minutes. Oura's
 // summary of the day ("restored", "normal", "stressful") goes into the
-// metadata of both. The document carries no timestamp, so its day is a UTC
-// day, as for daily_spo2.
+// metadata of both. The document carries no timestamp, so its day has no
+// zone, as for daily_spo2 (dateOnly).
 func mapDailyStress(line []byte, userID string) (*model.MapResult, error) {
 	var d DailyStress
 	if err := decode(DataTypeDailyStress, line, &d); err != nil {
@@ -71,7 +71,7 @@ func mapDailyStress(line []byte, userID string) (*model.MapResult, error) {
 	if len(samples) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: samples}, nil
+	return &model.MapResult{QuantitySamples: dateOnly(samples)}, nil
 }
 
 // mindfulSessionTypes are the Oura session types stored as a mindful

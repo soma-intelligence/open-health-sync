@@ -176,8 +176,8 @@ an edited or re-analysed activity (same id).
 ### Wellness → quantity samples
 
 Each daily record of `GET /api/v1/athlete/0/wellness` (its `id` is the athlete's local date)
-gives one sample per figure it holds, spanning that date (in UTC: the record carries no time
-zone). All intervals.icu units are metric.
+gives one sample per figure it holds, spanning that date. The record carries no time zone: the date
+is taken in the [user's time zone](../api.md#users), or in UTC when the user has none. All intervals.icu units are metric.
 
 | Wellness field | Quantity | Unit |
 |---|---|---|

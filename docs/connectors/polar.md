@@ -145,7 +145,9 @@ Notes on the mapping:
   and, for a whole-hour offset, a fixed `Etc/GMT±N` zone as `timezone`. Continuous heart rate
   times carry no offset at all: the connector borrows the offset of a sleep or an exercise of the
   same pull (the same date, or up to 3 days away); without one the times are read as UTC and the
-  samples say so (`local_time_as_utc`).
+  samples say so (`local_time_as_utc`). A daily activity and a Nightly Recharge have a date and no
+  time zone: they span that date in the [user's time zone](../api.md#users), or in UTC when the
+  user has none.
 - **Hypnogram** (*to confirm*): read as a map of local `HH:MM` change points to stage codes
   (0 wake, 1 REM, 2 and 3 light, 4 deep, 5 unknown), each stage lasting until the next entry.
   Unknown stages are dropped.

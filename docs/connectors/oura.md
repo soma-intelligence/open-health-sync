@@ -202,7 +202,7 @@ secret, please report it.
 | Heart rate | `heart_rate` samples, with what the ring was doing (`awake`, `rest`, `sleep`, `workout`...) in metadata. Oura sends readings in UTC, so they carry no time zone and are filed under their UTC day |
 | Workouts | workouts, with the activity in the canonical vocabulary (`other` when there is no match; Oura's own name in metadata) |
 | Daily sleep | `sleep_score` (Oura's 0 to 100 daily sleep score) per local day; the contributors in metadata. It is a daily figure, not written into a sleep session |
-| Daily stress | `stress_high_time` and `recovery_high_time`, the minutes of the day Oura classed as high stress and high recovery (sent in seconds); Oura's day summary (`restored`, `normal`, `stressful`) in metadata. A UTC day, as the document has no time |
+| Daily stress | `stress_high_time` and `recovery_high_time`, the minutes of the day Oura classed as high stress and high recovery (sent in seconds); Oura's day summary (`restored`, `normal`, `stressful`) in metadata. The document has a day and no time zone (see below) |
 | Sessions | a `mindful_session` category sample (the record Apple Health's mindful minutes use) per meditation, breathing or relaxation session, with the session type as its label and the mood in metadata. Naps, rest and body status sessions are not stored (a nap also arrives as a sleep period); the heart rate and HRV series of a session stay in the raw store |
 | VO2 max | `vo2_max` in mL/kg/min, Oura's estimate for the day (endpoint `vO2_max`) |
 
@@ -215,7 +215,9 @@ Notes:
   the user's local day: the fixed-offset zone for a whole number of hours (`Etc/GMT-1` for
   +01:00), and a zone of a place that uses the offset otherwise (`Asia/Kolkata` for +05:30,
   `Asia/Kathmandu` for +05:45, `America/St_Johns` for -03:30). The zone name says nothing about
-  where the user is. An offset no zone uses falls back to UTC days.
+  where the user is. An offset no zone uses falls back to UTC days. Daily SpO2 and daily stress
+  carry a day and no offset: they span that day in the [user's time zone](../api.md#users), or in
+  UTC when the user has none.
 - **Empty and odd records.** A null or missing figure is left out, never stored as 0. A sleep
   period that ends when it starts, and any timestamp outside the years 2000 to 2199, is not
   stored. An unknown sleep type, workout activity or intensity, heart rate source, mood or

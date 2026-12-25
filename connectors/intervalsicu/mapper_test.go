@@ -159,6 +159,7 @@ func TestMapWellness(t *testing.T) {
 		assert.Equal(t, start.Add(24*time.Hour-time.Second), s.EndDate, qt)
 		assert.Equal(t, "2026-03-01_"+qt, s.ExternalID)
 		assert.True(t, s.Replaceable)
+		assert.True(t, s.DateOnly, "a date without a time zone")
 		assert.Equal(t, Slug, s.Provider)
 		assert.Equal(t, 27000.0, s.Metadata["sleep_secs"], "no canonical sleep duration: kept in metadata")
 		assert.Equal(t, 2400.0, s.Metadata["kcal_consumed"])

@@ -261,7 +261,8 @@ Notes on the mapping:
   `"3600s"`), never an IANA name. The metadata keeps `utc_offset` (`+01:00`) and, as
   `timezone`, a zone with that offset (`Etc/GMT-1`, or a place for a half-hour offset), which is
   what the ETL needs to find the local day. Daily points carry a date only: they span that date
-  and claim no zone.
+  in the [user's time zone](../api.md#users), or in UTC when the user has none, and their metadata
+  claims no zone.
 - **No daily totals.** Steps, distance, floors and active energy are stored per minute under
   the `*_intraday` names (and `flights_climbed`); daily roll-ups and daily summaries are not
   pulled.

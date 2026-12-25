@@ -101,6 +101,7 @@ func TestMapDailies(t *testing.T) {
 		assert.True(t, s.Replaceable, tc.dt)
 		assert.Equal(t, "2026-03-09", s.Metadata["date"])
 		assert.NotContains(t, s.Metadata, "timezone", "a date claims no zone")
+		assert.True(t, s.DateOnly, tc.dt)
 		assert.Equal(t, tc.dt+"_2026-03-09_"+tc.qt, s.ExternalID)
 	}
 	hrv := single(t, DataTypeDailyHRV, fixture(t, DataTypeDailyHRV))
@@ -116,12 +117,15 @@ func TestMapSleepTemperature(t *testing.T) {
 	assert.Equal(t, "body_temperature_deviation", res.QuantitySamples[1].QuantityType)
 	assert.InDelta(t, 0.5, res.QuantitySamples[1].Value, 1e-9)
 	assert.Equal(t, "celsius", res.QuantitySamples[1].Unit)
+	assert.True(t, res.QuantitySamples[0].DateOnly)
+	assert.True(t, res.QuantitySamples[1].DateOnly)
 }
 
 func TestMapOxygenFraction(t *testing.T) {
 	s := single(t, DataTypeOxygenSaturation, []byte(`{"oxygenSaturation":{"sampleTime":{"physicalTime":"2026-03-09T02:00:00Z","utcOffset":"0s"},"percentage":0.97}}`))
 	assert.InDelta(t, 97.0, s.Value, 1e-9, "a fraction is scaled to percent")
 	assert.Equal(t, "UTC", s.Metadata["timezone"])
+	assert.False(t, s.DateOnly, "a reading has its time")
 	res := mapLine(t, DataTypeOxygenSaturation, []byte(`{"oxygenSaturation":{"sampleTime":{"physicalTime":"2026-03-09T02:00:00Z","utcOffset":"0s"},"percentage":140}}`))
 	assert.Empty(t, res.QuantitySamples, "an impossible percentage is dropped")
 }
