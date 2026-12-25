@@ -473,8 +473,10 @@ version everywhere.
 A release can also correct a rule that applies to what is already stored. The `etl` role then goes over
 the stored records in the background, one user at a time, from a minute after the start. It needs no
 command, works half of the time at most and goes on where it was after a restart. The
-[demo data](demo.md) (34,000 samples) took 0.1 seconds; a user with 210,000 Health Connect samples,
-all to correct, took 7 seconds of work, so about 15 with the rests. The log says
+[demo data](demo.md) (34,000 samples) took 0.1 seconds to correct what is worn; a user with 210,000 Health
+Connect samples, all to correct, took 7 seconds of work, so about 15 with the rests. Writing the daily
+summaries again took 8 seconds of work for three years of a watch and a phone (790,000 samples of steps and
+energy). The log says
 [`restate: pass done`](observability.md#logs) at the end.
 
 What an old process stores after a user had their pass keeps the old rule, and nothing corrects it by
