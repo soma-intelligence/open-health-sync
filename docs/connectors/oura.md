@@ -228,7 +228,7 @@ Notes:
   activity, and gives rest and time without the ring as figures of their own; its
   [glossary](https://support.ouraring.com/hc/en-us/articles/5949130374547-Glossary) says that
   inactive time does not include resting or sleep. So `sedentary_time` is time awake and still with
-  the ring on. Do not compare it with Polar's, which may hold sleep.
+  the ring on.
 
 ## Updates and deletes
 

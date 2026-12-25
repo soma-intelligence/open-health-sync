@@ -236,9 +236,8 @@ a gender), which the [Patient](#patient) does not carry. The moderate and vigoro
 each provider's own classes (Oura's medium and high activity, Withings' moderate and intense,
 Garmin's moderate and vigorous intensity durations, Health Connect's moderate and vigorous
 activity intensity), kept apart, not summed. The IG has no measure for `light_activity_time`
-(Oura, Withings) and `sedentary_time` (Oura, Polar): they are Observations of the `activity`
-category in `min`, without a LOINC code or the IG's category, and Oura's and Polar's sedentary
-time are not to be compared ([why](specs/physical-activity.md#scope)).
+(Oura, Withings) and `sedentary_time` (Oura): they are Observations of the `activity`
+category in `min`, without a LOINC code or the IG's category.
 
 ### Glucose from a CGM
 

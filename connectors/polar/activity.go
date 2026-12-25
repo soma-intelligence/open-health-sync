@@ -10,8 +10,9 @@ import (
 )
 
 // mapActivity turns one daily activity summary into step_count,
-// active_energy_burned, total_energy_burned, distance_walking_running and
-// sedentary_time samples.
+// active_energy_burned, total_energy_burned and distance_walking_running
+// samples. The inactive time stays in the metadata: Polar does not say whether
+// it holds sleep, so it is not stored as sedentary_time.
 //
 // AccessLink gives the day's start as a local wall clock time without an
 // offset; its date is the user's local day. The samples span that date from
@@ -40,7 +41,6 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 	setIf(md, "total_calories", a.Calories)
 	setIf(md, "daily_activity", a.DailyActivity)
 	setIf(md, "inactivity_alert_count", a.InactivityAlertCount)
-	var inactiveS *float64
 	for k, v := range map[string]string{"active_duration": a.ActiveDuration, "inactive_duration": a.InactiveDuration} {
 		if v == "" {
 			continue
@@ -49,12 +49,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 		if err != nil {
 			return nil, fmt.Errorf("polar: activity: %w", err)
 		}
-		secs := int(d.Round(time.Second) / time.Second)
-		md[k+"_s"] = secs
-		if k == "inactive_duration" {
-			f := float64(secs)
-			inactiveS = &f
-		}
+		md[k+"_s"] = int(d.Round(time.Second) / time.Second)
 	}
 
 	var samples []model.QuantitySample
@@ -66,7 +61,6 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 		{quantityType: model.QTActiveEnergyBurned, unit: "kcal", v: a.ActiveCalories},
 		{quantityType: model.QTDistanceWalkingRunning, unit: "m", v: a.DistanceFromSteps},
 		{quantityType: model.QTTotalEnergyBurned, unit: "kcal", v: a.Calories},
-		{quantityType: model.QTSedentaryTime, unit: "s", v: inactiveS},
 	} {
 		if m.v == nil {
 			continue

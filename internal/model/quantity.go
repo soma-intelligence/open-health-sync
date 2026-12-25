@@ -75,11 +75,10 @@ const (
 	QTVigorousActivityTime = "vigorous_activity_time"
 	// light_activity_time and sedentary_time are the minutes a provider
 	// classed as light activity or as time without movement (Oura, Withings
-	// light; Oura, Polar sedentary). They are the provider's own classes;
+	// light; Oura sedentary). They are the provider's own classes;
 	// sedentary_time is time without movement, not time in a chair. Oura's
 	// leaves out sleep, rest and time without the ring. Polar does not say
-	// whether its inactivity holds sleep or time without the device, so the
-	// two are not to be compared.
+	// whether its inactivity holds them, so it stays in the metadata.
 	QTLightActivityTime = "light_activity_time"
 	QTSedentaryTime     = "sedentary_time"
 

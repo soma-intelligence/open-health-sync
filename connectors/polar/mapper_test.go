@@ -291,7 +291,7 @@ func TestMapActivity(t *testing.T) {
 		assert.Equal(t, 2500.0, q.Metadata["total_calories"])
 		assert.Equal(t, 11400, q.Metadata["active_duration_s"])
 	}
-	require.Len(t, byType, 5)
+	require.Len(t, byType, 4)
 	assert.Equal(t, 10000.0, byType[model.QTStepCount].Value)
 	assert.Equal(t, "count", byType[model.QTStepCount].Unit)
 	assert.Equal(t, 700.0, byType[model.QTActiveEnergyBurned].Value)
@@ -375,7 +375,8 @@ func TestMap_MalformedIsError(t *testing.T) {
 	}
 }
 
-func TestMapActivity_TotalEnergyAndQuietTime(t *testing.T) {
+// The inactive time stays in the metadata: Polar does not say whether it holds sleep.
+func TestMapActivity_TotalEnergyAndInactiveTime(t *testing.T) {
 	res, err := mapLine(t, DataTypeActivity,
 		`{"start_time":"2026-03-04T00:00:00","steps":9000,"calories":2300,"inactive_duration":"PT7H30M"}`)
 	require.NoError(t, err)
@@ -383,6 +384,7 @@ func TestMapActivity_TotalEnergyAndQuietTime(t *testing.T) {
 	got := map[string]float64{}
 	for _, s := range res.QuantitySamples {
 		got[s.QuantityType] = s.Value
+		assert.Equal(t, 27000, s.Metadata["inactive_duration_s"])
 	}
-	assert.Equal(t, map[string]float64{model.QTStepCount: 9000, model.QTTotalEnergyBurned: 2300, model.QTSedentaryTime: 450}, got)
+	assert.Equal(t, map[string]float64{model.QTStepCount: 9000, model.QTTotalEnergyBurned: 2300}, got)
 }

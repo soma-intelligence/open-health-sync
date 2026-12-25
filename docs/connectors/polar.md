@@ -130,7 +130,7 @@ requests.
 | Exercise | workouts: activity type from the Polar sport, start (local time and `start_time_utc_offset`), duration, distance, calories, average and maximum heart rate; training load, running index and the Polar sport names in the metadata |
 | Sleep | sleep sessions (light, deep, REM, interruptions as awake time, sleep score) with phases from the hypnogram, and `heart_rate` samples from the sleep heart rate |
 | Nightly Recharge | quantity samples `hrv_rmssd` (ms) and `respiratory_rate`; ANS charge, average heart rate, beat-to-beat interval and the status codes in the metadata |
-| Daily activity | quantity samples per day: `step_count`, `active_energy_burned`, `distance_walking_running` (distance from steps), `total_energy_burned` (`calories`) and `sedentary_time` (`inactive_duration`, stored in minutes); the daily summary is derived from them |
+| Daily activity | quantity samples per day: `step_count`, `active_energy_burned`, `distance_walking_running` (distance from steps) and `total_energy_burned` (`calories`); `active_duration` and `inactive_duration` in the metadata, in seconds; the daily summary is derived from them |
 | Continuous heart rate | `heart_rate` samples |
 | Physical info | `body_mass`, `height`, `resting_heart_rate`, `vo2_max`; maximum heart rate in the metadata |
 
@@ -151,11 +151,11 @@ Notes on the mapping:
   Unknown stages are dropped.
 - **Sports** (*to confirm*): AccessLink does not publish the full list of sport names. Common ones
   are mapped; an unknown one becomes `other` with its Polar name in the metadata.
-- **Sedentary time** (*to confirm*): [AccessLink](https://www.polar.com/accesslink-api/) documents
-  `inactive_duration` as "the duration of the inactivity" and does not say whether sleep or time
-  without the device is in it. Its example has 18 h 23 min of inactivity beside 3 h 11 min of
-  activity, which would leave little room for a night. Do not compare `sedentary_time` with Oura's,
-  which leaves out both.
+- **Inactive time** is not stored as `sedentary_time`. [AccessLink](https://www.polar.com/accesslink-api/)
+  documents `inactive_duration` as "the duration of the inactivity" and does not say whether sleep or time
+  without the device is in it. Its example has 18 h 23 min of inactivity beside 3 h 11 min of activity,
+  which would leave little room for a night. The figure stays in the metadata of the day's samples, as
+  `inactive_duration_s`.
 
 ## Updates and deletions
 
