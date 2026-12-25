@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault/series"
 )
 
@@ -213,10 +214,21 @@ type list struct {
 	// parentCol, parentID add "AND parentCol = parentID" when parentCol is set.
 	parentCol string
 	parentID  int64
+	// typeWhere replaces "typeCol = q.Type" when set: the condition a filter on the type name adds, binding
+	// parameters through arg.
+	typeWhere func(arg func(any) string, name string) string
 	// where adds conditions over the row (alias r), binding parameters
 	// through arg, for a read of q. Set, it is the merged view's, and an
 	// open-ended read goes through windows (see windowed).
 	where func(arg func(any) string, q normalized) []string
+}
+
+// typeCondition is the condition of a filter on the type name.
+func (l list) typeCondition(arg func(any) string, name string) string {
+	if l.typeWhere != nil {
+		return l.typeWhere(arg, name)
+	}
+	return l.typeCol + " = " + arg(name)
 }
 
 func run[T any](ctx context.Context, db Querier, tenantID, userID uuid.UUID, l list, q normalized,
@@ -233,8 +245,10 @@ func run[T any](ctx context.Context, db Querier, tenantID, userID uuid.UUID, l l
 	sets := func() ([]timed, []any) {
 		where, args := "tenant_id = $1 AND user_id = $2", []any{tenantID, userID}
 		if l.typeCol != "" && q.Type != "" {
-			args = append(args, q.Type)
-			where += " AND " + l.typeCol + " = $3"
+			where += " AND " + l.typeCondition(func(v any) string {
+				args = append(args, v)
+				return "$" + strconv.Itoa(len(args))
+			}, q.Type)
 		}
 		return []timed{{l.table + " WHERE " + where, l.timeCol}}, args
 	}
@@ -349,7 +363,7 @@ func runOnce[T any](ctx context.Context, db Querier, tenantID, userID uuid.UUID,
 		where = append(where, l.parentCol+" = "+arg(l.parentID))
 	}
 	if l.typeCol != "" && q.Type != "" {
-		where = append(where, l.typeCol+" = "+arg(q.Type))
+		where = append(where, l.typeCondition(arg, q.Type))
 	}
 	if l.where != nil {
 		where = append(where, l.where(arg, q)...)
@@ -548,11 +562,23 @@ func CategorySamples(ctx context.Context, db Querier, tenantID, userID uuid.UUID
 		var s CategorySample
 		err := categorySel.Scan(ctx, keys, r, []any{&s.ID, &s.Type, &s.ValueInt, &s.ValueLabel, &s.StartDate, &s.EndDate,
 			&s.SourceName, &s.ExternalID, &s.Metadata, &s.Provider, &s.Source, &s.Device, &s.IngestedAt})
+		s.relabel()
 		utc(&s.StartDate)
 		utc(s.EndDate)
 		utc(&s.IngestedAt)
 		return s, s.StartDate, s.ID, err
 	})
+}
+
+// relabel reads the label of a stand hour from its value: rows stored before the labels were right say
+// the opposite.
+func (s *CategorySample) relabel() {
+	if s.Type != "apple_stand_hour" || s.ValueInt == nil {
+		return
+	}
+	if label := model.StandHourLabel(*s.ValueInt); label != "" {
+		s.ValueLabel = &label
+	}
 }
 
 // categoryCols are the columns of a CategorySample, in the order of its scan.
@@ -686,7 +712,8 @@ func Workouts(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Que
 	if err := userExists(ctx, db, tenantID, userID); err != nil {
 		return Page[Workout]{}, err
 	}
-	l := list{table: "ohs_data.workouts", timeCol: "start_date", typeCol: "activity_type", cols: workoutSel.List("")}
+	l := list{table: "ohs_data.workouts", timeCol: "start_date", typeCol: "activity_type", cols: workoutSel.List(""),
+		typeWhere: workoutTypeWhere}
 	if err := mergeWhere(ctx, db, tenantID, userID, n, &l, workoutFamily); err != nil {
 		return Page[Workout]{}, err
 	}
@@ -695,8 +722,29 @@ func Workouts(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Que
 		var w Workout
 		err := workoutSel.Scan(ctx, keys, r, w.dest())
 		w.utc()
+		w.rename()
 		return w, w.StartDate, w.ID, err
 	})
+}
+
+// rename gives the workout the listed name of its sport.
+func (w *Workout) rename() {
+	w.ActivityType = model.CanonicalActivity(w.Provider, w.ActivityType)
+}
+
+// workoutTypeWhere is the filter on a sport: the rows stored under any of its names. Apple Health stored
+// its transition between two sports as swimming_open_water, so that provider's rows of that name belong to
+// transition and not to the swim.
+func workoutTypeWhere(arg func(any) string, name string) string {
+	n := model.CanonicalActivity("", name)
+	names := arg(model.ActivityAliases(n))
+	switch n {
+	case "transition":
+		return "(activity_type = ANY(" + names + ") OR (activity_type = 'swimming_open_water' AND provider = 'apple_health'))"
+	case "swimming_open_water":
+		return "(activity_type = ANY(" + names + ") AND provider <> 'apple_health')"
+	}
+	return "activity_type = ANY(" + names + ")"
 }
 
 // workoutCols are the columns of a Workout, in the order of its dest.

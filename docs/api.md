@@ -343,6 +343,23 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 `view` is `merged` (the default) or `all`; see
 [the merged view](#several-sources-of-one-metric-the-merged-view).
 
+The `type` of `workouts` is the listed name of a sport: `american_football`, `archery`,
+`australian_football`, `badminton`, `barre`, `baseball`, `basketball`, `bowling`, `boxing`,
+`climbing`, `cooldown`, `core_training`, `cricket`, `cross_country_skiing`, `cross_training`,
+`curling`, `cycling`, `dance`, `disc_sports`, `downhill_skiing`, `elliptical`, `equestrian_sports`,
+`fencing`, `fishing`, `fitness_gaming`, `flexibility`, `functional_strength_training`, `golf`,
+`gymnastics`, `hand_cycling`, `handball`, `high_intensity_interval_training`, `hiking`, `hockey`,
+`hunting`, `jump_rope`, `kickboxing`, `lacrosse`, `martial_arts`, `mind_and_body`, `mixed_cardio`,
+`other`, `paddle_sports`, `pickleball`, `pilates`, `play`, `preparation_and_recovery`,
+`racquetball`, `rowing`, `rugby`, `running`, `sailing`, `skating_sports`, `snow_sports`,
+`snowboarding`, `soccer`, `social_dance`, `softball`, `squash`, `stair_climbing`, `step_training`,
+`surfing_sports`, `swim_bike_run`, `swimming`, `swimming_open_water`, `table_tennis`, `tai_chi`,
+`tennis`, `track_and_field`, `traditional_strength_training`, `transition`, `underwater_diving`,
+`volleyball`, `walking`, `water_fitness`, `water_polo`, `water_sports`, `wheelchair_run_pace`,
+`wheelchair_walk_pace`, `wrestling`, `yoga`. A workout stored under an older name (`rowing_machine`,
+`stairs`, `mixed_metabolic_cardio_training` and the like) is served under the listed one, and a
+filter on either name finds it. A name that is not listed is kept as it comes, lowercased.
+
 `order` is `asc` (the default, oldest first) or `desc` (newest first; records that share a time
 come by id, descending). The cursor follows the order, so keep the same `order` when you pass
 `next_cursor` back. The latest 8 workouts of November:

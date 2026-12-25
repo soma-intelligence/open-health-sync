@@ -1557,7 +1557,7 @@ class OpenHealthSync:
         ``GET /v1/users/{id}/workouts``
 
         Args:
-            type: Canonical activity type (running, cycling...); all when absent.
+            type: Canonical activity type (running, cycling...), or one of its older names; all when absent.
             start: Inclusive lower bound, RFC 3339 or YYYY-MM-DD.
             end: Exclusive upper bound, RFC 3339 or YYYY-MM-DD. Must not be before start.
             view: `merged` (the default): when several sources recorded the same thing (a ring and a

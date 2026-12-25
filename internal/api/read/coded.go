@@ -807,6 +807,7 @@ func fetchRecords(ctx context.Context, db Querier, tenantID, userID uuid.UUID, k
 				return err
 			}
 			w.utc()
+			w.rename()
 			out[obsKey{kind: KindWorkout, id: w.ID}] = ObservationRecord{Kind: KindWorkout, Workout: &w}
 			return nil
 		})

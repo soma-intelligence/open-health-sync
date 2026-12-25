@@ -905,8 +905,8 @@ func (b *builder) sleep() (*model.MapResult, error) {
 }
 
 // exerciseTypes maps Health Connect exercise types (EXERCISE_TYPE_ dropped,
-// lowercased) whose canonical activity has another name. The others are kept
-// as they are: they already read like the canonical vocabulary.
+// lowercased) whose canonical activity has another name. The others go through
+// model.CanonicalActivity, which keeps what it does not list.
 var exerciseTypes = map[string]string{
 	"biking":            "cycling",
 	"biking_stationary": "cycling",
@@ -929,6 +929,7 @@ func (b *builder) exercise() (*model.MapResult, error) {
 	if !ok {
 		activity = kind
 	}
+	activity = model.CanonicalActivity(Slug, activity)
 	md := maps.Clone(b.md)
 	md["exercise_type"] = b.r.ExerciseType
 	if b.r.Title != "" {

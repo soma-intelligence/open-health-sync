@@ -465,7 +465,7 @@ export interface ListSleepPhasesParams {
 
 /** Query and header parameters of {@link OpenHealthSync.listWorkouts}. */
 export interface ListWorkoutsParams {
-  /** Canonical activity type (running, cycling...); all when absent. */
+  /** Canonical activity type (running, cycling...), or one of its older names; all when absent. */
   type?: string;
   /** Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
   start?: string;

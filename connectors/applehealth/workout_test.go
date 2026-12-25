@@ -186,3 +186,19 @@ func TestWorkoutContentHash(t *testing.T) {
 		result2.Workouts[0].ContentHash,
 		"same record must produce same hash")
 }
+
+// HealthKit's 82 and 83 are a triathlon and the time between two sports, 30 and 68 have a listed name.
+func TestWorkoutActivityNames(t *testing.T) {
+	for raw, want := range map[float64]string{
+		30: "mixed_cardio", 68: "stair_climbing", 82: "swim_bike_run", 83: "transition",
+	} {
+		result, err := New().mapRecord(map[string]any{
+			"startDate": "2025-03-01T07:00:00Z", "endDate": "2025-03-01T07:45:00Z",
+			"workoutActivityType": raw, "duration": 2700.0, "sourceName": "Apple Watch",
+			"metadata": map[string]any{},
+		}, "user-123")
+		require.NoError(t, err)
+		require.Len(t, result.Workouts, 1)
+		assert.Equal(t, want, result.Workouts[0].ActivityType, "type %v", raw)
+	}
+}

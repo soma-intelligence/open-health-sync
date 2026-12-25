@@ -39,6 +39,11 @@ release may change the API, the configuration or the database schema.
 - Oura webhook subscriptions are created and renewed by the server. An instance with Oura users and a public https
   address starts receiving Oura notifications after the upgrade; `OHS_OURA_SUBSCRIPTIONS=off` keeps the manual way
   ([oura.md](docs/connectors/oura.md#5-webhooks)).
+- One sport has one name. A workout stored as `rowing_machine`, `stairs` or `mixed_metabolic_cardio_training`
+  is served as `rowing`, `stair_climbing` or `mixed_cardio`, and `/workouts?type=` finds a sport under each
+  of its old names. Apple's transition between two sports was served as `swimming_open_water`: it is
+  `transition`. `apple_stand_hour` carried the opposite label: value 0 is `stood`, 1 is `idle`. Stored
+  records are read the new way at once.
 - Garmin epochs of a ride, a swim and other sports no longer count as walking and running distance. Rows stored
   before stay; [the recipe](docs/connectors/garmin.md#data-produced) removes them.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes

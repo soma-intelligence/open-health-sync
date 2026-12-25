@@ -193,6 +193,14 @@ func TestMapExercise(t *testing.T) {
 	yoga := lines(t)["ex-1"]
 	yoga["exerciseType"] = "yoga"
 	require.Equal(t, "yoga", mapOne(t, yoga).Workouts[0].ActivityType)
+
+	// One sport has one name.
+	for kind, want := range map[string]string{
+		"rowing_machine": "rowing", "stair_climbing_machine": "stair_climbing", "exercise_class": "mixed_cardio",
+	} {
+		yoga["exerciseType"] = kind
+		require.Equal(t, want, mapOne(t, yoga).Workouts[0].ActivityType, kind)
+	}
 }
 
 // Menstrual flow and intermenstrual bleeding land in the canonical category

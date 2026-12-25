@@ -1704,7 +1704,7 @@ paths:
       parameters:
         - name: type
           in: query
-          description: Canonical activity type (running, cycling...); all when absent.
+          description: Canonical activity type (running, cycling...), or one of its older names; all when absent.
           schema: { type: string, examples: [running] }
         - $ref: "#/components/parameters/Start"
         - $ref: "#/components/parameters/End"
@@ -5275,7 +5275,7 @@ paths:
       parameters:
         - name: type
           in: query
-          description: Canonical activity type (running, cycling...); all when absent.
+          description: Canonical activity type (running, cycling...), or one of its older names; all when absent.
           schema: { type: string, examples: [running] }
         - $ref: "#/components/parameters/Start"
         - $ref: "#/components/parameters/End"
