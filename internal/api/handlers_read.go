@@ -194,6 +194,7 @@ func (s *server) sampleStats(w http.ResponseWriter, r *http.Request) {
 		q.Location = loc
 	}
 	// The dates of the range are in the zone of the intervals.
+	r = r.WithContext(read.HoistLookups(r.Context()))
 	loc := q.Location
 	if loc == nil {
 		var err error

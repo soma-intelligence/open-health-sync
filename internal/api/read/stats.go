@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
@@ -140,15 +141,14 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 	if q.Start.IsZero() || q.End.IsZero() {
 		return Stats{}, &QueryError{Msg: "start and end are required"}
 	}
-	if err := userExists(ctx, db, tenantID, userID); err != nil {
-		return Stats{}, err
-	}
 	loc := q.Location
 	if loc == nil {
 		var err error
 		if loc, err = UserLocation(ctx, db, tenantID, userID); err != nil {
 			return Stats{}, err
 		}
+	} else if err := userExists(ctx, db, tenantID, userID); err != nil {
+		return Stats{}, err
 	}
 	start, end := floorInterval(q.Start, q.Interval, loc), ceilInterval(q.End, q.Interval, loc)
 	if !start.Before(end) {
@@ -254,7 +254,7 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 func floorInterval(t time.Time, interval string, loc *time.Location) time.Time {
 	l := t.In(loc)
 	if interval == IntervalDay {
-		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
+		return civil.Start(l.Year(), l.Month(), l.Day(), loc)
 	}
 	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), 0, 0, 0, loc)
 }
@@ -268,7 +268,7 @@ func ceilInterval(t time.Time, interval string, loc *time.Location) time.Time {
 	}
 	if interval == IntervalDay {
 		l := f.In(loc)
-		return time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc)
+		return civil.Start(l.Year(), l.Month(), l.Day()+1, loc)
 	}
 	return f.Add(time.Hour)
 }

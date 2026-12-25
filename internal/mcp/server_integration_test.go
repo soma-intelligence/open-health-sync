@@ -189,6 +189,10 @@ func TestSampleStatsInTheUsersZone(t *testing.T) {
 	asked := stats(map[string]any{"tz": "UTC"})
 	assert.Equal(t, "UTC", asked.TZ)
 	assert.Equal(t, "2026-03-01T00:00:00Z", asked.Start.Format(time.RFC3339))
+	msg, failed := call(t, cs, "get_sample_stats", map[string]any{"user_id": e.userA.String(), "type": "heart_rate", "tz": "America/Santiago", "start": "2026-09-06", "end": "2026-09-07"})
+	require.False(t, failed)
+	require.NoError(t, json.Unmarshal([]byte(msg), &asked))
+	assert.Equal(t, "2026-09-06T01:00:00-03:00", asked.Start.Format(time.RFC3339))
 }
 
 func TestTenantIsolation(t *testing.T) {

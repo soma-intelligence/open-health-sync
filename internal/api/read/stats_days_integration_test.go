@@ -18,6 +18,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
+	"github.com/soma-intelligence/open-health-sync/internal/twin"
 )
 
 const (
@@ -268,7 +269,47 @@ func TestStatsDaysSummaryOnlyBoundaries(t *testing.T) {
 		assert.Equal(t, asJSON(t, home), asJSON(t, alias))
 		// Same winter offsets at both ends, different midnights in summer.
 		assert.Empty(t, query("Etc/GMT+8", start, end).Buckets)
-		assert.Len(t, query("America/Phoenix", "2026-05-04 00:00", "2026-05-05 00:00").Buckets, 1)
+		short := query("America/Phoenix", "2026-05-04 00:00", "2026-05-05 00:00")
+		require.Len(t, short.Buckets, 1)
+		assert.Equal(t, short.Buckets, query("America/Phoenix", start, end).Buckets)
+		write("apple_health", &model.MapResult{QuantitySamples: []model.QuantitySample{
+			appleSample(t, model.QTStepCount, "count", statsWatch, "2026-01-05 23:15", "2026-01-05 23:30", 100),
+		}})
+		mixed := query("America/Phoenix", start, end)
+		require.Len(t, mixed.Buckets, 2)
+		assert.Equal(t, "2026-01-06", mixed.Buckets[0].Start.Format(time.DateOnly))
+		assert.Equal(t, 100.0, mixed.Buckets[0].Sum)
+		assert.Equal(t, short.Buckets[0].Sum, mixed.Buckets[1].Sum)
+		// March 8 ends in sync but starts an hour apart. November 1
+		// starts in sync but ends an hour apart. Neither summary applies.
+		for _, date := range []string{"2026-03-08", "2026-11-01"} {
+			day, err := time.Parse(time.DateOnly, date)
+			require.NoError(t, err)
+			write("oura", &model.MapResult{DailySummaries: []model.DailySummary{{
+				Provider: "oura", ContentHash: date, StepCount: &steps, SummaryDate: day,
+			}}})
+		}
+		assert.Equal(t, mixed.Buckets, query("America/Phoenix", start, end).Buckets)
+	})
+}
+
+// A settings update between parsing the bounds and reading the buckets
+// takes effect on the next request.
+func TestStatsDaysRequestZone(t *testing.T) {
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, _ writeStats) {
+		request := HoistLookups(ctx)
+		loc, err := UserLocation(request, f.pool, f.tenant, user)
+		require.NoError(t, err)
+		_, err = tenant.New(f.pool).SetUserTimezone(ctx, f.tenant, user, "Asia/Tokyo")
+		require.NoError(t, err)
+		start := time.Date(2026, 5, 4, 0, 0, 0, 0, loc)
+		q := StatsQuery{Type: model.QTStepCount, Interval: IntervalDay, Start: start, End: start.AddDate(0, 0, 1)}
+		got, err := SampleStats(request, f.pool, f.tenant, user, q)
+		require.NoError(t, err)
+		assert.Equal(t, statsHome, got.TimeZone)
+		fresh, err := SampleStats(HoistLookups(ctx), f.pool, f.tenant, user, q)
+		require.NoError(t, err)
+		assert.Equal(t, "Asia/Tokyo", fresh.TimeZone)
 	})
 }
 
@@ -353,10 +394,17 @@ func TestStatsDaysWithingsSkippedMidnight(t *testing.T) {
 			require.Len(t, mr.QuantitySamples, 1)
 			s := mr.QuantitySamples[0]
 			assert.Equal(t, "2026-09-06_moderate_activity_time_"+device, s.ExternalID)
-			assert.Equal(t, "2026-09-05T23:00:00-04:00", s.StartDate.Format(time.RFC3339))
-			assert.Equal(t, "2026-09-06T22:59:59-03:00", s.EndDate.Format(time.RFC3339))
+			assert.Equal(t, "2026-09-06T01:00:00-03:00", s.StartDate.Format(time.RFC3339))
+			assert.Equal(t, "2026-09-06T23:59:59-03:00", s.EndDate.Format(time.RFC3339))
+			// The larger total still has the legacy span until restatement.
+			if device == "tracker_b" {
+				mr.QuantitySamples[0].StartDate = s.StartDate.Add(-time.Hour)
+				mr.QuantitySamples[0].EndDate = s.EndDate.Add(-time.Hour)
+			}
 			write(withings.Slug, &mr)
 		}
+		sums, _ := daySumsIn(t, ctx, f, user, model.QTModerateActivityTime, sourceZone, "2026-09-06", "2026-09-06")
+		assert.Equal(t, []float64{45}, sums)
 		for _, c := range []struct {
 			loc  *time.Location
 			want string
@@ -398,6 +446,67 @@ func TestStatsDaysWithingsTwoHourClockChange(t *testing.T) {
 			require.Len(t, got.Buckets, 1)
 			assert.Equal(t, 45.0, got.Buckets[0].Sum, date)
 			assert.EqualValues(t, 1, got.Buckets[0].Count, date)
+		}
+	})
+}
+
+// deviceRecord is a record of a source without a bundle id, whose local day is that of tz.
+func deviceRecord(provider, qt, unit, device, tz string, from, to time.Time, v float64) model.QuantitySample {
+	return model.QuantitySample{Provider: provider, SourceName: provider, DeviceID: device, QuantityType: qt, Unit: unit, Value: v,
+		StartDate: from, EndDate: to, Metadata: map[string]any{"timezone": tz},
+		ContentHash: model.ComputeContentHash(map[string]string{"type": qt, "device": device, "from": from.String(), "to": to.String()})}
+}
+
+// daySumsIn asks for the days of qt from first to last, both included, in the zone called name ("" for none).
+func daySumsIn(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, qt, name, first, last string) ([]float64, Stats) {
+	t.Helper()
+	q := StatsQuery{Type: qt, Interval: IntervalDay}
+	loc := zone(t, statsHome)
+	if name != "" {
+		loc = zone(t, name)
+		q.Location = loc
+	}
+	noon := func(day string) time.Time {
+		at, err := time.ParseInLocation("2006-01-02 15:04", day+" 12:00", loc)
+		require.NoError(t, err)
+		return at
+	}
+	q.Start, q.End = noon(first), noon(last)
+	got, err := SampleStats(ctx, f.pool, f.tenant, user, q)
+	require.NoError(t, err)
+	var sums []float64
+	for _, b := range got.Buckets {
+		sums = append(sums, b.Sum)
+	}
+	return sums, got
+}
+
+// The clocks of Santiago skip the midnight that starts September 6: the day starts at 01:00 and keeps its date.
+func TestStatsDaysWithoutAMidnight(t *testing.T) {
+	const santiago = "America/Santiago"
+	eachStatsUser(t, func(t *testing.T, ctx context.Context, f statsFixture, user uuid.UUID, write writeStats) {
+		_, err := tenant.New(f.pool).SetUserTimezone(ctx, f.tenant, user, santiago)
+		require.NoError(t, err)
+		loc := zone(t, santiago)
+		day := func(d, hour, minute int) time.Time { return time.Date(2026, 9, d, hour, minute, 0, 0, loc) }
+		var recs []model.QuantitySample
+		for _, c := range []struct{ qt, unit string }{{model.QTStepCount, "count"}, {"apple_exercise_time", "min"}} {
+			recs = append(recs, deviceRecord("apple_health", c.qt, c.unit, "", santiago, day(5, 10, 0), day(5, 10, 10), 10),
+				deviceRecord("apple_health", c.qt, c.unit, "", santiago, day(5, 23, 30), day(5, 23, 40), 7),
+				deviceRecord("apple_health", c.qt, c.unit, "", santiago, day(6, 10, 0), day(6, 10, 10), 20))
+		}
+		write("apple_health", &model.MapResult{QuantitySamples: recs})
+		for _, qt := range []string{model.QTStepCount, "apple_exercise_time"} {
+			sums, st := daySumsIn(t, ctx, f, user, qt, santiago, "2026-09-05", "2026-09-06")
+			assert.Equal(t, []float64{17, 20}, sums, qt)
+			assert.Equal(t, "2026-09-06T01:00:00-03:00", st.Buckets[len(st.Buckets)-1].Start.Format(time.RFC3339), qt)
+			before, _ := daySumsIn(t, ctx, f, user, qt, santiago, "2026-09-05", "2026-09-05")
+			assert.Equal(t, []float64{17}, before, "%s: the last hour of the 5th", qt)
+		}
+		frame, err := twinDays(ctx, f.pool, f.tenant, user, TwinQuery{Now: day(7, 9, 0), Location: loc})
+		require.NoError(t, err)
+		for back, want := range map[int]float64{1: 20, 2: 17} {
+			assert.InDelta(t, want, frame.days[twinDaysBack-1-back][twin.ActiveMinutes], 0, "%d days back", back)
 		}
 	})
 }

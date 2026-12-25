@@ -151,6 +151,9 @@ func TestCorrections(t *testing.T) {
 		check(sealed, "sealed")
 	}
 	pass(sealed, v, "sealed-pass")
+	status, err = vault.Status(ctx, pool)
+	require.NoError(t, err)
+	require.True(t, status.Sealed())
 }
 
 // The phone undercounts the morning that the watch saw. Only the phone
@@ -281,4 +284,55 @@ func checkDays(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tn, user u
 			require.True(t, value == b.Sum, "%s: stats differ from daily", label)
 		}
 	}
+}
+
+func TestWithingsConsecutiveDays(t *testing.T) {
+	ctx := t.Context()
+	pool, err := db.Open(ctx, db.TestDB(t))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	raw, err := rawstore.Open("file://" + t.TempDir())
+	require.NoError(t, err)
+	store := tenant.New(pool)
+	tn, _, err := store.CreateTenant(ctx, "activity")
+	require.NoError(t, err)
+	u, err := store.CreateUser(ctx, tn.ID, "tracker")
+	require.NoError(t, err)
+	_, err = store.SetUserTimezone(ctx, tn.ID, u.ID, "America/Santiago")
+	require.NoError(t, err)
+	start := time.Date(2026, 9, 5, 4, 0, 0, 0, time.UTC)
+	file := []synth.Line{
+		{DataType: "activity", Day: start, JSON: []byte(`{"date":"2026-09-05","timezone":"America/Santiago","deviceid":"a","steps":100}`)},
+		{DataType: "activity", Day: start, JSON: []byte(`{"date":"2026-09-06","timezone":"America/Santiago","deviceid":"a","steps":200}`)},
+	}
+	check := func(ctx context.Context) {
+		days, err := read.Daily(ctx, pool, tn.ID, u.ID, read.Query{})
+		require.NoError(t, err)
+		require.Len(t, days.Records, 2)
+		stats, err := read.SampleStats(ctx, pool, tn.ID, u.ID, read.StatsQuery{Type: model.QTStepCount, Interval: read.IntervalDay, Start: start, End: start.Add(47 * time.Hour)})
+		require.NoError(t, err)
+		require.Len(t, stats.Buckets, 2)
+		for i, date := range []string{"2026-09-05", "2026-09-06"} {
+			require.Equal(t, date, days.Records[i].Date)
+			require.NotNil(t, days.Records[i].StepCount)
+			require.True(t, *days.Records[i].StepCount == 100*(i+1))
+			b := stats.Buckets[i]
+			require.True(t, b.Start.Equal(start.Add(time.Duration(i)*24*time.Hour)))
+			require.True(t, b.Count == 1 && b.Sum == float64(*days.Records[i].StepCount))
+		}
+	}
+	for range 2 {
+		processFile(t, pool, raw, tn.ID, u.ID, "withings", file)
+		check(ctx)
+		slices.Reverse(file)
+	}
+	root, err := vault.OpenProvider(ctx, config.Vault{Provider: "local", RootKey: bytes.Repeat([]byte{7}, 32)})
+	require.NoError(t, err)
+	v := vault.New(pool, root, vault.Options{CanOpen: true})
+	_, err = vault.Seal(ctx, v, pool, raw, vault.SealOptions{Rows: etl.Sealer{}})
+	require.NoError(t, err)
+	status, err := vault.Status(ctx, pool)
+	require.NoError(t, err)
+	require.True(t, status.Sealed())
+	check(vault.NewContext(ctx, v))
 }

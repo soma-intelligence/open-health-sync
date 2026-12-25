@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -29,12 +30,13 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 	if loc == nil {
 		loc = time.UTC
 	}
-	date, err := time.ParseInLocation("2006-01-02", a.Date, loc)
+	date, err := time.Parse(time.DateOnly, a.Date)
 	if err != nil {
 		return nil, fmt.Errorf("withings: activity date %q: %w", a.Date, err)
 	}
-	start := date
-	end := date.AddDate(0, 0, 1).Add(-time.Second)
+	y, m, d := date.Date()
+	start := civil.Start(y, m, d, loc)
+	end := civil.Start(y, m, d+1, loc).Add(-time.Second)
 
 	md := func() map[string]any {
 		m := map[string]any{}

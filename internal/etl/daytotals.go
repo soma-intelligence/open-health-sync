@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 )
 
@@ -224,9 +225,9 @@ func (r dayRun) key(day int64) dayKey {
 	return dayKey{provider: r.provider, day: time.Unix(day*86400, 0).UTC()}
 }
 
-// localStart is where the day starts in the run's zone, give or take an hour.
+// localStart is where the day starts in the run's zone.
 func (r dayRun) localStart(day time.Time) time.Time {
-	return time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, r.zone)
+	return civil.Start(day.Year(), day.Month(), day.Day(), r.zone)
 }
 
 func epochDay(day time.Time) int64 { return day.Unix() / 86400 }

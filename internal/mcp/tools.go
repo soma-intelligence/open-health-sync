@@ -16,6 +16,7 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/pgtext"
 	"github.com/soma-intelligence/open-health-sync/internal/tenant"
 	"github.com/soma-intelligence/open-health-sync/internal/timetag"
@@ -268,7 +269,7 @@ func addTools(s *sdk.Server, t *tools) {
 		"of that recording's stored voltage samples (count, first and last offset, lowest and highest voltage); "+
 		"the voltage samples themselves are served by the REST API and FHIR, not here.", t.ecg)
 	add(s, "get_sample_stats", "Count, sum, mean, min and max of one quantity type per hour or day in tz (default: the user's time zone, then UTC). "+
-		"Merged days of steps, active and total energy, walking and running distance and floors use get_daily unless tz changes the day boundaries. "+
+		"Merged days of steps, active and total energy, walking and running distance and floors use get_daily when both boundaries of that day match the user's zone. "+
 		"Daily totals come from merged records when tz changes the day boundaries or for other types that add up, such as activity minutes. "+
 		"Other intervals use the best ranked source. view all gives one series per provider and source. Prefer it to get_samples for trends over weeks or months.", t.sampleStats)
 	add(s, "get_coverage", "What has been synced: for each provider and local day, the size of the largest upload or pull, per metric, and the processing jobs and provider pulls still pending. Without start, the last 30 days.", t.coverage)
@@ -538,6 +539,7 @@ func (t *tools) sampleStats(ctx context.Context, a statsArgs) (any, error) {
 		}
 	}
 	// The dates of the range are in the zone of the intervals.
+	ctx = read.HoistLookups(ctx)
 	loc := q.Location
 	if loc == nil {
 		if loc, err = read.UserLocation(ctx, t.d.DB, t.p.TenantID, id); err != nil {
@@ -551,7 +553,7 @@ func (t *tools) sampleStats(ctx context.Context, a statsArgs) (any, error) {
 		if f.v == "" {
 			continue
 		}
-		if day, err := time.ParseInLocation(time.DateOnly, f.v, loc); err == nil {
+		if day, err := civil.Parse(f.v, loc); err == nil {
 			*f.dst = day
 		} else if *f.dst, err = parseTime(f.name, f.v); err != nil {
 			return nil, err

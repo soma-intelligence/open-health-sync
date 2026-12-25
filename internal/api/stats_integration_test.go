@@ -161,6 +161,8 @@ func TestSampleStatsInTheUsersZone(t *testing.T) {
 	asked := e.stats(path + "&tz=UTC")
 	assert.Equal(t, "UTC", asked.TZ)
 	assert.Empty(t, asked.Buckets)
+	gap := e.stats("/v1/users/" + u.String() + "/samples/stats?type=heart_rate&start=2026-09-06&end=2026-09-07&tz=America/Santiago")
+	assert.Equal(t, "2026-09-06T01:00:00-03:00", gap.Start.Format(time.RFC3339))
 }
 
 func TestSampleStatsHourlyFigures(t *testing.T) {

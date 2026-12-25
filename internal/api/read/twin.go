@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/twin"
@@ -81,8 +82,8 @@ func PlanTwinMeal(carbs float64, minutes int) (*TwinPlannedMeal, error) {
 // pages are read under.
 func (q *TwinQuery) begin(ctx context.Context, db Querier, tenantID, userID uuid.UUID) (context.Context, error) {
 	ctx = HoistLookups(ctx)
-	if err := userExists(ctx, db, tenantID, userID); err != nil || q.Location != nil {
-		return ctx, err
+	if q.Location != nil {
+		return ctx, userExists(ctx, db, tenantID, userID)
 	}
 	loc, err := UserLocation(ctx, db, tenantID, userID)
 	q.Location = loc
@@ -441,7 +442,7 @@ type twinFrame struct {
 
 // localDay is the midnight in loc that starts a day of the frame.
 func (f *twinFrame) localDay(i int, loc *time.Location) time.Time {
-	return time.Date(f.today.Year(), f.today.Month(), f.today.Day()+1-twinDaysBack+i, 0, 0, 0, 0, loc)
+	return civil.Start(f.today.Year(), f.today.Month(), f.today.Day()+1-twinDaysBack+i, loc)
 }
 
 func noHours() []twin.Hours {
@@ -755,7 +756,7 @@ func (n *twinNights) add(day int, s *SleepSession, loc *time.Location) {
 	if d.main == nil || *s.TotalSleepSeconds > *d.main.TotalSleepSeconds {
 		d.main = s
 		end := s.BedtimeEnd.In(loc)
-		midnight := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, loc)
+		midnight := civil.Start(end.Year(), end.Month(), end.Day(), loc)
 		d.midpoint = (s.BedtimeStart.Sub(midnight) + s.BedtimeEnd.Sub(midnight)).Hours() / 2
 	}
 }

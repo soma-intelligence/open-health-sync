@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
@@ -52,6 +53,9 @@ func (s scope) anchored(q model.QuantitySample) model.QuantitySample {
 // moment they change, so the date stays.
 func sameClock(t time.Time, loc *time.Location) time.Time {
 	t = t.UTC()
+	if t.Equal(t.Truncate(24 * time.Hour)) {
+		return civil.Start(t.Year(), t.Month(), t.Day(), loc).UTC()
+	}
 	at := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
 	_, offset := at.Zone()
 	shown := at.Add(time.Duration(offset) * time.Second)

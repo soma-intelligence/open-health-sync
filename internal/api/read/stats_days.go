@@ -7,13 +7,15 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
+
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/withingsday"
 )
 
 // The merged days of the types that add up.
@@ -102,25 +104,30 @@ func dayStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Sta
 	if err != nil {
 		return Stats{}, err
 	}
-	own := false
 	figure := dailyFigure(q.Type)
-	if figure >= 0 {
-		home := loc
-		if q.Location != nil {
-			if home, err = UserLocation(ctx, db, tenantID, userID); err != nil {
-				return Stats{}, err
-			}
+	home := loc
+	if figure >= 0 && q.Location != nil {
+		home, err = UserLocation(ctx, db, tenantID, userID)
+		if err != nil {
+			return Stats{}, err
 		}
-		own = sameStatsDays(start, end, home, loc)
 	}
-	s := Stats{Type: q.Type, Interval: q.Interval, TimeZone: loc.String(), View: ViewMerged, Start: start, End: end}
-	if own {
-		s.Buckets, err = summaryDays(ctx, db, tenantID, userID, q, figure, start, end, loc, p)
-	} else {
-		s.Buckets, err = mergedDays(ctx, db, tenantID, userID, q, start, end, loc, p)
-	}
-	if err != nil {
-		return Stats{}, err
+	s := Stats{Type: q.Type, Interval: q.Interval, TimeZone: loc.String(), View: ViewMerged, Start: start, End: end, Buckets: []StatsBucket{}}
+	// Read consecutive days with the same source together. A winter offset
+	// difference cannot change how a summer day is read.
+	for start.Before(end) {
+		until, summary := statsRun(start, end, loc, home, figure >= 0)
+		var buckets []StatsBucket
+		if summary {
+			buckets, err = summaryDays(ctx, db, tenantID, userID, q, figure, start, until, loc, p)
+		} else {
+			buckets, err = mergedDays(ctx, db, tenantID, userID, q, start, until, loc, p)
+		}
+		if err != nil {
+			return Stats{}, err
+		}
+		s.Buckets = append(s.Buckets, buckets...)
+		start = until
 	}
 	if len(s.Buckets) > MaxStatsRows {
 		s.Buckets, s.Truncated = s.Buckets[:MaxStatsRows], true
@@ -131,24 +138,31 @@ func dayStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Sta
 	return s, nil
 }
 
-// sameStatsDays compares every boundary, including the exclusive end. Two zones
-// can agree at both ends of a range but have different summer time rules.
-func sameStatsDays(start, end time.Time, home, loc *time.Location) bool {
-	if home == loc {
-		return true
+// statsRun returns the exclusive end of a run. A daily figure applies
+// only if both boundaries of this particular date match the user's.
+func statsRun(start, end time.Time, loc, home *time.Location, hasFigure bool) (time.Time, bool) {
+	if !hasFigure || loc == home {
+		return end, hasFigure
 	}
-	// Walk calendar dates in UTC so a missing local midnight cannot stall the loop.
-	y, m, d := start.Add(12 * time.Hour).In(loc).Date()
-	for date := time.Date(y, m, d, 0, 0, 0, 0, time.UTC); ; date = date.AddDate(0, 0, 1) {
-		y, m, d := date.Date()
-		boundary := time.Date(y, m, d, 0, 0, 0, 0, loc)
-		if !boundary.Equal(time.Date(y, m, d, 0, 0, 0, 0, home)) {
-			return false
+	y, m, d := start.In(loc).Date()
+	match := start.Equal(civil.Start(y, m, d, home))
+	var summary bool
+	for at := start; at.Before(end); {
+		d++
+		next := civil.Start(y, m, d, loc)
+		nextMatch := next.Equal(civil.Start(y, m, d, home))
+		if next.After(at) {
+			own := match && nextMatch
+			if at.Equal(start) {
+				summary = own
+			} else if own != summary {
+				return at, summary
+			}
+			at = next
 		}
-		if !boundary.Before(end) {
-			return true
-		}
+		match = nextMatch
 	}
+	return end, summary
 }
 
 // summaryDays reads one figure (a position in dailyFields) of the merged daily summaries.
@@ -172,7 +186,7 @@ func summaryDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 			continue
 		}
 		row := &rows[owner]
-		b := StatsBucket{Start: time.Date(row.day.Year(), row.day.Month(), row.day.Day(), 0, 0, 0, 0, loc), Provider: row.slug, Count: 1}
+		b := StatsBucket{Start: civil.Start(row.day.Year(), row.day.Month(), row.day.Day(), loc), Provider: row.slug, Count: 1}
 		switch v := row.d.figures()[figure].(type) {
 		case **float64:
 			b.Sum = **v
@@ -205,7 +219,15 @@ func summaryDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 // has one names the day. Records of another unit than its own are left out: they are never added.
 func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q StatsQuery,
 	start, end time.Time, loc *time.Location, p fusion.Policy) ([]StatsBucket, error) {
-	n, err := Query{Type: q.Type, Start: start, End: end, Limit: MaxLimit}.normalize(true)
+	// Before restatement a Withings total may start just before the gap.
+	from := start
+	if withingsday.Activity(q.Type) && start.In(loc).Hour() != 0 {
+		y, m, d := start.In(loc).Date()
+		if old := time.Date(y, m, d, 0, 0, 0, 0, loc); old.Before(start) {
+			from = old
+		}
+	}
+	n, err := Query{Type: q.Type, Start: from, End: end, Limit: MaxLimit}.normalize(true)
 	if err != nil {
 		return nil, err
 	}
@@ -245,29 +267,25 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 	s := newSweep(p, n, func(samples []Sample) error {
 		for i := range samples {
 			r := &samples[i]
-			y, m, d := r.StartDate.In(loc).Date()
-			one := StatsBucket{Start: time.Date(y, m, d, 0, 0, 0, 0, loc), Provider: r.Provider, Unit: r.Unit, Count: 1, Sum: r.Value, Min: r.Value, Max: r.Value,
+			at, next, total := withingsSpan(r, zones)
+			if !total {
+				at = r.StartDate
+			}
+			if at.Before(start) || !at.Before(end) {
+				continue
+			}
+			y, m, d := at.In(loc).Date()
+			one := StatsBucket{Start: civil.Start(y, m, d, loc), Provider: r.Provider, Unit: r.Unit, Count: 1, Sum: r.Value, Min: r.Value, Max: r.Value,
 				Source: firstText(r.SourceBundleID, r.SourceName, r.Device), slug: firstText(r.Source, &r.Provider)}
 			if !model.Worn(one.slug, deviceTypeOf(r.Metadata), firstText(r.ProductType), firstText(r.DeviceModel), firstText(r.SourceName)) {
 				one.worn = 1
 			}
 			one.key = one.Provider + "|" + one.Source
-			next, ok := withingsDayEnd(r, zones)
-			if !ok {
+			if !total || deref(r.Device) == "" {
 				add(&one)
 				continue
 			}
-			// A skipped midnight can parse as the previous evening. In a
-			// zone with that gap, label the bucket by the first instant of
-			// the provider date. Other zones keep the recorded start.
-			if id := deref(r.ExternalID); id != "" && r.StartDate.In(loc).Hour() != 0 {
-				_, change := r.StartDate.In(loc).ZoneBounds()
-				if !change.IsZero() && change.Before(next) && strings.HasPrefix(id, change.Format(time.DateOnly)+"_") &&
-					floorInterval(change, IntervalDay, loc).Equal(r.StartDate) {
-					one.Start = change
-				}
-			}
-			key := totalKey{r.StartDate.UnixMicro(), next.UnixMicro(), one.slug, one.Source, firstText(one.Unit)}
+			key := totalKey{at.UnixMicro(), next.UnixMicro(), one.slug, one.Source, firstText(one.Unit)}
 			if totals[key] == nil {
 				keys = append(keys, key)
 				totals[key] = map[string]*StatsBucket{}
@@ -320,21 +338,14 @@ func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q S
 	return out, nil
 }
 
-// withingsDayEnd recognizes the day totals of connectors/withings/activity.go.
-// Use the record's zone (UTC if absent), never the requested bucket zone.
-func withingsDayEnd(r *Sample, zones map[string]*time.Location) (time.Time, bool) {
-	if r.Provider != "withings" || deref(r.Device) == "" || r.EndDate == nil {
-		return time.Time{}, false
-	}
-	switch r.Type {
-	case model.QTStepCount, model.QTDistanceWalkingRunning, model.QTActiveEnergyBurned, model.QTTotalEnergyBurned,
-		model.QTLightActivityTime, model.QTModerateActivityTime, model.QTVigorousActivityTime:
-	default:
-		return time.Time{}, false
+// withingsSpan checks the provider day independently of the requested zone.
+func withingsSpan(r *Sample, zones map[string]*time.Location) (time.Time, time.Time, bool) {
+	if r.Provider != "withings" || r.EndDate == nil || !withingsday.Activity(r.Type) {
+		return time.Time{}, time.Time{}, false
 	}
 	var md struct{ Timezone string }
 	if len(r.Metadata) > 0 && json.Unmarshal(r.Metadata, &md) != nil {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
 	}
 	loc, ok := zones[md.Timezone]
 	if !ok && md.Timezone != "Local" {
@@ -342,26 +353,13 @@ func withingsDayEnd(r *Sample, zones map[string]*time.Location) (time.Time, bool
 		zones[md.Timezone] = loc
 	}
 	if loc == nil {
-		return time.Time{}, false
+		return time.Time{}, time.Time{}, false
+	}
+	if id := deref(r.ExternalID); id != "" {
+		return withingsday.Span(id, r.Type, deref(r.Device), r.StartDate, *r.EndDate, loc)
 	}
 	start := r.StartDate.In(loc)
-	if id := deref(r.ExternalID); id != "" {
-		// The connector builds the ID from the original date, not the
-		// local date of the instant returned by ParseInLocation.
-		date, found := strings.CutSuffix(id, "_"+r.Type+"_"+*r.Device)
-		if !found {
-			return time.Time{}, false
-		}
-		expected, err := time.ParseInLocation(time.DateOnly, date, loc)
-		if err != nil || !expected.Equal(start) {
-			return time.Time{}, false
-		}
-		next := expected.AddDate(0, 0, 1)
-		return next, r.EndDate.Equal(next.Add(-time.Second))
-	}
-	if !start.Equal(floorInterval(start, IntervalDay, loc)) {
-		return time.Time{}, false
-	}
-	next := start.AddDate(0, 0, 1)
-	return next, r.EndDate.Equal(next) || r.EndDate.Equal(next.Add(-time.Second))
+	y, m, d := start.Date()
+	next := civil.Start(y, m, d+1, loc)
+	return start, next, start.Equal(civil.Start(y, m, d, loc)) && (r.EndDate.Equal(next) || r.EndDate.Equal(next.Add(-time.Second)))
 }

@@ -26,6 +26,7 @@ func TestWithingsDayEndChecksOriginalDateAndSpan(t *testing.T) {
 		want       bool
 	}{
 		{id, start, end, true},
+		{id, start.Add(time.Hour), end.Add(time.Hour), true},
 		{id + "_other", start, end, false},
 		{"2026-09-05_moderate_activity_time_tracker_a", start, end, false},
 		{"2026-09-06_light_activity_time_tracker_a", start, end, false},
@@ -35,7 +36,7 @@ func TestWithingsDayEndChecksOriginalDateAndSpan(t *testing.T) {
 	} {
 		s := Sample{Provenance: Provenance{Provider: "withings", Device: &device}, Type: model.QTModerateActivityTime,
 			StartDate: c.start, EndDate: &c.end, ExternalID: &c.id, Metadata: []byte(`{"timezone":"America/Santiago"}`)}
-		_, ok := withingsDayEnd(&s, zones)
+		_, _, ok := withingsSpan(&s, zones)
 		assert.Equal(t, c.want, ok, "%s %s %s", c.id, c.start, c.end)
 	}
 }
