@@ -42,7 +42,7 @@ func (s scope) anchored(q model.QuantitySample) model.QuantitySample {
 	}
 	q.StartDate = sameClock(q.StartDate, s.zone)
 	if !q.EndDate.IsZero() {
-		q.EndDate = sameClock(q.EndDate, s.zone)
+		q.EndDate = sameClockEnd(q.EndDate, s.zone)
 	}
 	return q
 }
@@ -64,6 +64,17 @@ func sameClock(t time.Time, loc *time.Location) time.Time {
 	return at.UTC()
 }
 
+// sameClockEnd is sameClock for the end of a day. A day counted to one second
+// before midnight ends one second before the next day starts: when the clocks go
+// back at midnight, that second comes twice and the day ends at the later one.
+func sameClockEnd(t time.Time, loc *time.Location) time.Time {
+	next := t.UTC().Add(time.Second)
+	if next.Equal(next.Truncate(24 * time.Hour)) {
+		return sameClock(next, loc).Add(-time.Second)
+	}
+	return sameClock(t, loc)
+}
+
 // anchorDates moves the samples of acc that are dates without a zone to their
 // date in the user's zone. It replaces acc.QuantitySamples and leaves the
 // slice it was given as it was: a second attempt at the write starts from what
@@ -83,21 +94,21 @@ func hasDates(samples []model.QuantitySample) bool {
 	return slices.ContainsFunc(samples, func(s model.QuantitySample) bool { return s.DateOnly })
 }
 
-// anchoredFind finds the stored copies of dates ($3 to $6: position, content
-// hash, quantity type and start) under another start. The date is in the hash,
-// so a copy within anchorReach ($7) is the same day of the same source. $8 and
-// $9 bound every start of the statement, so chunks outside them are excluded
-// when it is planned. OFFSET 0 keeps one index range per date, as in
-// hourSamples. It is a SELECT for the reason quantitySupersedeFind is one.
+// anchoredFind finds the stored copies of dates ($3 to $7: position, provider,
+// content hash, quantity type and start), whatever their start. The date is in
+// the hash, so a copy within anchorReach ($8) is the same day of the same
+// source. $9 and $10 bound every start of the statement, so chunks outside
+// them are excluded when it is planned. OFFSET 0 keeps one index range per
+// date, as in hourSamples. It is a SELECT for the reason quantitySupersedeFind is one.
 const anchoredFind = `SELECT n.i, q.*
-	FROM unnest($3::int[], $4::text[], $5::text[], $6::timestamptz[]) AS n(i, hash, quantity_type, start_date)
+	FROM unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::timestamptz[]) AS n(i, provider, hash, quantity_type, start_date)
 	CROSS JOIN LATERAL (
-		SELECT q.id, q.start_date, q.provider, q.tz, q.captured_at, q.content_hash FROM ohs_data.quantity_samples q
+		SELECT q.id, q.start_date, q.provider, q.tz, q.captured_at, q.content_hash AS hash FROM ohs_data.quantity_samples q
 		WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = n.quantity_type
-		  AND q.start_date BETWEEN n.start_date - $7::interval AND n.start_date + $7::interval
-		  AND q.start_date BETWEEN $8 AND $9
+		  AND q.start_date BETWEEN n.start_date - $8::interval AND n.start_date + $8::interval
+		  AND q.start_date BETWEEN $9 AND $10
 		OFFSET 0) q
-	WHERE q.content_hash = n.hash AND q.start_date <> n.start_date`
+	WHERE q.hash = n.hash AND q.provider = n.provider`
 
 // anchoredCopy is one stored copy anchoredFind found.
 type anchoredCopy struct {
@@ -110,26 +121,30 @@ type anchoredCopy struct {
 	Hash     string
 }
 
-// anchoredCopies returns the stored copies of the dates among samples under
-// another start than theirs. The samples carry stored hashes, or plain ones to
-// find rows still stored clear.
+// anchoredCopies returns the stored copies of the dates among samples that are
+// not where the sample goes: under another start, or under the same start but
+// on another day, because the zone stored with the copy is another one (the
+// same instant is the evening of the 9th in Los Angeles and the 10th in
+// London). The samples carry stored hashes, or plain ones to find rows still
+// stored clear.
 func anchoredCopies(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) ([]anchoredCopy, error) {
 	var idx []int32
-	var hashes, types []string
+	var providers, hashes, types []string
 	var starts []time.Time
 	var wd window
 	for i, s := range samples {
 		if !s.DateOnly || s.ContentHash == "" {
 			continue
 		}
-		idx, hashes = append(idx, int32(i)), append(hashes, s.ContentHash)
+		idx, providers = append(idx, int32(i)), append(providers, sc.providerOr(s.Provider))
+		hashes = append(hashes, s.ContentHash)
 		types, starts = append(types, s.QuantityType), append(starts, s.StartDate)
 		wd.extend(s.StartDate)
 	}
 	if len(idx) == 0 {
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, anchoredFind, sc.tenant, sc.user, idx, hashes, types, starts,
+	rows, err := tx.Query(ctx, anchoredFind, sc.tenant, sc.user, idx, providers, hashes, types, starts,
 		anchorReach, wd.lo.Add(-anchorReach), wd.hi.Add(anchorReach))
 	if err != nil {
 		return nil, fmt.Errorf("look up moved dates: %w", err)
@@ -138,6 +153,11 @@ func anchoredCopies(ctx context.Context, tx TxLike, sc scope, samples []model.Qu
 	if err != nil {
 		return nil, fmt.Errorf("look up moved dates: %w", err)
 	}
+	found = slices.DeleteFunc(found, func(f anchoredCopy) bool {
+		s := samples[f.I]
+		day := dateOnly(s.StartDate.In(sc.location(s.Metadata)))
+		return f.Start.Equal(s.StartDate) && localDate(f.Start, zoneMetadata(f.Zone)).Equal(day)
+	})
 	if len(found) > 0 {
 		// Each copy is reached through its own start, but the copies of a
 		// long history can sit in many compressed batches.
@@ -148,8 +168,31 @@ func anchoredCopies(ctx context.Context, tx TxLike, sc scope, samples []model.Qu
 	return found, nil
 }
 
+// zoneMetadata is the metadata that names the zone in a stored row's tz column.
+func zoneMetadata(tz *string) map[string]any {
+	if tz == nil {
+		return nil
+	}
+	return map[string]any{MetadataTimezone: *tz}
+}
+
+// removed notes that a stored sample is gone: its hour is computed again, and
+// for an additive type so is the local day it was filed under, in the zone
+// stored with it.
+func (s scope) removed(provider, quantityType string, start time.Time, tz *string) {
+	s.hours.add(quantityType, start)
+	if s.stale == nil || !isAdditive(quantityType) {
+		return
+	}
+	md := zoneMetadata(tz)
+	k := dayKey{provider: provider, day: localDate(start, md)}
+	if _, ok := s.stale[k]; !ok {
+		s.stale[k] = sampleLocation(md)
+	}
+}
+
 // convertAnchoredLegacy converts the clear rows that hold a date of samples
-// (plain hashes) under another start, so supersedeAnchored finds them by their
+// (plain hashes) in another place, so supersedeAnchored finds them by their
 // keyed hash. Without keys it does nothing.
 func convertAnchoredLegacy(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) error {
 	if sc.uv == nil {
@@ -170,11 +213,10 @@ func convertAnchoredLegacy(ctx context.Context, tx TxLike, sc scope, samples []m
 }
 
 // supersedeAnchored settles, before the upsert, the dates among samples whose
-// stored copy has another start. A copy from an object captured later keeps
-// its place and the sample is dropped; any other copy is deleted, its hour
-// goes to sc.hours and, for an additive type, its local day to sc.stale. It
-// returns the samples left to write and how many it dropped. The caller holds
-// the user's lock on the table.
+// stored copy is in another place. A copy from an object captured later keeps
+// its place and the sample is dropped; any other copy is deleted
+// (scope.removed). It returns the samples left to write and how many it
+// dropped. The caller holds the user's lock on the table.
 func supersedeAnchored(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) ([]model.QuantitySample, int, error) {
 	found, err := anchoredCopies(ctx, tx, sc, samples)
 	if err != nil || len(found) == 0 {
@@ -190,21 +232,12 @@ func supersedeAnchored(ctx context.Context, tx TxLike, sc scope, samples []model
 		if drop[int(f.I)] {
 			continue
 		}
-		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, f.Start, f.ID); err != nil {
+		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, f.Start, f.ID, f.Provider); err != nil {
 			return nil, 0, fmt.Errorf("replace moved date: %w", err)
 		}
-		qt := samples[f.I].QuantityType
-		sc.hours.add(qt, f.Start)
-		if sc.stale != nil && isAdditive(qt) {
-			// The day it was filed under, in the zone stored with it.
-			md := map[string]any{}
-			if f.Zone != nil {
-				md[MetadataTimezone] = *f.Zone
-			}
-			k := dayKey{provider: f.Provider, day: localDate(f.Start, md)}
-			if _, ok := sc.stale[k]; !ok {
-				sc.stale[k] = sampleLocation(md)
-			}
+		sc.removed(f.Provider, samples[f.I].QuantityType, f.Start, f.Zone)
+		if sc.refiled != nil {
+			sc.refiled[f.Hash] = true
 		}
 	}
 	return dropPositions(samples, drop), len(drop), nil

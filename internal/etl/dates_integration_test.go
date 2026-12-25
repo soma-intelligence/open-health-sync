@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/connectors/polar"
+	"github.com/soma-intelligence/open-health-sync/connectors/ultrahuman"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/queue"
@@ -278,4 +280,160 @@ func TestDateWithoutZoneMovesCompressedDays(t *testing.T) {
 	require.NoError(t, e.pool.QueryRow(context.Background(), `SELECT count(*) FROM ohs_data.quantity_samples
 		WHERE user_id = $1 AND provider = 'polar' AND start_date AT TIME ZONE 'Asia/Tokyo' = (start_date AT TIME ZONE 'Asia/Tokyo')::date`, e.user).Scan(&moved))
 	assert.Equal(t, 5, moved)
+}
+
+// The old writer filed a date at midnight UTC under the day before. When the
+// zone is then at UTC, or cleared, both copies start at the same instant: the
+// day still moves to its date, and a second run changes nothing. In every case
+// the new start is within the day before as Los Angeles counts it, which must
+// not keep the total.
+func TestDateWithoutZoneSameStartOtherDay(t *testing.T) {
+	for name, tc := range map[string]struct{ zone, start string }{
+		"winter in London": {"Europe/London", "2026-01-10T00:00:00Z"},
+		"cleared":          {"", "2026-01-10T00:00:00Z"},
+		"moved to Tokyo":   {"Asia/Tokyo", "2026-01-09T15:00:00Z"},
+	} {
+		zone := tc.zone
+		t.Run(name, func(t *testing.T) {
+			eachMode(t, func(t *testing.T, e *env) {
+				e.register("polar", dayMap)
+				e.setZone("America/Los_Angeles")
+				e.run(e.upload(e.tenant, e.user, "polar", "activity", line(map[string]any{"date": "2026-01-10", "value": 9000.0, "instant": true})))
+				require.Equal(t, []daySteps{{"2026-01-09", 9000}}, e.dailySteps("polar"))
+				e.setZone(zone)
+				job := e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-01-10", 9000))
+				e.run(job)
+				assert.Equal(t, map[float64]string{9000: zone}, e.sampleZones())
+				assert.Equal(t, []string{tc.start + " 9000"}, e.starts())
+				assert.Equal(t, []daySteps{{"2026-01-10", 9000}}, e.dailySteps("polar"))
+				before := e.rowVersions(tQuantity)
+				e.run(job)
+				assert.Equal(t, before, e.rowVersions(tQuantity))
+			})
+		})
+	}
+}
+
+// The same hash under another provider is another record.
+func TestDateWithoutZoneKeepsOtherProviders(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		e.register("polar", dayMap)
+		e.register("suunto", dayMap)
+		e.run(e.upload(e.tenant, e.user, "suunto", "activity", dayLine("2026-05-10", 7000)))
+		e.setZone("America/Los_Angeles")
+		e.run(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9000)))
+		assert.Equal(t, []string{"2026-05-10T00:00:00Z 7000", "2026-05-10T07:00:00Z 9000"}, e.starts())
+	})
+}
+
+// A day that comes once with its offset and once without is one record,
+// whichever comes first, and a file older than the stored copy changes nothing.
+func TestDateWithAndWithoutOffsetIsStoredOnce(t *testing.T) {
+	uh := func(v float64, offset bool) string {
+		o := map[string]any{"total": v, "values": []any{}}
+		if offset {
+			o["day_start_timestamp"] = time.Date(2026, 5, 10, 7, 0, 0, 0, time.UTC).Unix()
+		}
+		return line(map[string]any{"date": "2026-05-10", "body": map[string]any{"data": map[string]any{
+			"metric_data": []any{map[string]any{"type": "steps", "object": o}}}}})
+	}
+	pl := func(v float64, offset bool) string {
+		at := "2026-05-10T00:00:00"
+		if offset {
+			at += "-07:00"
+		}
+		return line(map[string]any{"start_time": at, "steps": v})
+	}
+	for _, p := range []struct {
+		slug, dataType string
+		conn           connector.Connector
+		line           func(float64, bool) string
+	}{
+		{ultrahuman.Slug, ultrahuman.DataTypeMetrics, ultrahuman.New(ultrahuman.Options{}), uh},
+		{polar.Slug, polar.DataTypeActivity, polar.New(polar.Options{}), pl},
+	} {
+		for _, zone := range []string{"", "Asia/Tokyo"} {
+			for _, first := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/zone %q/offset first %v", p.slug, zone, first), func(t *testing.T) {
+					eachMode(t, func(t *testing.T, e *env) {
+						e.reg.Register(p.conn)
+						e.setZone(zone)
+						now := time.Date(2026, 5, 11, 8, 0, 0, 0, time.UTC)
+						up := func(after time.Duration, l string) queue.ETLJob {
+							job := e.upload(e.tenant, e.user, p.slug, p.dataType, l)
+							e.exec(`UPDATE ohs_sync.raw_objects SET created_at = $2 WHERE key = $1`, job.Key, now.Add(after))
+							return job
+						}
+						older, newer := up(0, p.line(4000, first)), up(time.Hour, p.line(9000, !first))
+						want := []daySteps{{"2026-05-10", 9000}}
+						e.run(older)
+						e.run(newer)
+						assert.Equal(t, 1, e.count(tQuantity))
+						assert.Equal(t, want, e.dailySteps(p.slug))
+						samples, days := e.rowVersions(tQuantity), e.rowVersions(tDaily)
+						e.run(older)
+						assert.Equal(t, samples, e.rowVersions(tQuantity))
+						assert.Equal(t, days, e.rowVersions(tDaily))
+						assert.Equal(t, want, e.dailySteps(p.slug))
+					})
+				})
+			}
+		}
+	}
+}
+
+// A day filed under the wrong date by the old writer leaves it when the day
+// comes with its offset.
+func TestDateWithOffsetLeavesTheDayBefore(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		moved := func(instant bool) func(connector.RawRecord) (model.MapResult, error) {
+			return func(r connector.RawRecord) (model.MapResult, error) {
+				r.Fields = map[string]any{"date": "2026-05-10", "value": 9000.0, "instant": true}
+				mr, err := dayMap(r)
+				s := &mr.QuantitySamples[0]
+				s.ExternalID = "2026-05-10_step_count"
+				if !instant {
+					s.StartDate, s.SupersedeMoved = s.StartDate.Add(7*time.Hour), true
+					s.Metadata = map[string]any{MetadataTimezone: "Etc/GMT+7"}
+				}
+				return mr, err
+			}
+		}
+		e.setZone("America/Los_Angeles")
+		e.register("old", moved(true))
+		e.run(e.upload(e.tenant, e.user, "old", "activity", `{}`))
+		require.Equal(t, []daySteps{{"2026-05-09", 9000}}, e.dailySteps("old"))
+		e.reg = connector.NewRegistry()
+		e.register("old", moved(false))
+		e.run(e.upload(e.tenant, e.user, "old", "activity", `{}`))
+		assert.Equal(t, []daySteps{{"2026-05-10", 9000}}, e.dailySteps("old"))
+		assert.Equal(t, 1, e.count(tQuantity))
+	})
+}
+
+// The provider deletes a record whose row moved with the zone: the row, its
+// day and its hour go, and an old file does not bring them back.
+func TestDateWithoutZoneDeletedAfterItMoved(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		e.register("polar", func(r connector.RawRecord) (model.MapResult, error) {
+			if id, ok := r.Fields["delete"].(string); ok {
+				return model.MapResult{Deletions: []model.Deletion{{ExternalID: id}}}, nil
+			}
+			mr, err := dayMap(r)
+			if err == nil {
+				mr.QuantitySamples[0].ExternalID = "day-1_step_count"
+			}
+			return mr, err
+		})
+		first := e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9000))
+		e.run(first)
+		e.setZone("America/Los_Angeles")
+		e.run(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9500)))
+		require.Equal(t, []string{"2026-05-10T07:00:00Z 9500"}, e.starts())
+		e.run(e.upload(e.tenant, e.user, "polar", "activity", line(map[string]any{"delete": "day-1"})))
+		e.run(first)
+		assert.Empty(t, e.starts())
+		assert.Empty(t, e.dailySteps("polar"))
+		assert.Empty(t, e.storedBuckets(""))
+	})
 }

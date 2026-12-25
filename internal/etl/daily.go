@@ -409,7 +409,7 @@ func deriveDailySummaries(ctx context.Context, tx TxLike, sc scope, days map[day
 // type, by position: the per-source sum, then the largest of those. Sources
 // inside one provider overlap (a phone and a watch both count the same
 // steps), so adding them would double count. A day without any additive
-// sample has no entry.
+// sample has no entry. The samples in scope.refiled count for no day here.
 //
 // The values may be sealed, so SQL selects the samples and Go sums them as
 // they stream: only the running totals are held. The sum is exact and takes
@@ -429,7 +429,7 @@ func sumAdditive(ctx context.Context, tx TxLike, sc scope, idx []int32, provider
 			return nil, fmt.Errorf("sum daily samples: %w", err)
 		}
 		v, ok := r.float("value")
-		if !ok {
+		if !ok || sc.refiled[r.text("content_hash")] {
 			continue
 		}
 		d, ok := new(big.Rat).SetString(strconv.FormatFloat(v, 'g', 15, 64))

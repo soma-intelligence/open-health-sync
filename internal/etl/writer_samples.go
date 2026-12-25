@@ -5,6 +5,7 @@ package etl
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,7 +94,8 @@ var quantityFollowMetadata = []string{"tz", "derived", "synthesized", "summary_d
 // stored rows of the batch's time window, per quantity type (see
 // insertMissing). Inside the batch, the first copy of an insert-only row wins
 // and the last copy of a Replaceable row wins. Rows are built as the COPY
-// reads them (lazyRows), so the batch is not held twice.
+// reads them (lazyRows), so the batch is not held twice. The stored copies
+// under another start are settled before it (settleMoved).
 func (w *Writer) writeQuantitySamples(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) (written, skipped int, err error) {
 	insertOnly, upsert, superseded := replaceableSplit(samples,
 		func(s model.QuantitySample) bool { return s.Replaceable },
@@ -124,16 +126,6 @@ func (w *Writer) writeQuantitySamples(ctx context.Context, tx TxLike, sc scope, 
 		}
 		written, skipped = written+n, skipped+len(insertOnly)-n
 	}
-	upsert, moved := supersedeMovedSplit(sc, upsert)
-	superseded += moved
-	upsert, stale, err := dropStaleMovedSamples(ctx, tx, sc, upsert)
-	if err != nil {
-		return written, skipped, err
-	}
-	superseded += stale
-	if err := supersedeMovedSamples(ctx, tx, sc, upsert); err != nil {
-		return written, skipped, err
-	}
 	if len(upsert) > 0 {
 		var changed, added int
 		var err error
@@ -148,6 +140,34 @@ func (w *Writer) writeQuantitySamples(ctx context.Context, tx TxLike, sc scope, 
 		written, skipped = written+changed+added, skipped+len(upsert)-changed-added
 	}
 	return written, skipped + superseded, nil
+}
+
+// settleMoved settles, before the samples are written, those whose stored copy
+// may be in another place: the dates without a zone (supersedeAnchored) and the
+// SupersedeMoved samples. It returns the samples left to write and how many it
+// dropped for a newer copy, or a later one in the batch. A dropped sample
+// touches no day: the copy that stays was counted when it was written, maybe in
+// another zone.
+func settleMoved(ctx context.Context, tx TxLike, sc scope, samples []model.QuantitySample) ([]model.QuantitySample, int, error) {
+	if !slices.ContainsFunc(samples, func(s model.QuantitySample) bool { return s.DateOnly || supersedes(s) }) {
+		return samples, 0, nil
+	}
+	if err := lockUserTable(ctx, tx, tQuantity, sc); err != nil {
+		return nil, 0, err
+	}
+	samples, dates, err := supersedeAnchored(ctx, tx, sc, samples)
+	if err != nil {
+		return nil, 0, err
+	}
+	samples, repeated := supersedeMovedSplit(sc, samples)
+	samples, stale, err := dropStaleMovedSamples(ctx, tx, sc, samples)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := supersedeMovedSamples(ctx, tx, sc, samples); err != nil {
+		return nil, 0, err
+	}
+	return samples, dates + repeated + stale, nil
 }
 
 // quantityNewerCopy returns the positions ($3) of the SupersedeMoved samples
@@ -409,7 +429,7 @@ func mergeUpserts(ctx context.Context, tx TxLike, sc scope, s *shape, timeCol, t
 // timescaledb.max_tuples_decompressed_per_dml_transaction: the job fails with
 // SQLSTATE 53400, and every retry leaves the decompressed rows dead. A SELECT
 // decompresses in memory and writes nothing.
-const quantitySupersedeFind = `SELECT q.id, q.start_date, q.quantity_type FROM ohs_data.quantity_samples q
+const quantitySupersedeFind = `SELECT q.id, q.start_date, q.quantity_type, q.provider, q.tz FROM ohs_data.quantity_samples q
 	JOIN unnest($3::text[], $4::text[], $5::text[], $6::timestamptz[]) AS n(provider, external_id, quantity_type, start_date)
 	  ON q.provider = n.provider AND q.external_id COLLATE "C" = n.external_id
 	  AND q.quantity_type = n.quantity_type AND q.start_date <> n.start_date
@@ -419,7 +439,7 @@ const quantitySupersedeFind = `SELECT q.id, q.start_date, q.quantity_type FROM o
 // exact start_date (the orderby column) limits decompression to the one batch
 // that holds the row.
 const quantitySupersedeDelete = `DELETE FROM ohs_data.quantity_samples
-	WHERE tenant_id = $1 AND user_id = $2 AND start_date = $3 AND id = $4`
+	WHERE tenant_id = $1 AND user_id = $2 AND start_date = $3 AND id = $4 AND provider = $5`
 
 // supersedes reports a sample whose stored copies under another start the
 // writer deletes (QuantitySample.SupersedeMoved).
@@ -476,26 +496,39 @@ func supersedeMovedSamples(ctx context.Context, tx TxLike, sc scope, samples []m
 		return fmt.Errorf("supersede moved samples: find: %w", err)
 	}
 	type stored struct {
-		id    int64
-		start time.Time
-		qt    string
+		id       int64
+		start    time.Time
+		qt       string
+		provider string
+		tz       *string
 	}
 	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (stored, error) {
 		var s stored
-		err := r.Scan(&s.id, &s.start, &s.qt)
+		err := r.Scan(&s.id, &s.start, &s.qt, &s.provider, &s.tz)
 		return s, err
 	})
 	if err != nil {
 		return fmt.Errorf("supersede moved samples: find: %w", err)
 	}
-	// One DELETE per copy found: only samples whose start moved have one, so
-	// these are few.
-	for _, s := range found {
-		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, s.start, s.id); err != nil {
+	// One DELETE per copy found, which decompresses the one batch it is in.
+	// Days that come with their offset for the first time can be many.
+	if len(found) > 1 {
+		if err := liftDecompressionCap(ctx, tx); err != nil {
 			return fmt.Errorf("supersede moved samples: %w", err)
 		}
-		// Its hour is recomputed without it (hourly.go).
-		sc.hours.add(s.qt, s.start)
+	}
+	for _, s := range found {
+		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, s.start, s.id, s.provider); err != nil {
+			return fmt.Errorf("supersede moved samples: %w", err)
+		}
+		sc.removed(s.provider, s.qt, s.start, s.tz)
+	}
+	if len(found) > 0 && sc.refiled != nil {
+		for _, s := range samples {
+			if supersedes(s) {
+				sc.refiled[s.ContentHash] = true
+			}
+		}
 	}
 	return nil
 }

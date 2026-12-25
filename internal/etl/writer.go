@@ -111,6 +111,11 @@ type scope struct {
 	// write removed: the derived row of each is summed again (finish). nil
 	// collects nothing.
 	stale map[dayKey]*time.Location
+	// refiled, set by begin, holds the content hashes of the samples written
+	// in place of a copy filed elsewhere. Their new start can still be within
+	// the day the copy left, as the copy's zone counts it, so the sum of the
+	// stale days leaves them out: they belong to a day the write touches.
+	refiled map[string]bool
 	// zone is the user's time zone (end_users.timezone), nil when the user
 	// has none: the zone of the local day of a record whose metadata names
 	// no zone of its own (scope.location).
@@ -253,7 +258,7 @@ type batchWrite struct {
 // which acc then does not show.
 func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) (*batchWrite, error) {
 	bw := &batchWrite{w: w, sc: sc, c: Counts{}, aliased: acc.AliasExternalIDs}
-	bw.sc.stale = map[dayKey]*time.Location{}
+	bw.sc.stale, bw.sc.refiled = map[dayKey]*time.Location{}, map[string]bool{}
 	if sc.uv != nil {
 		bw.sc.hours = hourSet{}
 	}
@@ -330,19 +335,13 @@ func (bw *batchWrite) writeRecords(ctx context.Context, tx TxLike, acc *model.Ma
 	}
 	steps := []step{
 		flat(tQuantity, len(acc.QuantitySamples), func() (int, int, error) {
-			dropped := 0
-			if hasDates(acc.QuantitySamples) {
-				if err := lockUserTable(ctx, tx, tQuantity, sc); err != nil {
-					return 0, 0, err
-				}
-				// What is dropped here is dropped for the days and hours
-				// below too: nothing of its day changed.
-				kept, n, err := supersedeAnchored(ctx, tx, sc, acc.QuantitySamples)
-				if err != nil {
-					return 0, 0, err
-				}
-				acc.QuantitySamples, dropped = kept, n
+			// What is dropped here is dropped for the days and hours below
+			// too.
+			kept, dropped, err := settleMoved(ctx, tx, sc, acc.QuantitySamples)
+			if err != nil {
+				return 0, 0, err
 			}
+			acc.QuantitySamples = kept
 			written, skipped, err := w.writeQuantitySamples(ctx, tx, sc, acc.QuantitySamples)
 			return written, skipped + dropped, err
 		}),

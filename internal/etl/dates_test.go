@@ -23,6 +23,8 @@ func TestAnchorDates(t *testing.T) {
 		{"23 hours", "America/Los_Angeles", "2026-03-08", "2026-03-08T00:00:00-08:00", "2026-03-08T23:59:59-07:00"},
 		{"25 hours", "America/Los_Angeles", "2026-11-01", "2026-11-01T00:00:00-07:00", "2026-11-01T23:59:59-08:00"},
 		{"no midnight, west", "America/Santiago", "2026-09-06", "2026-09-06T01:00:00-03:00", "2026-09-06T23:59:59-03:00"},
+		{"last hour twice", "America/Santiago", "2026-04-04", "2026-04-04T00:00:00-03:00", "2026-04-04T23:59:59-04:00"},
+		{"next day has no midnight", "America/Santiago", "2026-09-05", "2026-09-05T00:00:00-04:00", "2026-09-05T23:59:59-04:00"},
 		{"no midnight, east", "Asia/Beirut", "2026-03-29", "2026-03-29T01:00:00+03:00", "2026-03-29T23:59:59+03:00"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
