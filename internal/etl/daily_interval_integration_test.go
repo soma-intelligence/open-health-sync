@@ -54,6 +54,25 @@ func TestDerivedDayFromIntradayRecords(t *testing.T) {
 	assert.Equal(t, 1100.0, metres)
 }
 
+// A tracker and a phone of one account send the same minute under one name and no device id: the day counts it once.
+func TestDerivedDayOfTwoDevicesWithoutAnID(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		at := time.Date(2026, 5, 10, 8, 0, 0, 0, time.UTC)
+		rec := func(id string, v float64, minute int, md map[string]any) model.QuantitySample {
+			start := at.Add(time.Duration(minute) * time.Minute)
+			return model.QuantitySample{Provider: "fitbit", QuantityType: model.QTStepCountIntraday, Value: v, Unit: "count", StartDate: start,
+				EndDate: start.Add(time.Minute), SourceName: "Fitbit", ContentHash: id, Metadata: md}
+		}
+		tracker := map[string]any{"device_name": "Charge 6", "device_manufacturer": "Fitbit", "device_form_factor": "FITNESS_BAND"}
+		phone := map[string]any{"device_form_factor": "PHONE", "application": "com.fitbit.app"}
+		acc := &model.MapResult{QuantitySamples: []model.QuantitySample{
+			rec("t0", 60, 0, tracker), rec("t1", 70, 1, tracker), rec("p0", 55, 0, phone), rec("p5", 20, 5, phone)}}
+		e.writeMode(e.user, acc)
+		e.deriveWith(e.user, deriveDailySummaries, touchedDays(e.modeScope(e.user), acc))
+		assert.Equal(t, []daySteps{{"2026-05-10", 150}}, e.dailySteps("fitbit"))
+	})
+}
+
 // The records of a day give the same day in any order, clear and sealed: the total when there is one, the merged
 // intervals once it is deleted.
 func TestDerivedDayFallsBackOnIntervals(t *testing.T) {

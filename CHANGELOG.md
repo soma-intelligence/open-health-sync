@@ -72,6 +72,8 @@ release may change the API, the configuration or the database schema.
   With `view=all`, a provider that sends its own summary can have a second row for the day, with the figures its
   summary lacks. A background pass fills the stored days from the stored samples; Oura's HRV gets there when its
   raw files are read again.
+- Two devices of one Fitbit account that send the same minute, a tracker and a phone, no longer count twice in the
+  steps, distance and energy of the day.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.
 - Disconnecting or erasing a user no longer cuts another user linked to the same provider account.

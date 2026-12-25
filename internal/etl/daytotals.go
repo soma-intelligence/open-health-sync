@@ -9,6 +9,7 @@ import (
 	"iter"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
@@ -352,12 +353,29 @@ func (d *dayRows) source(r Row) int32 {
 	s := DaySource{Source: slug, Name: r.text("source_name"), BundleID: r.text("source_bundle_id"), DeviceID: r.text("device_id"),
 		ProductType: r.text("product_type"), DeviceType: textOf(metaText(r["metadata"], metaDeviceType)),
 		Worn: quantityWorn(slug, r["metadata"], get)}
+	if s.DeviceID == "" {
+		s.device = unnamedDevice(r["metadata"])
+	}
 	n, ok := d.sourceN[s]
 	if !ok {
 		n = int32(len(d.sources))
 		d.sources, d.keys, d.sourceN[s] = append(d.sources, s), append(d.keys, s.key()), n
 	}
 	return n
+}
+
+// unnamedDevice is what metadata says of the device and the application of a record
+// without a device id, "" when it says nothing. Two devices of one account can send the
+// same minute under one source name (connectors/fitbit).
+func unnamedDevice(md any) string {
+	var parts []string
+	for _, k := range []string{"device_manufacturer", "device_name", "device_form_factor", "application"} {
+		parts = append(parts, textOf(metaText(md, k)))
+	}
+	if s := strings.Join(parts, "|"); s != "|||" {
+		return s
+	}
+	return ""
 }
 
 // daySpans are records by start, with the latest end up to each.

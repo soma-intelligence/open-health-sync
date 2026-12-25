@@ -36,6 +36,9 @@ type DaySource struct {
 	DeviceType  string  `json:"device_type,omitempty"`
 	Worn        bool    `json:"worn,omitempty"`
 	Share       float64 `json:"share"`
+
+	// device stands for the device id of a record that has none (unnamedDevice).
+	device string
 }
 
 // key tells two sources apart: the bundle id alone when there is one, so a
@@ -43,12 +46,13 @@ type DaySource struct {
 // device id. /samples groups by the first non-empty of bundle id, name and
 // device id; here two trackers of one provider that have no bundle id stay
 // apart even when they share a name, because they can each record the whole
-// day and the day must not add them.
+// day and the day must not add them. Without a device id, what the metadata says
+// of the device stands for it.
 func (s DaySource) key() string {
 	if s.BundleID != "" {
 		return s.Source + "|" + s.BundleID
 	}
-	return s.Source + "||" + s.Name + "|" + s.DeviceID
+	return s.Source + "||" + s.Name + "|" + s.DeviceID + s.device
 }
 
 // DayTotal is the total of one quantity type over one day.
@@ -264,6 +268,7 @@ func describeRecords(recs []dayRecord) DaySource {
 	src.Name = pick(func(s DaySource) string { return s.Name })
 	src.BundleID = pick(func(s DaySource) string { return s.BundleID })
 	src.DeviceID = pick(func(s DaySource) string { return s.DeviceID })
+	src.device = pick(func(s DaySource) string { return s.device })
 	src.ProductType = pick(func(s DaySource) string { return s.ProductType })
 	src.DeviceType = pick(func(s DaySource) string { return s.DeviceType })
 	for _, r := range recs {

@@ -242,6 +242,9 @@ Notes on the mapping:
   taken for a fraction and scaled to percent (the API documents 0 to 100).
 - **HRV is RMSSD**, stored as `hrv_rmssd`, except on Apple Health points (below), with
   `hrv_method` in metadata either way.
+- **Tracker and phone.** Google gives no device id. Two devices that report the same minute are told apart
+  by what the point says of them (`device_manufacturer`, `device_name`, `device_form_factor` and
+  `application` in metadata), and the day counts that minute once.
 - **Apple Health and Health Connect through Google.** A user who links Apple Health (or Health
   Connect) in the Google Health app gets that data back from this API, marked
   `dataSource.platform` `HEALTH_KIT` (or `HEALTH_CONNECT`), next to the tracker's points
