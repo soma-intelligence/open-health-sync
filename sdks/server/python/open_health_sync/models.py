@@ -1229,6 +1229,7 @@ class _SleepPhaseRequired(TypedDict):
     ingested_at: str
     id: int
     session_id: int
+    # `asleep` is sleep the source did not split into stages: it counts in `total_sleep_seconds` and in no stage figure (`deep`, `rem`, `light`).
     phase: str
     start_date: str
     duration_s: int

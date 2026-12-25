@@ -8177,7 +8177,12 @@ components:
           properties:
             id: { type: integer, format: int64 }
             session_id: { type: integer, format: int64 }
-            phase: { type: string, examples: [deep, rem, light, awake] }
+            phase:
+              type: string
+              examples: [deep, rem, light, asleep, awake]
+              description: >-
+                `asleep` is sleep the source did not split into stages: it counts in `total_sleep_seconds`
+                and in no stage figure (`deep`, `rem`, `light`).
             start_date: { type: string, format: date-time }
             end_date: { type: [string, "null"], format: date-time }
             duration_s: { type: integer }

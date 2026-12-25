@@ -841,12 +841,12 @@ func (b *builder) hydration() (*model.MapResult, error) {
 }
 
 // sleepStages maps Health Connect sleep stages to the canonical phases.
-// "sleeping" (asleep, stage unknown) counts as light, like Apple's
+// "sleeping" (asleep, stage unknown) is the phase "asleep", like Apple's
 // asleep_unspecified; out of bed and unknown are not phases.
 var sleepStages = map[string]string{
 	"awake":        model.SleepStageAwake,
 	"awake_in_bed": model.SleepStageAwake,
-	"sleeping":     model.SleepStageLight,
+	"sleeping":     model.SleepStageAsleep,
 	"light":        model.SleepStageLight,
 	"deep":         model.SleepStageDeep,
 	"rem":          model.SleepStageREM,
@@ -875,6 +875,20 @@ func (b *builder) sleep() (*model.MapResult, error) {
 	})
 	totals := map[string]int{}
 	res := &model.MapResult{}
+	if len(b.r.Stages) == 0 {
+		// A session without stages is still a sleep: the type says so. One phase covers it.
+		d := int(end.Sub(start) / time.Second)
+		if d > 0 {
+			total := d
+			session.TotalSleepSeconds = &total
+			res.SleepPhases = []model.SleepPhase{{
+				UserID: b.userID, Phase: model.SleepStageAsleep, StartDate: start, EndDate: end, DurationS: d,
+				ParentContentHash: session.ContentHash,
+			}}
+		}
+		res.SleepSessions = []model.SleepSession{session}
+		return res, nil
+	}
 	for i, st := range b.r.Stages {
 		phase, ok := sleepStages[st.Stage]
 		if !ok {
@@ -898,7 +912,8 @@ func (b *builder) sleep() (*model.MapResult, error) {
 		session.REMSleepSeconds = ptr(totals[model.SleepStageREM])
 		session.LightSleepSeconds = ptr(totals[model.SleepStageLight])
 		session.AwakeSeconds = ptr(totals[model.SleepStageAwake])
-		session.TotalSleepSeconds = ptr(totals[model.SleepStageDeep] + totals[model.SleepStageREM] + totals[model.SleepStageLight])
+		session.TotalSleepSeconds = ptr(totals[model.SleepStageDeep] + totals[model.SleepStageREM] +
+			totals[model.SleepStageLight] + totals[model.SleepStageAsleep])
 	}
 	res.SleepSessions = []model.SleepSession{session}
 	return res, nil

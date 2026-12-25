@@ -203,8 +203,9 @@ back together, whichever part is processed first:
 - A night with no in bed sample becomes one session from its first stage to its last, with
   `"synthesized": true` in its metadata.
 - The figures are sums of the stages: `deep_sleep_seconds`, `rem_sleep_seconds`,
-  `light_sleep_seconds` (core and unstaged sleep) and `awake_seconds`. `total_sleep_seconds` is
-  deep, REM and light together, the Health app's "time asleep".
+  `light_sleep_seconds` (core sleep) and `awake_seconds`. Sleep without a stage (`asleep_unspecified`)
+  is the phase `asleep`: it counts in `total_sleep_seconds` and in no stage figure. `total_sleep_seconds`
+  is deep, REM, light and unstaged sleep together, the Health app's "time asleep".
 
 Nights stored by 0.1.0 can be split at midnight, have no figures or hold stages of another
 night. To rebuild them, delete the person's Apple Health sleep in `psql`, then re-process their

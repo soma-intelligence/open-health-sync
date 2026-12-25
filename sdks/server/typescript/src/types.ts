@@ -1232,6 +1232,7 @@ export interface SleepPhase {
   ingested_at: string;
   id: number;
   session_id: number;
+  /** `asleep` is sleep the source did not split into stages: it counts in `total_sleep_seconds` and in no stage figure (`deep`, `rem`, `light`). */
   phase: string;
   start_date: string;
   end_date?: string | null;

@@ -164,15 +164,15 @@ var (
 )
 
 // sleepFiguresFromStages sets the figures of the sessions ids that have stages
-// from those stages: time asleep is the sum of deep, rem and light. The stages
-// and the sessions may be sealed, so the sums run in Go and each changed
+// from those stages: time asleep is the sum of deep, rem, light and asleep
+// (sleep without a stage, which is in no stage figure). The stages and the sessions may be sealed, so the sums run in Go and each changed
 // session is written back (rewriteRow).
 func sleepFiguresFromStages(ctx context.Context, tx TxLike, sc scope, ids []int64) error {
 	stages, err := collectRows(openRows(ctx, tx, sc.uv, tPhases, sleepStagesOf, []any{sc.tenant, sc.user, ids}))
 	if err != nil {
 		return fmt.Errorf("sleep figures from stages: %w", err)
 	}
-	type figures struct{ deep, rem, light, awake int64 }
+	type figures struct{ deep, rem, light, asleep, awake int64 }
 	per := map[int64]*figures{}
 	for _, p := range stages {
 		id, _ := p.int("session_id")
@@ -189,6 +189,8 @@ func sleepFiguresFromStages(ctx context.Context, tx TxLike, sc scope, ids []int6
 			f.rem += d
 		case model.SleepStageLight:
 			f.light += d
+		case model.SleepStageAsleep:
+			f.asleep += d
 		case model.SleepStageAwake:
 			f.awake += d
 		}
@@ -208,7 +210,7 @@ func sleepFiguresFromStages(ctx context.Context, tx TxLike, sc scope, ids []int6
 		id, _ := s.int("id")
 		f := per[id]
 		next := map[string]any{
-			"total_sleep_seconds": f.deep + f.rem + f.light,
+			"total_sleep_seconds": f.deep + f.rem + f.light + f.asleep,
 			"deep_sleep_seconds":  f.deep,
 			"rem_sleep_seconds":   f.rem,
 			"light_sleep_seconds": f.light,

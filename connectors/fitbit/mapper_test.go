@@ -174,7 +174,8 @@ func TestMapClassicSleep(t *testing.T) {
 	assert.Equal(t, "Etc/GMT+5", s.Metadata["timezone"])
 	assert.InDelta(t, 5.0, s.Metadata["minutes_restless"], 1e-9)
 	assert.Nil(t, s.DeepSleepSeconds)
-	assert.Equal(t, []string{"light", "awake", "light"}, phases(res.SleepPhases))
+	assert.Equal(t, []string{"asleep", "awake", "asleep"}, phases(res.SleepPhases))
+	assert.Nil(t, s.LightSleepSeconds, "classic sleep has no light stage")
 }
 
 func TestMapExercise(t *testing.T) {

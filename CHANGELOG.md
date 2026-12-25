@@ -39,6 +39,10 @@ release may change the API, the configuration or the database schema.
 - Oura webhook subscriptions are created and renewed by the server. An instance with Oura users and a public https
   address starts receiving Oura notifications after the upgrade; `OHS_OURA_SUBSCRIPTIONS=off` keeps the manual way
   ([oura.md](docs/connectors/oura.md#5-webhooks)).
+- Sleep recorded without stages is no longer called light sleep. It has a phase of its own, `asleep`, which
+  counts in `total_sleep_seconds` alone, so `light_sleep_seconds` falls for these sources, and
+  `/sleep/{session_id}/phases` can answer `asleep`. A Health Connect sleep without stages now has a total.
+  Stored sleeps are read the same way when their source has neither deep nor REM sleep in the 28 days around.
 - One sport has one name. A workout stored as `rowing_machine`, `stairs` or `mixed_metabolic_cardio_training`
   is served as `rowing`, `stair_climbing` or `mixed_cardio`, and `/workouts?type=` finds a sport under each
   of its old names. Apple's transition between two sports was served as `swimming_open_water`: it is

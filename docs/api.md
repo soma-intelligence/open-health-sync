@@ -343,6 +343,12 @@ All reads are `GET /v1/users/{id}/<resource>` with a tenant key, paged as above.
 `view` is `merged` (the default) or `all`; see
 [the merged view](#several-sources-of-one-metric-the-merged-view).
 
+The `phase` of a sleep phase is `deep`, `rem`, `light`, `asleep` or `awake` (a phone's `in_bed` marker
+is also kept as it comes). `asleep` is sleep the source did not split into stages: it counts in
+`total_sleep_seconds` and in none of `deep_sleep_seconds`, `rem_sleep_seconds` and `light_sleep_seconds`.
+A night stored as light sleep by a source that has neither deep nor REM sleep in the 28 days around it is
+read the same way: its `light_sleep_seconds` is 0 and its light phases are served as `asleep`.
+
 The `type` of `workouts` is the listed name of a sport: `american_football`, `archery`,
 `australian_football`, `badminton`, `barre`, `baseball`, `basketball`, `bowling`, `boxing`,
 `climbing`, `cooldown`, `core_training`, `cricket`, `cross_country_skiing`, `cross_training`,

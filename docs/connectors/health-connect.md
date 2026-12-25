@@ -135,7 +135,7 @@ fails at processing.
   `2339-0`.
 - **Blood pressure**: both halves share time, source and device, so the read API and FHIR pair
   them into one panel.
-- **Sleep**: stages `awake` and `awake_in_bed` are awake, `sleeping` counts as light, `light`,
+- **Sleep**: stages `awake` and `awake_in_bed` are awake, `sleeping` is the phase `asleep` (in the total, in no stage), a session without stages is one `asleep` phase, `light`,
   `deep` and `rem` keep their name; `out_of_bed` and `unknown` give no phase.
 - **Nutrition**: masses go up in grams (`Mass.inGrams`) whatever the nutrient; the server
   converts each to [its nutrient's unit](../api.md#nutrition-logs) (`sodiumGrams` 0.8 is

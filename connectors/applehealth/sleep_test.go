@@ -67,7 +67,7 @@ func TestSleepAllPhaseValues(t *testing.T) {
 		expected string
 	}{
 		{"in_bed", 0, "in_bed"},
-		{"asleep_unspecified", 1, "light"},
+		{"asleep_unspecified", 1, "asleep"},
 		{"awake", 2, "awake"},
 		{"asleep_core", 3, "light"},
 		{"asleep_deep", 4, "deep"},

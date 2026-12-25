@@ -20,11 +20,12 @@ import (
 
 // HealthKit sleep analysis values, as the SDK uploads them.
 const (
-	hkInBed = 0
-	hkAwake = 2
-	hkCore  = 3
-	hkDeep  = 4
-	hkREM   = 5
+	hkInBed       = 0
+	hkUnspecified = 1
+	hkAwake       = 2
+	hkCore        = 3
+	hkDeep        = 4
+	hkREM         = 5
 )
 
 // sleepLine is one sleep analysis sample in the SDK's upload shape.
@@ -274,4 +275,25 @@ func TestAppleHealthSleep_RepairRecipe(t *testing.T) {
 	assertFigures(t, got[1], 2400, 0, 0, 2400, 0)
 	assertFigures(t, got[2], 27600, 5400, 0, 22200, 0)
 	assert.Equal(t, 13, e.count("sleep_phases"))
+}
+
+// Sleep a phone writes without a stage counts in the time asleep and in no stage, and a file read again
+// does not count it twice.
+func TestAppleHealthSleep_AsleepWithoutAStage(t *testing.T) {
+	e := newEnv(t)
+	e.reg.Register(applehealth.New())
+	lines := []string{
+		night1InBed,
+		sleepLine(hkUnspecified, "2026-01-10T21:45:00Z", "2026-01-11T00:15:00Z"), // 9000 s
+		sleepLine(hkAwake, "2026-01-11T00:15:00Z", "2026-01-11T00:25:00Z"),       // 600 s
+		sleepLine(hkUnspecified, "2026-01-11T00:25:00Z", "2026-01-11T05:30:00Z"), // 18300 s
+	}
+	for range 2 {
+		e.process(e.upload(e.tenant, e.user, applehealth.Slug, "mixed", lines...))
+		got := e.nights()
+		require.Len(t, got, 1)
+		assertFigures(t, got[0], 27300, 0, 0, 0, 600)
+		assert.Equal(t, 4, got[0].phases, "the in bed phase and the three stages")
+		assert.Equal(t, 4, e.count("sleep_phases"), "no phase stored twice")
+	}
 }

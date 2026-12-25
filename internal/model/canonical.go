@@ -128,7 +128,7 @@ type SleepPhase struct {
 	TenantID string // owning tenant; set by the pipeline, not part of any content hash
 	// SessionID is set by the writer after the parent row is inserted.
 	UserID            string
-	Phase             string // "deep", "rem", "light", "awake", "in_bed", "asleep_core", etc.
+	Phase             string // "deep", "rem", "light", "asleep" (no stage), "awake" or "in_bed"
 	StartDate         time.Time
 	EndDate           time.Time
 	DurationS         int

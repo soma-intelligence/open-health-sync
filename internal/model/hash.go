@@ -63,11 +63,21 @@ func canonicalFloatPtr(f *float64) string {
 func SleepPhaseContentHash(p SleepPhase) string {
 	return ComputeContentHash(map[string]string{
 		"parent":     p.ParentContentHash,
-		"phase":      p.Phase,
+		"phase":      p.hashPhase(),
 		"start":      canonicalTime(p.StartDate),
 		"end":        canonicalTime(p.EndDate),
 		"duration_s": strconv.Itoa(p.DurationS),
 	})
+}
+
+// hashPhase is the phase as the hash sees it. Sleep without a stage was stored as light sleep before it
+// had a phase of its own: it keeps that identity, so a file read again finds the phase it wrote and does
+// not count the hour twice.
+func (p SleepPhase) hashPhase() string {
+	if p.Phase == SleepStageAsleep {
+		return SleepStageLight
+	}
+	return p.Phase
 }
 
 // RoutePointContentHash derives a stable identity for a GPS route point from its parent

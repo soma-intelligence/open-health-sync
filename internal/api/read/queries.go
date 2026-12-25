@@ -619,12 +619,24 @@ func Sleep(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q Query)
 		return Page[SleepSession]{}, err
 	}
 	keys := keysFor(ctx, tenantID, userID)
-	return run(ctx, db, tenantID, userID, l, n, func(r pgx.Rows) (SleepSession, time.Time, int64, error) {
+	page, err := run(ctx, db, tenantID, userID, l, n, func(r pgx.Rows) (SleepSession, time.Time, int64, error) {
 		var s SleepSession
 		err := sleepSel.Scan(ctx, keys, r, s.dest())
 		s.utc()
 		return s, s.BedtimeStart, s.ID, err
 	})
+	if err != nil {
+		return Page[SleepSession]{}, err
+	}
+	// A page is read, then corrected: the test looks at the nights around the page.
+	ss := make([]*SleepSession, len(page.Records))
+	for i := range page.Records {
+		ss[i] = &page.Records[i]
+	}
+	if err := asleepOnly(ctx, db, keys, tenantID, userID, ss); err != nil {
+		return Page[SleepSession]{}, err
+	}
+	return page, nil
 }
 
 // sleepCols are the columns of a SleepSession, in the order of its dest.
@@ -672,11 +684,19 @@ func SleepPhases(ctx context.Context, db Querier, tenantID, userID uuid.UUID, se
 	if err != nil {
 		return Page[SleepPhase]{}, err
 	}
+	// A night stored as light sleep that reads as sleep without a stage serves its light phases as "asleep".
+	unstaged, err := unstagedSession(ctx, db, keys, tenantID, userID, sessionID)
+	if err != nil {
+		return Page[SleepPhase]{}, err
+	}
 	l := list{table: "ohs_data.sleep_phases", timeCol: "start_date", parentCol: "session_id", parentID: sessionID,
 		cols: phaseSel.List("")}
 	return run(ctx, db, tenantID, userID, l, n, func(r pgx.Rows) (SleepPhase, time.Time, int64, error) {
 		s := SleepPhase{Provenance: prov}
 		err := phaseSel.Scan(ctx, keys, r, []any{&s.ID, &s.SessionID, &s.Phase, &s.StartDate, &s.EndDate, &s.DurationS, &s.IngestedAt})
+		if unstaged && s.Phase == model.SleepStageLight {
+			s.Phase = model.SleepStageAsleep
+		}
 		utc(&s.StartDate)
 		utc(s.EndDate)
 		utc(&s.IngestedAt)

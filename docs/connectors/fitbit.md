@@ -266,7 +266,7 @@ Notes on the mapping:
   the `*_intraday` names (and `flights_climbed`); daily roll-ups and daily summaries are not
   pulled.
 - **Sleep stages.** `AWAKE`, `LIGHT`, `DEEP`, `REM` map to the canonical stages. Classic sleep
-  (older devices, naps) reports `ASLEEP` (stored as light) and `RESTLESS` (stored as awake, its
+  (older devices, naps) reports `ASLEEP` (stored as the phase `asleep`, in the total and in no stage) and `RESTLESS` (stored as awake, its
   minutes in metadata as `minutes_restless`); the session keeps `sleep_type`.
 - **Exercise types.** About 150 `exerciseType` values map to the canonical activity vocabulary;
   the rest (chores, motor sports...) become `other`, with Google's type and display name in
