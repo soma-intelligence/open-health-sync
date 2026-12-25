@@ -117,5 +117,8 @@ func TestEveryActivityTypeFollowsTheActivityOrder(t *testing.T) {
 		model.QTVigorousActivityTime, model.QTSedentaryTime} {
 		assert.Equal(t, GroupActivity, Group(m), m)
 		assert.Zero(t, RuleFor(m).Tolerance, m)
+		assert.Equal(t, []string{"apple_health", "polar", "withings", "whoop", "oura", "strava"}, NewPolicy(nil, nil).Order(m), m)
+		p := NewPolicy(Priorities{All: {"garmin"}, GroupActivity: {"oura", "polar"}}, nil)
+		assert.Equal(t, []string{"oura", "polar"}, p.Order(m), "the user's order of the group comes before '*': %s", m)
 	}
 }

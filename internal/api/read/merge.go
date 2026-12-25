@@ -409,7 +409,7 @@ var dailyFields = []struct{ col, json, metric string }{
 	{"strain_score", "strain_score", "strain"},
 	{"step_count", "step_count", "step_count"},
 	{"active_kcal", "active_kcal", "active_energy_burned"},
-	{"total_kcal", "total_kcal", "basal_energy_burned"},
+	{"total_kcal", "total_kcal", "total_energy_burned"},
 	{"distance_m", "distance_m", "distance_walking_running"},
 	{"floors_climbed", "floors_climbed", "flights_climbed"},
 	{"resting_hr", "resting_hr", "resting_heart_rate"},

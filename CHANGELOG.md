@@ -35,6 +35,12 @@ release may change the API, the configuration or the database schema.
 - The iOS SDK no longer says that a value was measured when HealthKit does not say whether it was typed by
   hand: `was_user_entered` is then null, and the server reads HealthKit's own field when an app sends it.
   New records only, from apps built with this SDK version.
+- Moderate and vigorous activity time and total energy now follow the order of sources of the `activity` group, like
+  steps. They followed `*`. For what is already stored, the built-in order puts Polar and Withings before WHOOP and
+  Oura, where Oura and WHOOP came first, and an order you set for `activity` now applies to them.
+- `total_kcal` in `/daily` is ranked by the order of `total_energy_burned`; an order stored for `basal_energy_burned`
+  no longer applies to it. Oura, Withings and Polar now fill the figure too, so on a day that several sources cover it
+  can come from another source than before; `sources` names it.
 
 ### Fixed
 
