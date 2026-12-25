@@ -367,13 +367,8 @@ func firstText(vals ...*string) string {
 
 // deviceTypeOf is metadata->>'device_type', "" when the record has none.
 func deviceTypeOf(metadata json.RawMessage) string {
-	var md struct {
-		DeviceType string `json:"device_type"`
-	}
-	if json.Unmarshal(metadata, &md) != nil {
-		return ""
-	}
-	return md.DeviceType
+	t, _ := model.MetadataText(metadata, "device_type")
+	return t
 }
 
 // sampleRows yields the samples of the range, opened, by start then id.

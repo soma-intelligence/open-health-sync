@@ -6,6 +6,8 @@ package read
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/internal/db"
 	"github.com/soma-intelligence/open-health-sync/internal/etl"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
@@ -183,4 +186,29 @@ func TestWornNights(t *testing.T) {
 			assert.Equal(t, tc.want, wear == 0, "%+v", tc)
 		}
 	})
+}
+
+// Worn reads an opened row and WornSQL a clear one: they give one answer for whatever a record can hold.
+func TestWornInGoAndInSQL(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.Open(ctx, db.TestDB(t))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	sql := `SELECT coalesce($2::jsonb->>'device_type', ''), ` + model.WornSQL("$1::text", "$2::jsonb->>'device_type'", "$3::text", "$4::text")
+	for _, metadata := range []string{`null`, `{}`, `[]`, `{"device_type": null}`, `{"device_type": ""}`, `{"device_type": "unknown"}`,
+		`{"device_type": "Unknown"}`, `{"device_type": "WATCH"}`, `{"device_type": "ring"}`, `{"device_type": "scale"}`,
+		`{"device_type": "applewatch"}`, `{"device_type": 3}`, `{"device_type": true}`, `{"device_type": "%"}`, `{"device_type": "rin_"}`} {
+		for _, slug := range []string{"oura", "samsung_health"} {
+			for _, names := range [][2]*string{{}, {ptr(""), nil}, {ptr("Apple WATCH"), nil}, {nil, ptr("My watch_%")},
+				{ptr("%"), ptr("w_tch")}, {ptr("wat"), ptr("ch")}, {ptr("Phone"), ptr("")}} {
+				var device string
+				var want bool
+				require.NoError(t, pool.QueryRow(ctx, sql, slug, metadata, names[0], names[1]).Scan(&device, &want))
+				raw := json.RawMessage(metadata)
+				what := fmt.Sprintf("%s %s %q %q", metadata, slug, firstText(names[0]), firstText(names[1]))
+				assert.Equal(t, device, deviceTypeOf(raw), what)
+				assert.Equal(t, want, model.Worn(slug, deviceTypeOf(raw), firstText(names[0]), firstText(names[1])), what)
+			}
+		}
+	}
 }

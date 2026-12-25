@@ -16,14 +16,22 @@ var WornSlugs = []string{"garmin", "oura", "polar", "ultrahuman", "whoop"}
 // WornDeviceTypes are the device types a source sends for something worn.
 var WornDeviceTypes = []string{"chest_strap", "fitness_band", "ring", "watch"}
 
+// otherDeviceTypes are the types of a device that is not worn, or not on the body all day. A text that is in
+// neither list says nothing: it can be a model.
+var otherDeviceTypes = []string{"head_mounted", "phone", "scale", "smart_display"}
+
 // deviceTypeProvider is the provider whose records say their device type in metadata.
 const deviceTypeProvider = "health_connect"
 
 // Worn reports whether a record comes from a device worn on the body. deviceType is what the source sends
-// ("" and "unknown" say nothing); names are the product, the model and the source's name.
+// (a text that names no known type, as "" and "unknown", says nothing); names are the product, the model and the
+// source's name.
 func Worn(slug, deviceType string, names ...string) bool {
-	if t := strings.ToLower(deviceType); t != "" && t != "unknown" {
-		return slices.Contains(WornDeviceTypes, t)
+	switch t := strings.ToLower(deviceType); {
+	case slices.Contains(WornDeviceTypes, t):
+		return true
+	case slices.Contains(otherDeviceTypes, t):
+		return false
 	}
 	return slices.Contains(WornSlugs, slug) || slices.ContainsFunc(names, func(n string) bool {
 		return strings.Contains(strings.ToLower(n), "watch")
@@ -32,8 +40,8 @@ func Worn(slug, deviceType string, names ...string) bool {
 
 // WornSQL is Worn as an SQL condition over expressions, for a row stored clear.
 func WornSQL(slug, deviceType string, names ...string) string {
-	t := "lower(coalesce(" + deviceType + ", ''))"
-	return "(CASE WHEN " + t + " NOT IN ('', 'unknown') THEN " + t + " IN (" + sqlTexts(WornDeviceTypes) + ") ELSE " +
+	t := "lower(" + deviceType + ")"
+	return "(CASE WHEN " + t + " IN (" + sqlTexts(WornDeviceTypes) + ") THEN true WHEN " + t + " IN (" + sqlTexts(otherDeviceTypes) + ") THEN false ELSE " +
 		slug + " IN (" + sqlTexts(WornSlugs) + ") OR concat_ws(' ', " + strings.Join(names, ", ") + ") ILIKE '%watch%' END)"
 }
 

@@ -25,6 +25,10 @@ func TestWorn(t *testing.T) {
 		{"garmin", "phone", []string{"Watch companion"}, false},
 		{"oura", "unknown", nil, true},
 		{"samsung_health", "WATCH", nil, true},
+		{"oura", "phone", nil, false},
+		{"samsung_health", "applewatch", nil, false}, // not a type we know: the names decide
+		{"samsung_health", "applewatch", []string{"Galaxy Watch"}, true},
+		{"oura", "HBF-702T", nil, true},
 	} {
 		assert.Equal(t, tc.want, Worn(tc.slug, tc.device, tc.names...), "%+v", tc)
 	}

@@ -3,7 +3,6 @@
 package etl
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -28,8 +27,8 @@ import (
 // HMAC of the plain hash the mapper computed, so dedup still works and the seal
 // command can derive the same value from a stored clear row. The promoted clear
 // columns (source_key, worn, tz, derived, synthesized, summary_date) are filled
-// from the record, as migration 0050 filled them from stored rows, and so is
-// has_sleep (migration 0068).
+// from the record, as migration 0050 filled them from stored rows (worn follows
+// a newer rule, model.Worn), and so is has_sleep (migration 0068).
 //
 // Without keys (no vault configured) the writer writes clear rows as before,
 // with the promoted columns filled too, source_key and has_sleep aside.
@@ -806,42 +805,16 @@ func (s scope) keyed(acc *model.MapResult) *model.MapResult {
 // --- Promoted columns ---
 //
 // Each follows the backfill expression of migration 0050, so a row the ETL
-// writes and a row the migration filled agree.
+// writes and a row the migration filled agree. worn does not: the migration knew
+// the word "watch" alone. model.StoredWorn corrects its column when it is read,
+// and restate.go that of the Health Connect rows.
 
-// metaValue reads key from a metadata value: the map the writer holds, or the
-// JSON of a stored row.
-func metaValue(md any, key string) any {
-	switch m := md.(type) {
-	case map[string]any:
-		return m[key]
-	case json.RawMessage:
-		// The hourly buckets ask every sample of an hour for a key few have.
-		if !bytes.Contains(m, []byte(key)) {
-			return nil
-		}
-		var v map[string]any
-		if json.Unmarshal(m, &v) == nil {
-			return v[key]
-		}
+// metaText is metadata->>key (model.MetadataText), nil for NULL.
+func metaText(md any, key string) any {
+	if s, ok := model.MetadataText(md, key); ok {
+		return s
 	}
 	return nil
-}
-
-// metaText is metadata->>key: a string as it is, another JSON value as its
-// JSON text, NULL for a missing key or a JSON null.
-func metaText(md any, key string) any {
-	switch v := metaValue(md, key).(type) {
-	case nil:
-		return nil
-	case string:
-		return v
-	default:
-		b, err := json.Marshal(v)
-		if err != nil {
-			return nil
-		}
-		return string(b)
-	}
 }
 
 // metaTrue is coalesce(metadata->>key = 'true', false).
