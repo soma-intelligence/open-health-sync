@@ -43,6 +43,7 @@ func TestMap_Day(t *testing.T) {
 	require.Equal(t, utc("2026-03-09T01:00:00Z"), hr[0].StartDate)
 	require.Equal(t, hr[0].StartDate, hr[0].EndDate)
 	require.Equal(t, 58.0, hr[0].Value)
+	require.False(t, hr[0].SupersedeMoved, "the readings of a day share one external id")
 	require.Equal(t, "bpm", hr[0].Unit)
 	require.Equal(t, "Etc/GMT-1", hr[0].Metadata["timezone"])
 	require.Equal(t, 60, hr[0].Metadata["utc_offset_minutes"])
@@ -221,6 +222,7 @@ func TestMap_NightRHRFallbackAndOffsets(t *testing.T) {
 	require.Equal(t, 330, res.QuantitySamples[0].Metadata["utc_offset_minutes"])
 	require.NotContains(t, res.QuantitySamples[0].Metadata, "timezone")
 	require.False(t, res.QuantitySamples[0].DateOnly, "the offset is known, a zone name or not")
+	require.True(t, res.QuantitySamples[0].SupersedeMoved, "it replaces the copy sent without an offset")
 
 	// No day start at all: the date is read as a UTC day and flagged. Its
 	// readings have their own time.
@@ -238,6 +240,7 @@ func TestMap_NightRHRFallbackAndOffsets(t *testing.T) {
 	require.Equal(t, utc("2026-03-09T00:00:00Z"), rhr[0].StartDate)
 	require.True(t, rhr[0].DateOnly, "a date without a time zone")
 	require.Len(t, got[model.QTHeartRate], 1)
+	require.False(t, rhr[0].SupersedeMoved)
 	require.False(t, got[model.QTHeartRate][0].DateOnly, "a reading has its time")
 }
 

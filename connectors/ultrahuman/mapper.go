@@ -277,11 +277,13 @@ func (d day) series(t, qt, unit string, o seriesObject, conv func(v float64, uni
 // daily builds one figure of the day, covering the local day. It is hashed on
 // the date and Replaceable: a day pulled again while it is still running
 // replaces its figure. Without an offset it is DateOnly: the ETL moves it to
-// the date in the user's zone.
+// the date in the user's zone. With one it is SupersedeMoved: its external id
+// names one figure of one date, and a copy stored before the offset was known
+// has another start.
 func (d day) daily(qt, unit string, v float64) model.QuantitySample {
 	s := d.sample(qt, unit, v, d.start, d.end, copyMap(d.base))
 	s.ExternalID = d.date + "_" + qt
-	s.Replaceable, s.DateOnly = true, d.noZone
+	s.Replaceable, s.DateOnly, s.SupersedeMoved = true, d.noZone, !d.noZone
 	s.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id":       d.userID,
 		"provider":      Slug,

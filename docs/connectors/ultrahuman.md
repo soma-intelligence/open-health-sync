@@ -162,8 +162,9 @@ up from the stored lines.
 midnight of that date). Every record carries `utc_offset_minutes`, plus `timezone` as an
 `Etc/GMT` zone when the offset is a whole hour. A day without `day_start_timestamp` is
 flagged `local_date_as_utc`: its daily figures span the date in the
-[user's time zone](../api.md#users), or in UTC when the user has none. Timestamps are Unix seconds (a value too large for
-seconds is read as milliseconds).
+[user's time zone](../api.md#users), or in UTC when the user has none. When the same day
+comes again with its offset, its figures replace those. Timestamps are Unix seconds (a value too
+large for seconds is read as milliseconds).
 
 Series samples are hashed on their time, daily figures on their date and the night on its date,
 all replaceable: pulling a day again replaces its figures instead of duplicating them.
