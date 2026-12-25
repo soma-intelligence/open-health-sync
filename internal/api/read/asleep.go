@@ -188,5 +188,9 @@ func sleepSession(ctx context.Context, db Querier, keys *vault.Reader, tenantID,
 		return SleepSession{}, fmt.Errorf("read: sleep session: %w", err)
 	}
 	s.utc()
-	return s, asleepOnly(ctx, db, keys, tenantID, userID, []*SleepSession{&s})
+	// The call corrects s: it comes before s is read for the return.
+	if err := asleepOnly(ctx, db, keys, tenantID, userID, []*SleepSession{&s}); err != nil {
+		return SleepSession{}, err
+	}
+	return s, nil
 }
