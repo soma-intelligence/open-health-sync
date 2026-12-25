@@ -69,6 +69,8 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Daily statistics keep legacy Withings totals when another time zone starts at the corrected
+  boundary. Sealed statistics keep the first hour after a short day on its own date.
 - A quantity record that its source sends again with another end, such as a walk Health Connect extends, now
   takes the new end. It kept the first one. Records stored before are corrected when their source sends them
   again, or when their raw files are read again.

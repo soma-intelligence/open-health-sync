@@ -405,6 +405,15 @@ func TestStatsDaysWithingsSkippedMidnight(t *testing.T) {
 		}
 		sums, _ := daySumsIn(t, ctx, f, user, model.QTModerateActivityTime, sourceZone, "2026-09-06", "2026-09-06")
 		assert.Equal(t, []float64{45}, sums)
+		// New York has a normal midnight at the corrected Santiago start.
+		const override = "America/New_York"
+		before, _ := daySumsIn(t, ctx, f, user, model.QTModerateActivityTime, override, "2026-09-05", "2026-09-05")
+		assert.Empty(t, before)
+		_, ny := daySumsIn(t, ctx, f, user, model.QTModerateActivityTime, override, "2026-09-06", "2026-09-06")
+		require.Equal(t, 1, len(ny.Buckets))
+		assert.Equal(t, "2026-09-06T00:00:00-04:00", ny.Buckets[0].Start.Format(time.RFC3339))
+		assert.EqualValues(t, 1, ny.Buckets[0].Count)
+		assert.True(t, ny.Buckets[0].Sum == 45, "the larger legacy total must win")
 		for _, c := range []struct {
 			loc  *time.Location
 			want string
@@ -423,6 +432,28 @@ func TestStatsDaysWithingsSkippedMidnight(t *testing.T) {
 			assert.EqualValues(t, 1, b.Count)
 		}
 	})
+}
+
+func TestSealedStatsDayAfterSkippedMidnight(t *testing.T) {
+	loc := zone(t, "America/Santiago")
+	midnight := time.Date(2026, 9, 7, 0, 0, 0, 0, loc)
+	from, to := midnight.Add(-5*time.Minute), midnight.Add(5*time.Minute)
+	f := newStatsFixture(t, [2]time.Time{from, to})
+	ctx := WithVault(context.Background(), f.v)
+	for _, view := range []View{ViewMerged, ViewAll} {
+		t.Run(string(view), func(t *testing.T) {
+			got, err := SampleStats(ctx, f.pool, f.tenant, f.sealed, StatsQuery{
+				Type: "heart_rate", Provider: "oura", Interval: IntervalDay, Location: loc, View: view, Start: from, End: to,
+			})
+			require.NoError(t, err)
+			require.Equal(t, 2, len(got.Buckets))
+			assert.Equal(t, "2026-09-06T01:00:00-03:00", got.Buckets[0].Start.Format(time.RFC3339))
+			assert.Equal(t, midnight, got.Buckets[1].Start)
+			for _, b := range got.Buckets {
+				assert.EqualValues(t, 1, b.Count)
+			}
+		})
+	}
 }
 
 func TestStatsDaysWithingsTwoHourClockChange(t *testing.T) {

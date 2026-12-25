@@ -219,17 +219,16 @@ func summaryDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 // has one names the day. Records of another unit than its own are left out: they are never added.
 func mergedDays(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q StatsQuery,
 	start, end time.Time, loc *time.Location, p fusion.Policy) ([]StatsBucket, error) {
-	// Before restatement a Withings total may start just before the gap.
-	from := start
-	if withingsday.Activity(q.Type) && start.In(loc).Hour() != 0 {
-		y, m, d := start.In(loc).Date()
-		if old := time.Date(y, m, d, 0, 0, 0, 0, loc); old.Before(start) {
-			from = old
-		}
-	}
-	n, err := Query{Type: q.Type, Start: from, End: end, Limit: MaxLimit}.normalize(true)
+	n, err := Query{Type: q.Type, Start: start, End: end, Limit: MaxLimit}.normalize(true)
 	if err != nil {
 		return nil, err
+	}
+	// Legacy Withings midnights can fall on either side of the true
+	// boundary in the provider's zone. Merge by stored times as usual,
+	// then apply [start, end) to the corrected starts below.
+	if withingsday.Activity(q.Type) && (q.Provider == "" || q.Provider == "withings") {
+		n.Start = start.Add(-24 * time.Hour)
+		n.End = end.Add(24 * time.Hour)
 	}
 	order := p.Order(q.Type)
 	type dayUnit struct {

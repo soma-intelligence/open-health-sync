@@ -7,6 +7,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 )
 
 // Statistics computed in Go (docs/specs/vault.md, "Aggregates move to Go").
@@ -87,6 +89,11 @@ func (f *folder) start(t time.Time) time.Time {
 	}
 	s := intervalStart(t, f.interval, f.zone)
 	e := s.Add(f.interval)
+	if f.interval == 24*time.Hour {
+		// A date starting at 01:00 can still end at midnight.
+		y, m, d := t.In(f.zone).Date()
+		e = civil.Start(y, m, d+1, f.zone)
+	}
 	// Inside one offset of the zone the wall clock runs with the instants,
 	// so every instant from s to the end of the interval, or to the next
 	// change of offset, starts at s.
