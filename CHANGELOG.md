@@ -56,6 +56,9 @@ release may change the API, the configuration or the database schema.
   `metadata.totals` of a derived day then names the sources of each total.
 - `first_day` and `last_day` of `data.written` also cover the days whose daily totals changed beside those of
   the records: a record that crosses midnight can change the next day.
+- The Python server SDK types an object that can hold other keys as `Dict[str, Any]`: `DailyMetadata`, and also
+  `FHIRLabUpload`, `FHIRClinicalResource` and `FHIRClinicalResourceMeta`, which were `TypedDict` classes. A class
+  made from one of them, or a call such as `FHIRLabUpload(...)`, still runs; a type checker no longer names the keys.
 
 ### Fixed
 
@@ -73,7 +76,8 @@ release may change the API, the configuration or the database schema.
   HRV of the night is a sample too (`hrv_rmssd`), WHOOP fills the day itself, and a deleted recovery clears it.
   With `view=all`, a provider that sends its own summary can have a second row for the day, with the figures its
   summary lacks. A background pass fills the stored days from the stored samples; the HRV of the night of Oura,
-  Eight Sleep and Ultrahuman gets there when their raw files are read again.
+  Eight Sleep and Ultrahuman gets there when their raw files are read again. The digital twin reads steps, resting
+  heart rate and HRV in `/daily`, so a forecast can now have more days to read, or come from other figures.
 - Activity granted again brings back the days of `/daily` that hold heart figures alone. They went with the refusal,
   though their records stayed.
 - Two devices of one Fitbit account that send the same minute, a tracker and a phone, no longer count twice in the

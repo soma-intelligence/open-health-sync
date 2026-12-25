@@ -160,3 +160,36 @@ func TestTwinReadsTheDayInProgress(t *testing.T) {
 		})
 	}
 }
+
+// The twin takes the HRV of a day from the daily summaries: from a row the server derived beside the provider's own,
+// and from a day that has a derived row alone.
+func TestTwinReadsADerivedHRVDay(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, db.TestDB(t))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	store := tenant.New(pool)
+	tn, _, err := store.CreateTenant(ctx, "twin")
+	require.NoError(t, err)
+	u, err := store.CreateUser(ctx, tn.ID, "derived")
+	require.NoError(t, err)
+	summary := func(date string, steps, resting, hrv any, derived bool) {
+		t.Helper()
+		_, err := pool.Exec(ctx, `INSERT INTO ohs_data.daily_summaries
+			(tenant_id, user_id, provider, summary_date, step_count, resting_hr, hrv_avg_ms, derived, content_hash, metadata)
+			VALUES ($1, $2, 'fitbit', $3, $4, $5, $6, $7, $8, jsonb_build_object('derived', $7::boolean))`,
+			tn.ID, u.ID, date, steps, resting, hrv, derived, uuid.NewString())
+		require.NoError(t, err)
+	}
+	summary("2026-03-10", 9000, 58, nil, false)
+	summary("2026-03-10", nil, nil, 41.5, true)
+	summary("2026-03-11", nil, nil, 43.0, true)
+	frame, err := twinDays(ctx, pool, tn.ID, u.ID, TwinQuery{Now: time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC), Location: time.UTC})
+	require.NoError(t, err)
+	day := func(back int) twin.Day { return frame.days[twinDaysBack-1-back] }
+	assert.InDelta(t, 41.5, day(2)[twin.HRV], 0)
+	assert.InDelta(t, 9000, day(2)[twin.StepCount], 0)
+	assert.InDelta(t, 58, day(2)[twin.RestingHeartRate], 0)
+	assert.InDelta(t, 43, day(1)[twin.HRV], 0)
+	assert.True(t, math.IsNaN(day(0)[twin.HRV]))
+}
