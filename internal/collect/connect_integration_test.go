@@ -1244,3 +1244,25 @@ func TestInboundWaitsForDeletionInFlight(t *testing.T) {
 	assert.Equal(t, http.StatusOK, <-done)
 	assert.Equal(t, 0, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs WHERE from_time = to_timestamp(1760000000)`))
 }
+
+// A user token that expired more than a month ago is deleted by the scheduler;
+// a younger one stays, so the audit log can still say it expired.
+func TestSchedulePurgesLongExpiredUserTokens(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	now := time.Now()
+	e.setNow(now)
+	for hash, expires := range map[string]time.Time{
+		"test-hash-old":    now.Add(-31 * 24 * time.Hour),
+		"test-hash-recent": now.Add(-29 * 24 * time.Hour),
+		"test-hash-live":   now.Add(time.Hour),
+	} {
+		_, err := e.pool.Exec(ctx, `INSERT INTO ohs_core.user_tokens (hash, tenant_id, user_id, scopes, expires_at)
+			VALUES ($1, $2, $3, '{read}', $4)`, hash, e.tenantA, e.userA, expires)
+		require.NoError(t, err)
+	}
+	_, err := e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-old'`))
+	assert.Equal(t, 2, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens`))
+}

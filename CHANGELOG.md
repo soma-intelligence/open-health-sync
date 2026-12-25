@@ -41,6 +41,7 @@ release may change the API, the configuration or the database schema.
   `myapp://` one that it answered with a 400.
 - The contract and the docs now say that coverage figures are those of the largest upload or pull of a day, not counts
   of stored records. The figures did not change.
+- User tokens are deleted 30 days after they expire.
 
 ## [0.6.0] - 2026-12-23
 

@@ -49,6 +49,14 @@ const (
 	MaxBackfillWindow = 5 * 365 * 24 * time.Hour
 )
 
+// An expired user token stays for a month: the audit log reads it to tell an
+// expired token from an unknown one (tenant.WhyRefused). A pass deletes at most
+// userTokenPurgeBatch of the older ones.
+const (
+	userTokenGrace      = 30 * 24 * time.Hour
+	userTokenPurgeBatch = 5000
+)
+
 // Defaults of SchedulerConfig.
 const (
 	// DefaultPullConcurrency is the number of pulls in flight per instance.
@@ -525,6 +533,14 @@ func (s *Scheduler) Schedule(ctx context.Context) (int, error) {
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM ohs_core.connect_sessions WHERE expires_at < $1`, now.Add(-time.Hour)); err != nil {
 		return 0, fmt.Errorf("purge connect sessions: %w", err)
+	}
+	// Maintenance across tenants, like the two purges above: it deletes rows
+	// that no longer grant anything and reads no data. A batch keeps the first
+	// pass on an old instance short; the index user_tokens_expires serves it.
+	if _, err := tx.Exec(ctx, `DELETE FROM ohs_core.user_tokens WHERE hash IN (
+		SELECT hash FROM ohs_core.user_tokens WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)`,
+		now.Add(-userTokenGrace), userTokenPurgeBatch); err != nil {
+		return 0, fmt.Errorf("purge user tokens: %w", err)
 	}
 	if err := pruneRuns(ctx, tx, now, s.cfg.Batch); err != nil {
 		return 0, err
