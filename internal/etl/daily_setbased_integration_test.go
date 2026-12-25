@@ -5,10 +5,11 @@
 package etl
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/big"
-	"strconv"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,13 +19,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
-// perDayDerive is the derivation as it was before it became set based: an
-// EXISTS, a sum and an upsert (or a delete) per day. It is kept here as the
-// reference the set based statements are compared with. Clear rows are summed
-// in SQL, as they were; sealed rows are opened and summed per day.
+// perDayDerive is a naive derivation, day by day, kept as the reference the set
+// based one is compared with: a lookup, a read of the records around the day, a
+// quadratic merge (naiveTotals) and an upsert (or a delete) per day.
 func perDayDerive(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*time.Location) (written, skipped int, err error) {
 	const drop = `DELETE FROM ohs_data.daily_summaries
 		WHERE tenant_id = $1 AND user_id = $2 AND content_hash = $3 AND summary_date = $4`
@@ -49,9 +50,7 @@ func perDayDerive(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*tim
 			}
 			continue
 		}
-		loc := days[k]
-		lo := time.Date(k.day.Year(), k.day.Month(), k.day.Day(), 0, 0, 0, 0, loc)
-		sums, err := perDaySums(ctx, tx, sc, k.provider, lo, lo.AddDate(0, 0, 1))
+		sums, loc, err := naiveTotals(ctx, tx, sc, k)
 		if err != nil {
 			return written, skipped, err
 		}
@@ -78,61 +77,129 @@ func perDayDerive(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*tim
 	return written, skipped, nil
 }
 
-// perDaySums is the daily value of each additive type of one provider and
-// day: the per-source sum, then the largest.
-func perDaySums(ctx context.Context, tx TxLike, sc scope, provider string, lo, hi time.Time) (map[string]float64, error) {
-	sums := map[string]float64{}
-	if sc.uv == nil {
-		rows, err := tx.Query(ctx, `
-			SELECT quantity_type, max(total) FROM (
-				SELECT quantity_type,
-				       COALESCE(NULLIF(source_bundle_id, ''), NULLIF(source_name, ''), NULLIF(device_id, ''), '') AS source,
-				       sum(value::numeric)::double precision AS total
-				FROM ohs_data.quantity_samples
-				WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND quantity_type = ANY($4)
-				  AND start_date >= $5 AND start_date < $6
-				GROUP BY 1, 2
-			) per_source
-			GROUP BY quantity_type`,
-			sc.tenant, sc.user, provider, additiveTypes, lo, hi)
-		if err != nil {
-			return nil, err
-		}
-		var qt string
-		var v float64
-		_, err = pgx.ForEachRow(rows, []any{&qt, &v}, func() error { sums[qt] = v; return nil })
-		return sums, err
+// naiveTotals merges each additive type of one provider and day by comparing
+// every record around it with every other. It knows nothing of typed records,
+// and takes a source to have one name.
+func naiveTotals(ctx context.Context, tx TxLike, sc scope, k dayKey) (map[string]DayTotal, *time.Location, error) {
+	orders, err := fusion.LoadPriorities(ctx, tx, sc.tenant, sc.user)
+	if err != nil {
+		return nil, nil, err
 	}
-	type group struct{ qt, source string }
-	totals := map[group]*big.Rat{}
+	byType := map[string][]dayRecord{}
 	for r, err := range openRows(ctx, tx, sc.uv, tQuantity, `
-		SELECT quantity_type, content_hash, start_date, sealed, value, source_bundle_id, source_name, device_id
-		FROM ohs_data.quantity_samples
+		SELECT * FROM ohs_data.quantity_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND quantity_type = ANY($4)
 		  AND start_date >= $5 AND start_date < $6`,
-		[]any{sc.tenant, sc.user, provider, additiveTypes, lo, hi}) {
+		[]any{sc.tenant, sc.user, k.provider, additiveTypes, k.day.AddDate(0, 0, -3), k.day.AddDate(0, 0, 4)}) {
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		v, _ := r.float("value")
-		d, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'g', 15, 64))
-		g := group{r.text("quantity_type"), firstNonEmpty(r["source_bundle_id"], r["source_name"], r["device_id"])}
-		if t := totals[g]; t != nil {
-			t.Add(t, d)
-		} else {
-			totals[g] = d
+		get := func(c string) any { return r[c] }
+		rec := dayRecord{start: r["start_date"].(time.Time), zone: sampleLocation(map[string]any{MetadataTimezone: r.text("tz")})}
+		rec.end = rec.start
+		if end, ok := r["end_date"].(time.Time); ok && end.After(rec.start) {
+			rec.end = end
 		}
+		rec.value, _ = r.float("value")
+		rec.source = DaySource{Source: recordSlug(get), Name: r.text("source_name"), BundleID: r.text("source_bundle_id"),
+			DeviceID: r.text("device_id"), Worn: quantityWorn(recordSlug(get), r["metadata"], get)}
+		byType[r.text("quantity_type")] = append(byType[r.text("quantity_type")], rec)
 	}
-	best := map[string]*big.Rat{}
-	for g, t := range totals {
-		if b := best[g.qt]; b == nil || t.Cmp(b) > 0 {
-			best[g.qt] = t
+	totals := map[string]DayTotal{}
+	var first dayRecord
+	for qt, recs := range byType {
+		on := func(r dayRecord) bool { return dateOnly(r.start.In(r.zone)).Equal(k.day) }
+		order := fusion.NewPolicy(orders, nil).Order(qt)
+		// better ranks source a before source b on the day.
+		better := func(a, b DaySource) bool {
+			rank := func(s DaySource) int {
+				if i := slices.Index(order, s.Source); i >= 0 {
+					return i
+				}
+				return len(order)
+			}
+			if x, y := rank(a), rank(b); x != y {
+				return x < y
+			}
+			if a.Worn != b.Worn {
+				return a.Worn
+			}
+			measure := func(s DaySource) (covered time.Duration, sum *big.Rat) {
+				sum = new(big.Rat)
+				var edges []time.Time
+				for _, r := range recs {
+					if r.source == s && on(r) {
+						sum.Add(sum, ratOf(r.value))
+						edges = append(edges, r.start, r.end)
+					}
+				}
+				slices.SortFunc(edges, time.Time.Compare)
+				for i := 1; i < len(edges); i++ {
+					if slices.ContainsFunc(recs, func(r dayRecord) bool {
+						return r.source == s && on(r) && !r.start.After(edges[i-1]) && !r.end.Before(edges[i])
+					}) {
+						covered += edges[i].Sub(edges[i-1])
+					}
+				}
+				return covered, sum
+			}
+			ca, sa := measure(a)
+			cb, sb := measure(b)
+			if ca != cb {
+				return ca > cb
+			}
+			if c := sa.Cmp(sb); c != 0 {
+				return c > 0
+			}
+			return a.key() < b.key()
 		}
+		t, sum, parts := DayTotal{Unknown: true}, new(big.Rat), map[DaySource]*big.Rat{}
+		for _, r := range recs {
+			if !on(r) || slices.ContainsFunc(recs, func(b dayRecord) bool {
+				if b.source == r.source || b.end.Before(r.start) || b.start.After(r.end) || b.start.Before(r.start.Add(-dayMaxSpan)) {
+					return false
+				}
+				touch := r.start.Before(r.end) && b.start.Before(b.end) && (b.start.Equal(r.end) || b.end.Equal(r.start))
+				return !touch && better(b.source, r.source)
+			}) {
+				continue
+			}
+			if t.Records == 0 {
+				t.Min, t.Max = r.value, r.value
+			}
+			t.Records++
+			t.Min, t.Max = min(t.Min, r.value), max(t.Max, r.value)
+			sum.Add(sum, ratOf(r.value))
+			if parts[r.source] == nil {
+				parts[r.source] = new(big.Rat)
+			}
+			parts[r.source].Add(parts[r.source], ratOf(r.value))
+			if first.zone == nil || r.start.Before(first.start) || r.start.Equal(first.start) && r.zone.String() < first.zone.String() {
+				first = r
+			}
+		}
+		if t.Records == 0 {
+			continue
+		}
+		t.Value, _ = sum.Float64()
+		for s, part := range parts {
+			s.Share, _ = part.Float64()
+			s.Share /= t.Value
+			t.Sources = append(t.Sources, s)
+		}
+		slices.SortFunc(t.Sources, func(a, b DaySource) int {
+			if a.Share != b.Share {
+				return cmp.Compare(b.Share, a.Share)
+			}
+			a.Share, b.Share = 0, 0
+			if better(a, b) {
+				return -1
+			}
+			return 1
+		})
+		totals[qt] = t
 	}
-	for qt, t := range best {
-		sums[qt], _ = t.Float64()
-	}
-	return sums, nil
+	return totals, first.zone, nil
 }
 
 type deriveFunc func(context.Context, TxLike, scope, map[dayKey]*time.Location) (int, int, error)
@@ -295,7 +362,7 @@ func testDeriveDailySummariesMatchesPerDayReference(t *testing.T, e *env) {
 		WHERE tenant_id = $1 AND summary_date = $2`, e.tenant, dateOnly(gone)), "the emptied day lost its derived row")
 }
 
-// The statements a derivation runs do not grow with the days it touches.
+// The statements a derivation runs grow by one for every 31 days it touches.
 func TestDeriveDailySummariesStatementCount(t *testing.T) {
 	eachMode(t, testDeriveDailySummariesStatementCount)
 }
@@ -319,11 +386,12 @@ func testDeriveDailySummariesStatementCount(t *testing.T, e *env) {
 	n, k, err := deriveDailySummaries(ctx, counting, e.modeScope(e.user), days)
 	require.NoError(t, err)
 	assert.Equal(t, [2]int{40, 0}, [2]int{n, k})
-	// One lock, one summary lookup, one read of the samples, one upsert; with
-	// keys, one more lookup for derived rows still stored clear.
-	want := 4
+	// One lock, one read of the order of sources, one summary lookup, two reads of
+	// the samples (31 days and 9), one upsert; with keys, one more lookup for
+	// derived rows still stored clear.
+	want := 6
 	if !e.clear {
-		want = 5
+		want = 7
 	}
 	assert.Equal(t, want, counting.n)
 }

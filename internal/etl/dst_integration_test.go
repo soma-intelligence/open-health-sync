@@ -190,9 +190,9 @@ func TestDerivedSummaryConcurrentJobs(t *testing.T) {
 	}
 }
 
-// Two sources of one provider count the same steps: the day keeps the larger
-// source total, not their sum.
-func TestDerivedSummaryTakesTheLargestSource(t *testing.T) {
+// Two sources of one provider count the same steps: the day keeps those of the
+// watch, also when the phone counted more.
+func TestDerivedSummaryPrefersTheWatch(t *testing.T) {
 	e := newEnv(t)
 	e.register("apple_health", quantityMap)
 	at := time.Date(2026, 9, 30, 15, 0, 0, 0, time.UTC)
@@ -202,7 +202,7 @@ func TestDerivedSummaryTakesTheLargestSource(t *testing.T) {
 	}
 	e.process(e.upload(e.tenant, e.user, "apple_health", "step_count",
 		step(600, "com.apple.health.phone", 0), step(400, "com.apple.health.phone", 30),
-		step(700, "com.apple.health.watch", 0), step(500, "com.apple.health.watch", 30),
+		step(500, "com.apple.health.watch", 0), step(300, "com.apple.health.watch", 30),
 	))
-	assert.Equal(t, []daySteps{{"2026-09-30", 1200}}, e.dailySteps("apple_health"))
+	assert.Equal(t, []daySteps{{"2026-09-30", 800}}, e.dailySteps("apple_health"))
 }

@@ -516,17 +516,26 @@ func TestRestateSetsAsideAPartThatDoesNotOpen(t *testing.T) {
 	}
 	flip()
 
-	for range 2 {
-		_, err := e.restater().Pass(ctx)
-		require.ErrorIs(t, err, vault.ErrOpen, "the key can still be an old one from the cache")
-		require.Empty(t, aside())
-	}
-	e.exec(`UPDATE ohs_sync.restates SET failed_at = failed_at - INTERVAL '11 minutes' WHERE user_id = $1`, e.user)
 	logs := captureLogs(t)
+	// The step of the days finds the same record, after the one of worn.
+	for _, before := range []string{"", "worn 2026-02"} {
+		for range 2 {
+			_, err := e.restater().Pass(ctx)
+			require.ErrorIs(t, err, vault.ErrOpen, "the key can still be an old one from the cache")
+			require.Equal(t, before, aside())
+			e.exec(`UPDATE ohs_sync.restates SET retry_at = NULL WHERE user_id = $1`, e.user)
+		}
+		e.exec(`UPDATE ohs_sync.restates SET failed_at = failed_at - INTERVAL '11 minutes' WHERE user_id = $1`, e.user)
+		if before == "" {
+			_, err := e.restater().Pass(ctx)
+			require.ErrorIs(t, err, vault.ErrOpen)
+			e.exec(`UPDATE ohs_sync.restates SET retry_at = NULL WHERE user_id = $1`, e.user)
+		}
+	}
 	assert.Equal(t, 1, e.pass())
-	assert.Equal(t, "worn 2026-02", aside())
+	assert.Equal(t, "worn 2026-02,days health_connect|2026-02", aside())
 	assert.Equal(t, "false true", e.wornOf(tQuantity))
-	assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("restate: part set aside")))
+	assert.Equal(t, 2, bytes.Count(logs.Bytes(), []byte("restate: part set aside")))
 	assert.NotContains(t, logs.String(), "2026-02 ")
 	assert.Zero(t, e.pass(), "the user is up to date")
 

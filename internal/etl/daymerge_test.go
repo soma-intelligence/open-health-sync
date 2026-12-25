@@ -372,6 +372,23 @@ func TestMergeDayTypeMeasuredOnlyWhenTypedDataMatters(t *testing.T) {
 	assert.Equal(t, 590.0, *got.Measured)
 }
 
+// A typed record of the day before that hides a record without changing the
+// total says nothing of the day: neither does the record it hides.
+func TestMergeDayTypeHiddenByATypedRecordThatChangesNothing(t *testing.T) {
+	yes, no := true, false
+	diary := DaySource{Source: "apple_health", BundleID: "d", Worn: true}
+	phone := DaySource{Source: "apple_health", BundleID: "p"}
+	edge := dayRec(diary, "Europe/Paris", "2026-05-09 23:50", "2026-05-10 00:10", 100)
+	edge.typed = &yes
+	known := dayRec(phone, "Europe/Paris", "2026-05-10 09:00", "2026-05-10 09:10", 500)
+	known.typed = &no
+	got, _ := mergeDayType(testDay, []dayRecord{edge, known,
+		dayRec(phone, "Europe/Paris", "2026-05-10 00:05", "2026-05-10 00:15", 0)}, testOrder)
+	assert.Equal(t, 500.0, got.Value)
+	assert.Nil(t, got.Measured)
+	assert.False(t, got.Unknown)
+}
+
 // A source is described by the records of the day, not by a later day.
 func TestMergeDayTypeSourceDescribedByTheDay(t *testing.T) {
 	before := DaySource{Source: "apple_health", BundleID: "w", Name: "Watch"}

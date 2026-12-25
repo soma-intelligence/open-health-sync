@@ -48,6 +48,12 @@ release may change the API, the configuration or the database schema.
   user with several sources the preferred one can change; an order the user set does not. A background pass
   of the `etl` role applies this to stored records, one user at a time (migration `0069`);
   `ohs admin restate --all` asks for it again, at the end of a rolling upgrade.
+- `/daily` merges steps, energy, distance and floors record by record, as `/samples` does: the watch, then
+  the phone where the watch has nothing. It kept the larger of the two totals. The figures go up on the days
+  the watch counted more than the phone while it was worn, and down when it counted less. On a day of travel,
+  each record counts in its own local day. The order of sources is read when the day is written, and a new
+  order writes the user's days again. A background pass writes the stored days again, without a webhook;
+  `metadata.totals` of a derived day then names the sources of each total.
 
 ### Fixed
 

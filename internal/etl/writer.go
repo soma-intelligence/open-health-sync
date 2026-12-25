@@ -108,14 +108,9 @@ type scope struct {
 	uv       *vault.UserVault
 	hours    hourSet
 	// stale, set by begin, collects the local days of the additive samples the
-	// write removed: the derived row of each is summed again (finish). nil
-	// collects nothing.
+	// write removed, and the days beside them (goneDays): the derived row of
+	// each is merged again (finish). nil collects nothing.
 	stale map[dayKey]*time.Location
-	// refiled, set by begin, holds the content hashes of the samples written
-	// in place of a copy filed elsewhere. Their new start can still be within
-	// the day the copy left, as the copy's zone counts it, so the sum of the
-	// stale days leaves them out: they belong to a day the write touches.
-	refiled map[string]bool
 	// zone is the user's time zone (end_users.timezone), nil when the user
 	// has none: the zone of the local day of a record whose metadata names
 	// no zone of its own (scope.location).
@@ -258,7 +253,7 @@ type batchWrite struct {
 // which acc then does not show.
 func (w *Writer) begin(ctx context.Context, tx TxLike, sc scope, acc *model.MapResult, bulk bulkCounts) (*batchWrite, error) {
 	bw := &batchWrite{w: w, sc: sc, c: Counts{}, aliased: acc.AliasExternalIDs}
-	bw.sc.stale, bw.sc.refiled = map[dayKey]*time.Location{}, map[string]bool{}
+	bw.sc.stale = map[dayKey]*time.Location{}
 	if sc.uv != nil {
 		bw.sc.hours = hourSet{}
 	}
@@ -342,6 +337,9 @@ func (bw *batchWrite) writeRecords(ctx context.Context, tx TxLike, acc *model.Ma
 				return 0, 0, err
 			}
 			acc.QuantitySamples = kept
+			if err := staleRefiled(ctx, tx, sc, kept); err != nil {
+				return 0, 0, err
+			}
 			written, skipped, err := w.writeQuantitySamples(ctx, tx, sc, acc.QuantitySamples)
 			return written, skipped + dropped, err
 		}),
@@ -434,7 +432,7 @@ func (bw *batchWrite) finish(ctx context.Context, tx TxLike, acc *model.MapResul
 		return nil, err
 	}
 	// The days whose additive samples a deletion or a moved date removed are
-	// summed again. The days the batch's own samples touch are left to the
+	// merged again. The days the batch's own samples touch are left to the
 	// caller, which derives them after this write.
 	staleDays := sc.stale
 	for k := range bw.days {

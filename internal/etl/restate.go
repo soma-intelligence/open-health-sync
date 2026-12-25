@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,7 +31,7 @@ import (
 // (Restater.Share).
 
 // restateRules is the version of the rules the pass applies. A release that adds or changes a step raises it.
-const restateRules = 1
+const restateRules = 2
 
 // restateLock is the advisory lock of the process that makes the pass. Losing it
 // (its connection dropped) is harmless: see restateStore.
@@ -89,7 +90,7 @@ func asideOnOpen(err error, part, next string) error {
 }
 
 // restateSteps are the steps of a pass, in order.
-var restateSteps = []restateStep{{"worn", restateWorn}}
+var restateSteps = []restateStep{{"worn", restateWorn}, {"days", restateDays}}
 
 // errRestateUsers is a pass that reached every user and failed for some, each
 // already logged.
@@ -644,4 +645,114 @@ func prefixed(columns string) string {
 		return ""
 	}
 	return ", " + columns
+}
+
+// --- days ---
+
+// daysDense is how many additive samples of one provider a transaction reads at
+// most, unless one day has more: a month with more is done day by day.
+var daysDense = 100_000
+
+// restateDays derives the days of a month again, or a day of a month with many
+// samples, for one provider: the rules of the merge and the user's order of
+// sources, applied to what is stored. after is "provider|2026-04", or
+// "provider|2026-04-14" inside a month that is done in days. It goes month by
+// month, and through the providers of a month by name. It writes no sample, so it
+// takes the locks of deriveDailySummaries and no other.
+func restateDays(ctx context.Context, tx pgx.Tx, sc scope, after string) (string, error) {
+	provider, from, to, part, err := nextDaysPart(ctx, tx, sc, after)
+	if err != nil || part == "" {
+		return "", err
+	}
+	days := map[dayKey]*time.Location{}
+	for day := from; day.Before(to); day = day.AddDate(0, 0, 1) {
+		days[dayKey{provider: provider, day: day}] = sc.location(nil)
+	}
+	if _, _, err := deriveDailySummaries(ctx, tx, sc, days); err != nil {
+		return "", asideOnOpen(fmt.Errorf("etl: restate: %w", err), part, part)
+	}
+	return part, nil
+}
+
+const (
+	// daysNext is the first day from $3 on that can have a total: that of the
+	// first derived row, or of the first additive sample ($4) by its earliest
+	// local date. Any provider will do, so it stops at the first row.
+	daysNext = `SELECT least(
+		(SELECT summary_date FROM ohs_data.daily_summaries
+			WHERE tenant_id = $1 AND user_id = $2 AND derived AND summary_date >= $3::date ORDER BY summary_date LIMIT 1),
+		(SELECT greatest($3::date, ((start_date AT TIME ZONE 'UTC') - INTERVAL '12 hours')::date) FROM ohs_data.quantity_samples
+			WHERE tenant_id = $1 AND user_id = $2 AND quantity_type = ANY($4)
+			  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '14 hours' ORDER BY start_date LIMIT 1))`
+	// daysProviders are the providers after $5 with a derived row or an additive
+	// sample in [$3, $6).
+	daysProviders = `SELECT min(p) FROM (
+		SELECT provider COLLATE "C" AS p FROM ohs_data.daily_summaries
+			WHERE tenant_id = $1 AND user_id = $2 AND derived AND summary_date >= $3::date AND summary_date < $6::date
+		UNION ALL
+		SELECT provider COLLATE "C" FROM ohs_data.quantity_samples
+			WHERE tenant_id = $1 AND user_id = $2 AND quantity_type = ANY($4)
+			  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '14 hours'
+			  AND start_date < ($6::date::timestamp AT TIME ZONE 'UTC') + INTERVAL '12 hours') s
+		WHERE p > $5`
+	// daysMany says whether a provider has more than $7 additive samples there.
+	daysMany = `SELECT count(*) > $7 FROM (SELECT 1 FROM ohs_data.quantity_samples
+		WHERE tenant_id = $1 AND user_id = $2 AND quantity_type = ANY($4) AND provider = $5
+		  AND start_date >= ($3::date::timestamp AT TIME ZONE 'UTC') - INTERVAL '14 hours'
+		  AND start_date < ($6::date::timestamp AT TIME ZONE 'UTC') + INTERVAL '12 hours' LIMIT $7 + 1) s`
+)
+
+// nextDaysPart is the part of the step that follows after: the days from from up
+// to to of provider, named as after names it; part is "" when nothing is left.
+// Like nextWornPart it takes no lock.
+func nextDaysPart(ctx context.Context, tx pgx.Tx, sc scope, after string) (provider string, from, to time.Time, part string, err error) {
+	fail := func(err error) (string, time.Time, time.Time, string, error) {
+		return "", from, to, "", fmt.Errorf("etl: restate: next days: %w", err)
+	}
+	var month time.Time
+	if after != "" {
+		cut := strings.LastIndexByte(after, '|')
+		if cut < 0 {
+			return fail(errors.New("a part without a provider"))
+		}
+		provider = after[:cut]
+		if day, err := time.Parse(dayLayout, after[cut+1:]); err == nil {
+			from, month = day.AddDate(0, 0, 1), time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
+		} else if month, err = time.Parse(monthLayout, after[cut+1:]); err != nil {
+			return fail(fmt.Errorf("a part that is neither a month nor a day: %w", err))
+		}
+	}
+	// The rest of a month done in days goes on with the same provider.
+	inMonth := !from.IsZero() && from.Month() == month.Month()
+	for !inMonth {
+		if !month.IsZero() {
+			from, to = month, month.AddDate(0, 1, 0)
+			var next *string
+			if err := tx.QueryRow(ctx, daysProviders, sc.tenant, sc.user, from, additiveTypes, provider, to).Scan(&next); err != nil {
+				return fail(err)
+			}
+			if next != nil {
+				provider = *next
+				break
+			}
+			month = to
+		}
+		var day *time.Time
+		if err := tx.QueryRow(ctx, daysNext, sc.tenant, sc.user, month, additiveTypes).Scan(&day); err != nil {
+			return fail(err)
+		}
+		if day == nil {
+			return "", from, to, "", nil
+		}
+		provider, month = "", time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
+	}
+	to = month.AddDate(0, 1, 0)
+	var many bool
+	if err := tx.QueryRow(ctx, daysMany, sc.tenant, sc.user, from, additiveTypes, provider, to, daysDense).Scan(&many); err != nil {
+		return fail(err)
+	}
+	if many {
+		return provider, from, from.AddDate(0, 0, 1), provider + "|" + from.Format(dayLayout), nil
+	}
+	return provider, from, to, provider + "|" + month.Format(monthLayout), nil
 }

@@ -103,7 +103,7 @@ func hasDates(samples []model.QuantitySample) bool {
 const anchoredFind = `SELECT n.i, q.*
 	FROM unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::timestamptz[]) AS n(i, provider, hash, quantity_type, start_date)
 	CROSS JOIN LATERAL (
-		SELECT q.id, q.start_date, q.provider, q.tz, q.captured_at, q.content_hash AS hash FROM ohs_data.quantity_samples q
+		SELECT q.id, q.start_date, q.end_date, q.provider, q.tz, q.captured_at, q.content_hash AS hash FROM ohs_data.quantity_samples q
 		WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = n.quantity_type
 		  AND q.start_date BETWEEN n.start_date - $8::interval AND n.start_date + $8::interval
 		  AND q.start_date BETWEEN $9 AND $10
@@ -115,6 +115,7 @@ type anchoredCopy struct {
 	I        int32
 	ID       int64
 	Start    time.Time
+	End      *time.Time
 	Provider string
 	Zone     *string
 	Captured *time.Time
@@ -177,17 +178,11 @@ func zoneMetadata(tz *string) map[string]any {
 }
 
 // removed notes that a stored sample is gone: its hour is computed again, and
-// for an additive type so is the local day it was filed under, in the zone
-// stored with it.
-func (s scope) removed(provider, quantityType string, start time.Time, tz *string) {
+// for an additive type so are the days it counted in (goneDays).
+func (s scope) removed(provider, quantityType string, start time.Time, end *time.Time, tz *string) {
 	s.hours.add(quantityType, start)
-	if s.stale == nil || !isAdditive(quantityType) {
-		return
-	}
-	md := zoneMetadata(tz)
-	k := dayKey{provider: provider, day: localDate(start, md)}
-	if _, ok := s.stale[k]; !ok {
-		s.stale[k] = sampleLocation(md)
+	if s.stale != nil && isAdditive(quantityType) {
+		goneDays(s.stale, provider, start, end, tz)
 	}
 }
 
@@ -235,10 +230,7 @@ func supersedeAnchored(ctx context.Context, tx TxLike, sc scope, samples []model
 		if _, err := tx.Exec(ctx, quantitySupersedeDelete, sc.tenant, sc.user, f.Start, f.ID, f.Provider); err != nil {
 			return nil, 0, fmt.Errorf("replace moved date: %w", err)
 		}
-		sc.removed(f.Provider, samples[f.I].QuantityType, f.Start, f.Zone)
-		if sc.refiled != nil {
-			sc.refiled[f.Hash] = true
-		}
+		sc.removed(f.Provider, samples[f.I].QuantityType, f.Start, f.End, f.Zone)
 	}
 	return dropPositions(samples, drop), len(drop), nil
 }

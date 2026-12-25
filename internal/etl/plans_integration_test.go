@@ -94,16 +94,17 @@ func TestRangeReadsDoNotNeedPlannerStatistics(t *testing.T) {
 		types, buckets = append(types, "step_count"), append(buckets, first.Add(time.Duration(h)*time.Hour))
 	}
 	var idx []int32
-	var providers []string
+	var providers, zones []string
 	for d := range days {
 		at := first.AddDate(0, 0, d)
 		idx, providers = append(idx, int32(d)), append(providers, "oura")
+		zones = append(zones, "UTC")
 		lo, hi = append(lo, at), append(hi, at.AddDate(0, 0, 1))
 	}
 	end := first.AddDate(0, 0, days)
 
 	assert.Zero(t, e.joinWaste(hourSamples, e.tenant, e.user, types, buckets, first, end), "the samples of the hours")
-	assert.Zero(t, e.joinWaste(derivedSamples, e.tenant, e.user, idx, providers, lo, hi, []string{"step_count"}, first, end),
+	assert.Zero(t, e.joinWaste(derivedSamples, e.tenant, e.user, idx, providers, zones, lo, hi, lo, hi, []string{"step_count"}, first, end),
 		"the samples of the days")
 
 	// The buckets of the hours: none is stale, and each finds its group

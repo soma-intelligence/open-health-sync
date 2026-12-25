@@ -63,6 +63,10 @@ type DayTotal struct {
 	Min     float64     `json:"min"`
 	Max     float64     `json:"max"`
 	Sources []DaySource `json:"sources"`
+
+	// from and zone are the start and the time zone of the first counted record.
+	from time.Time
+	zone *time.Location
 }
 
 // dayMaxSpan is how long before a record another one may have started and
@@ -107,32 +111,24 @@ func mergeDayType(day time.Time, recs []dayRecord, order []string) (DayTotal, bo
 	total, ok := mergeDayRecords(day, recs, order)
 	isTyped := func(r dayRecord) bool { return r.typed != nil && *r.typed }
 	if !ok || !slices.ContainsFunc(recs, isTyped) {
-		return total.DayTotal, ok
+		return total, ok
 	}
 	// A typed record counts even when a better source hides it: it can hide
 	// others once it is left out.
-	kept := slices.DeleteFunc(slices.Clone(recs), isTyped)
-	measured := 0.0
-	m, mok := mergeDayRecords(day, kept, order)
-	if mok {
-		measured, total.Unknown = m.Value, total.Unknown || m.Unknown
-	}
+	without, _ := mergeDayRecords(day, slices.DeleteFunc(slices.Clone(recs), isTyped), order)
 	onTheDay := slices.ContainsFunc(recs, func(r dayRecord) bool {
 		return isTyped(r) && dateOnly(r.start.In(r.zone)).Equal(day)
 	})
-	if onTheDay || measured != total.Value {
-		total.Measured = &measured
+	if onTheDay || without.Value != total.Value {
+		total.Measured = &without.Value
+		total.Unknown = total.Unknown || without.Unknown
 	}
-	return total.DayTotal, true
+	return total, true
 }
 
-type typedTotal struct {
-	DayTotal
-}
-
-func mergeDayRecords(day time.Time, recs []dayRecord, order []string) (typedTotal, bool) {
+func mergeDayRecords(day time.Time, recs []dayRecord, order []string) (DayTotal, bool) {
 	streams := dayStreams(day, recs, order)
-	out := typedTotal{}
+	out := DayTotal{}
 	sum := new(big.Rat)
 	for i, s := range streams {
 		part, n := new(big.Rat), 0
@@ -148,6 +144,9 @@ func mergeDayRecords(day time.Time, recs []dayRecord, order []string) (typedTota
 			out.Records++
 			out.Min, out.Max = min(out.Min, r.value), max(out.Max, r.value)
 			out.Unknown = out.Unknown || r.typed == nil
+			if c := r.start.Compare(out.from); out.zone == nil || c < 0 || c == 0 && r.zone.String() < out.zone.String() {
+				out.from, out.zone = r.start, r.zone
+			}
 		}
 		if n > 0 {
 			sum.Add(sum, part)
@@ -287,8 +286,9 @@ func hiddenBy(better []*dayStream, r dayRecord) bool {
 	return false
 }
 
-// ratOf converts a finite value with 15 significant digits, so a day computed
-// again gives the same bits. The caller has dropped values that are not finite.
+// ratOf converts a finite value with 15 significant digits, as value::numeric
+// does, so a day computed again gives the same bits whatever the order of its
+// records. The caller has dropped values that are not finite.
 func ratOf(v float64) *big.Rat {
 	r, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'g', 15, 64))
 	return r

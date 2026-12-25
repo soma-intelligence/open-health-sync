@@ -38,9 +38,10 @@ import (
 //     any figure is deleted. The figures may be sealed, so the summaries are
 //     opened and written back in Go; the names are resolved against
 //     dailyFigures, an allow-list;
-//  6. the local days of the removed additive samples are returned, so the
-//     derived daily row of each is computed again without them (a deleted
-//     step sample no longer counts in its day), and the hours of every
+//  6. the local days of the removed additive samples are returned, with the
+//     days beside them, so the derived daily row of each is computed again
+//     without them (a deleted step sample no longer counts in its day, nor
+//     hides the one of another source), and the hours of every
 //     removed quantity sample go to sc.hours, so their sealed hourly buckets
 //     are recomputed without them (hourly.go).
 //
@@ -82,11 +83,11 @@ var (
 	// deletionSamples and deletionCategory: $4 is the id, $5 the id followed
 	// by "_", $6 the id followed by "`" (see deletionExternalMatch).
 	// It returns, for each removed sample, the summary day it names (if any),
-	// its type, its start and its time zone: promoted clear columns, since the
+	// its type, its times and its time zone: promoted clear columns, since the
 	// metadata may be sealed.
 	deletionSamples = `DELETE FROM ohs_data.quantity_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3` + deletionExternalMatch("$4", "$5", "$6") + `
-		RETURNING to_char(summary_date, 'YYYY-MM-DD'), quantity_type, start_date, tz`
+		RETURNING to_char(summary_date, 'YYYY-MM-DD'), quantity_type, start_date, end_date, tz`
 	deletionCategory = `DELETE FROM ohs_data.category_samples
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3` + deletionExternalMatch("$4", "$5", "$6")
 	deletionNutrition = `DELETE FROM ohs_data.nutrition_logs
@@ -120,8 +121,8 @@ func deletionExternalMatch(id, prefix, upper string) string {
 }
 
 // applyDeletions applies every deletion of the batch. Rows removed are
-// counted in the log line only; tombstones go to c. It returns the local days
-// of the additive samples it removed, whose derived daily rows are stale.
+// counted in the log line only; tombstones go to c. It returns the days whose
+// derived rows the additive samples it removed leave stale (goneDays).
 func applyDeletions(ctx context.Context, tx TxLike, sc scope, dels []model.Deletion, c Counts) (map[dayKey]*time.Location, error) {
 	removed := 0
 	days := map[dayKey]*time.Location{}
@@ -218,15 +219,7 @@ func applyDeletion(ctx context.Context, tx TxLike, sc scope, k recordKey, clear 
 		summaryDays[i] = s.SummaryDate
 		sc.hours.add(s.QuantityType, s.StartDate)
 		if isAdditive(s.QuantityType) {
-			md := map[string]any{}
-			if s.Timezone != nil {
-				md[MetadataTimezone] = *s.Timezone
-			}
-			loc := sampleLocation(md)
-			dk := dayKey{provider: k.provider, day: dateOnly(s.StartDate.In(loc))}
-			if _, ok := days[dk]; !ok {
-				days[dk] = loc
-			}
+			goneDays(days, k.provider, s.StartDate, s.EndDate, s.Timezone)
 		}
 	}
 	tag, err = tx.Exec(ctx, deletionCategory, sc.tenant, sc.user, k.provider, k.id, k.id+"_", k.id+"`")
@@ -267,6 +260,7 @@ type removedSample struct {
 	SummaryDate  *string
 	QuantityType string
 	StartDate    time.Time
+	EndDate      *time.Time
 	Timezone     *string
 }
 
