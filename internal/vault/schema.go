@@ -36,7 +36,8 @@ const SeriesTable = "series_blobs"
 // migration must be placed on purpose (sealed or clear) before the coverage test
 // passes. The columns the vault migration adds (sealed, content_mac, source_key,
 // worn, tz, derived, synthesized, summary_date) are listed with the tables they
-// were added to (daily_summaries had summary_date already). captured_at
+// were added to (daily_summaries had summary_date already), and so is has_sleep
+// (migration 0068). captured_at
 // (migration 0045, later 0053, 0055 and 0062) is clear on the eight tables whose rows
 // a later copy can replace (quantity_samples, category_samples, sleep_sessions, workouts,
 // nutrition_logs, observations, daily_summaries, series_blobs): it is when the raw
@@ -49,7 +50,7 @@ const SeriesTable = "series_blobs"
 // A column stays in clear when SQL filters, sorts or joins on it (ids, tenant,
 // user, provider, record type, times, unit, source_slug, is_primary_source,
 // content_hash, external_id, the parent keys of child tables). The promoted
-// columns source_key, worn, tz, derived, synthesized and summary_date, and the
+// columns source_key, worn, tz, derived, synthesized, has_sleep and summary_date, and the
 // sealed and content_mac columns, are clear too and are added to the tables by
 // the migration that turns the vault on, so they appear in no Sealed list.
 // Everything else is sealed, metadata included.
@@ -152,7 +153,7 @@ var Schema = map[string]Table{
 			{"device_id", 11, KindText},
 			{"metadata", 12, KindJSON},
 		},
-		Clear:    []string{"id", "tenant_id", "user_id", "provider", "source_slug", "external_id", "bedtime_start", "bedtime_end", "content_hash", "ingested_at", "sealed", "content_mac", "source_key", "worn", "synthesized", "captured_at"},
+		Clear:    []string{"id", "tenant_id", "user_id", "provider", "source_slug", "external_id", "bedtime_start", "bedtime_end", "content_hash", "ingested_at", "sealed", "content_mac", "source_key", "worn", "synthesized", "has_sleep", "captured_at"},
 		Identity: []string{"content_hash", "bedtime_start"},
 		MAC:      true,
 	},
