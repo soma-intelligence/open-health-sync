@@ -38,10 +38,17 @@ type DaySource struct {
 	Share       float64 `json:"share"`
 }
 
-// key tells two sources apart. Every name takes part, so two devices of one
-// provider that differ only by device id stay two sources.
+// key tells two sources apart: the bundle id alone when there is one, so a
+// device renamed during the day stays one source, otherwise the name and the
+// device id. /samples groups by the first non-empty of bundle id, name and
+// device id; here two trackers of one provider that have no bundle id stay
+// apart even when they share a name, because they can each record the whole
+// day and the day must not add them.
 func (s DaySource) key() string {
-	return s.Source + "|" + s.BundleID + "|" + s.Name + "|" + s.DeviceID
+	if s.BundleID != "" {
+		return s.Source + "|" + s.BundleID
+	}
+	return s.Source + "||" + s.Name + "|" + s.DeviceID
 }
 
 // DayTotal is the total of one quantity type over one day.
@@ -57,18 +64,29 @@ type DayTotal struct {
 	Sources []DaySource `json:"sources"`
 }
 
+// dayMaxSpan is the longest record that can hide another one, the span of the
+// rule /samples uses for a cumulative quantity (fusion.cumulativeRule).
+const dayMaxSpan = 25 * time.Hour
+
 type dayStream struct {
 	src     DaySource
 	recs    []dayRecord // by start
 	rank    int
 	covered time.Duration // of the day, by its own records
-	longest time.Duration
+	daySum  *big.Rat      // exact sum of its records dated on the day
+	// hide holds the records that can hide another one, by start, and
+	// hideEnd[i] the latest end among hide[:i+1].
+	hide    []dayRecord
+	hideEnd []time.Time
 }
 
 // mergeDayType merges the records of one quantity type near day, a calendar
 // date as midnight UTC. It reports false when no record belongs to that day.
 func mergeDayType(day time.Time, recs []dayRecord, order []string) (DayTotal, bool) {
 	total, ok := mergeDayRecords(day, recs, order)
+	// A typed record counts even when a better source hides it: it can hide
+	// others once it is left out.
+	total.hasTyped = slices.ContainsFunc(recs, func(r dayRecord) bool { return r.typed != nil && *r.typed })
 	if !ok || !total.hasTyped {
 		return total.DayTotal, ok
 	}
@@ -83,7 +101,7 @@ func mergeDayType(day time.Time, recs []dayRecord, order []string) (DayTotal, bo
 
 type typedTotal struct {
 	DayTotal
-	hasTyped bool
+	hasTyped bool // set by mergeDayType
 }
 
 func mergeDayRecords(day time.Time, recs []dayRecord, order []string) (typedTotal, bool) {
@@ -104,7 +122,6 @@ func mergeDayRecords(day time.Time, recs []dayRecord, order []string) (typedTota
 			out.Records++
 			out.Min, out.Max = min(out.Min, r.value), max(out.Max, r.value)
 			out.Unknown = out.Unknown || r.typed == nil
-			out.hasTyped = out.hasTyped || r.typed != nil && *r.typed
 		}
 		if n > 0 {
 			sum.Add(sum, part)
@@ -136,7 +153,7 @@ func dayStreams(day time.Time, recs []dayRecord, order []string) []*dayStream {
 		k := r.source.key()
 		s := by[k]
 		if s == nil {
-			s = &dayStream{src: r.source, rank: slices.Index(order, r.source.Source)}
+			s = &dayStream{rank: slices.Index(order, r.source.Source), daySum: new(big.Rat)}
 			if s.rank < 0 {
 				s.rank = len(order)
 			}
@@ -145,22 +162,32 @@ func dayStreams(day time.Time, recs []dayRecord, order []string) []*dayStream {
 		if r.end.Before(r.start) {
 			r.end = r.start
 		}
-		s.src.Worn = s.src.Worn || r.source.Worn
 		s.recs = append(s.recs, r)
-		s.longest = max(s.longest, r.end.Sub(r.start))
 	}
 	out := slices.Collect(maps.Values(by))
 	for _, s := range out {
 		slices.SortFunc(s.recs, func(a, b dayRecord) int {
 			return cmp.Or(a.start.Compare(b.start), a.end.Compare(b.end), cmp.Compare(a.value, b.value))
 		})
+		s.src = describeSource(s.recs)
 		var until time.Time
 		for _, r := range s.recs {
-			if !dateOnly(r.start.In(r.zone)).Equal(day) || !r.end.After(until) {
+			if r.end.Sub(r.start) <= dayMaxSpan {
+				s.hide = append(s.hide, r)
+				end := r.end
+				if n := len(s.hideEnd); n > 0 && s.hideEnd[n-1].After(end) {
+					end = s.hideEnd[n-1]
+				}
+				s.hideEnd = append(s.hideEnd, end)
+			}
+			if !dateOnly(r.start.In(r.zone)).Equal(day) {
 				continue
 			}
-			s.covered += r.end.Sub(latest(r.start, until))
-			until = r.end
+			s.daySum.Add(s.daySum, ratOf(r.value))
+			if r.end.After(until) {
+				s.covered += r.end.Sub(latest(r.start, until))
+				until = r.end
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b *dayStream) int {
@@ -171,20 +198,52 @@ func dayStreams(day time.Time, recs []dayRecord, order []string) []*dayStream {
 			return 1
 		}
 		return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(wear(a), wear(b)),
-			cmp.Compare(b.covered, a.covered), cmp.Compare(a.src.key(), b.src.key()))
+			cmp.Compare(b.covered, a.covered), b.daySum.Cmp(a.daySum), cmp.Compare(a.src.key(), b.src.key()))
 	})
 	return out
 }
 
+// describeSource gives a source the same description whatever the order its
+// records arrive in: each field comes from the latest record that has it, ties
+// broken by the text. A source is worn when any of its records says so.
+func describeSource(recs []dayRecord) DaySource {
+	src := DaySource{Source: recs[0].source.Source}
+	pick := func(get func(DaySource) string) string {
+		var best dayRecord
+		var text string
+		for _, r := range recs {
+			v := get(r.source)
+			if v == "" {
+				continue
+			}
+			if text == "" || r.end.After(best.end) || r.end.Equal(best.end) && (r.start.After(best.start) ||
+				r.start.Equal(best.start) && v > text) {
+				best, text = r, v
+			}
+		}
+		return text
+	}
+	src.Name = pick(func(s DaySource) string { return s.Name })
+	src.BundleID = pick(func(s DaySource) string { return s.BundleID })
+	src.DeviceID = pick(func(s DaySource) string { return s.DeviceID })
+	src.ProductType = pick(func(s DaySource) string { return s.ProductType })
+	src.DeviceType = pick(func(s DaySource) string { return s.DeviceType })
+	for _, r := range recs {
+		src.Worn = src.Worn || r.source.Worn
+	}
+	return src
+}
+
 // hiddenBy reports whether a better ranked stream has a record that overlaps r: the rule of
-// fusion.GroupActivity, where two intervals that only touch are two records.
+// fusion.GroupActivity, where two intervals that only touch are two records. A record longer
+// than dayMaxSpan hides nothing, as in /samples.
 func hiddenBy(better []*dayStream, r dayRecord) bool {
 	end := latest(r.start, r.end)
 	for _, s := range better {
-		from := r.start.Add(-s.longest)
-		i := sort.Search(len(s.recs), func(i int) bool { return !s.recs[i].start.Before(from) })
-		for ; i < len(s.recs) && !s.recs[i].start.After(end); i++ {
-			b := s.recs[i]
+		// Nothing before first reaches r.start; nothing from last on starts before r ends.
+		first := sort.Search(len(s.hide), func(i int) bool { return !s.hideEnd[i].Before(r.start) })
+		last := sort.Search(len(s.hide), func(i int) bool { return s.hide[i].start.After(end) })
+		for _, b := range s.hide[first:max(first, last)] {
 			if b.end.Before(r.start) {
 				continue
 			}

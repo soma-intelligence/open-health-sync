@@ -3,6 +3,7 @@
 package etl
 
 import (
+	"encoding/json"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -98,8 +99,8 @@ func TestMergeDayType(t *testing.T) {
 // are two sources: the one that recorded more of the day goes first, and the
 // other only fills what the first did not record.
 func TestMergeDayTypeTwoDevicesOfOneProvider(t *testing.T) {
-	a := DaySource{Source: "withings", DeviceID: "dev-a", Worn: true}
-	b := DaySource{Source: "withings", DeviceID: "dev-b", Worn: true}
+	a := DaySource{Source: "withings", Name: "Withings", DeviceID: "dev-a", Worn: true}
+	b := DaySource{Source: "withings", Name: "Withings", DeviceID: "dev-b", Worn: true}
 	day := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
 	recs := []dayRecord{
 		dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 12:00", 4000),
@@ -130,4 +131,217 @@ func TestMergeDayTypeIgnoresNonFiniteValues(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 40.0, got.Value)
 	assert.Equal(t, 1, got.Records)
+}
+
+var (
+	testDay   = time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+	testOrder = []string{"apple_health"}
+)
+
+func shuffled(recs []dayRecord) []dayRecord {
+	out := append([]dayRecord(nil), recs...)
+	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
+// A device renamed during the day is still one source.
+func TestMergeDayTypeRenamedDeviceIsOneSource(t *testing.T) {
+	old := DaySource{Source: "apple_health", BundleID: "com.example.tracker", Name: "Pixel"}
+	renamed := DaySource{Source: "apple_health", BundleID: "com.example.tracker", Name: "Pixel 2"}
+	recs := []dayRecord{
+		dayRec(old, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 4000),
+		dayRec(renamed, "Europe/Paris", "2026-05-10 08:30", "2026-05-10 09:30", 2000),
+	}
+	got, ok := mergeDayType(testDay, recs, testOrder)
+	require.True(t, ok)
+	assert.Equal(t, 6000.0, got.Value)
+	assert.Len(t, got.Sources, 1)
+}
+
+// Two day totals of one provider that cover the same time: the larger goes
+// first, not the one whose device id sorts first.
+func TestMergeDayTypeEqualCoverageLargerTotalWins(t *testing.T) {
+	small := DaySource{Source: "withings", Name: "Withings", DeviceID: "dev-1"}
+	large := DaySource{Source: "withings", Name: "Withings", DeviceID: "dev-2"}
+	recs := []dayRecord{
+		dayRec(small, "Europe/Paris", "2026-05-10 00:00", "2026-05-10 23:59", 900),
+		dayRec(large, "Europe/Paris", "2026-05-10 00:00", "2026-05-10 23:59", 9000),
+	}
+	for range 20 {
+		got, ok := mergeDayType(testDay, shuffled(recs), []string{"withings"})
+		require.True(t, ok)
+		assert.Equal(t, 9000.0, got.Value)
+	}
+}
+
+// The descriptive fields of a source do not depend on which record arrives first.
+func TestMergeDayTypeSourceFieldsDoNotDependOnArrival(t *testing.T) {
+	base := DaySource{Source: "apple_health", BundleID: "com.example.tracker"}
+	first, second, third := base, base, base
+	first.Name, first.ProductType = "Old", "Watch7,1"
+	second.Name = "New"
+	third.Name, third.DeviceType = "New", "watch"
+	recs := []dayRecord{
+		dayRec(first, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 10),
+		dayRec(second, "Europe/Paris", "2026-05-10 10:00", "2026-05-10 11:00", 20),
+		dayRec(third, "Europe/Paris", "2026-05-10 10:00", "2026-05-10 11:00", 30),
+	}
+	want, ok := mergeDayType(testDay, recs, testOrder)
+	require.True(t, ok)
+	require.Len(t, want.Sources, 1)
+	assert.Equal(t, "New", want.Sources[0].Name)
+	assert.Equal(t, "Watch7,1", want.Sources[0].ProductType)
+	assert.Equal(t, "watch", want.Sources[0].DeviceType)
+	for range 30 {
+		got, _ := mergeDayType(testDay, shuffled(recs), testOrder)
+		assert.Equal(t, want, got)
+	}
+}
+
+func TestMergeDayTypeOrderOfSources(t *testing.T) {
+	x := DaySource{Source: "x", BundleID: "bx"}
+	y := DaySource{Source: "y", BundleID: "by"}
+	recs := []dayRecord{
+		dayRec(x, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 10),
+		dayRec(y, "Europe/Paris", "2026-05-10 08:30", "2026-05-10 09:30", 20),
+	}
+	got, _ := mergeDayType(testDay, recs, []string{"x", "y"})
+	assert.Equal(t, 10.0, got.Value)
+	got, _ = mergeDayType(testDay, recs, []string{"y", "x"})
+	assert.Equal(t, 20.0, got.Value)
+}
+
+// The time a source covers counts an overlap once.
+func TestMergeDayTypeCoverageCountsOverlapOnce(t *testing.T) {
+	a := DaySource{Source: "apple_health", BundleID: "a"}
+	b := DaySource{Source: "apple_health", BundleID: "b"}
+	recs := []dayRecord{
+		dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 10),
+		dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 10),
+		dayRec(b, "Europe/Paris", "2026-05-10 08:30", "2026-05-10 10:00", 50),
+	}
+	got, _ := mergeDayType(testDay, recs, testOrder)
+	assert.Equal(t, 50.0, got.Value)
+}
+
+// Only what is dated on the day counts as coverage of the day.
+func TestMergeDayTypeCoverageIsLimitedToTheDay(t *testing.T) {
+	a := DaySource{Source: "apple_health", BundleID: "a"}
+	b := DaySource{Source: "apple_health", BundleID: "b"}
+	recs := []dayRecord{
+		dayRec(a, "Europe/Paris", "2026-05-09 23:00", "2026-05-10 07:00", 5),
+		dayRec(a, "Europe/Paris", "2026-05-10 10:00", "2026-05-10 10:30", 1),
+		dayRec(b, "Europe/Paris", "2026-05-10 10:15", "2026-05-10 11:45", 100),
+	}
+	got, _ := mergeDayType(testDay, recs, testOrder)
+	assert.Equal(t, 100.0, got.Value)
+}
+
+func TestMergeDayTypePointsAndBackwardRecords(t *testing.T) {
+	a := DaySource{Source: "apple_health", BundleID: "a"}
+	b := DaySource{Source: "apple_health", BundleID: "b"}
+	got, _ := mergeDayType(testDay, []dayRecord{
+		dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 08:00", 10),
+		dayRec(b, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 08:00", 20),
+	}, testOrder)
+	assert.Equal(t, 1, got.Records, "two points at one instant are one record")
+
+	worn := a
+	worn.Worn = true
+	got, _ = mergeDayType(testDay, []dayRecord{
+		dayRec(worn, "Europe/Paris", "2026-05-10 09:00", "2026-05-10 08:00", 10),
+		dayRec(b, "Europe/Paris", "2026-05-10 08:30", "2026-05-10 09:30", 20),
+	}, testOrder)
+	assert.Equal(t, 1, got.Records, "an end before the start is a point at the start, and it hides what contains it")
+	assert.Equal(t, 10.0, got.Value)
+}
+
+func TestMergeDayTypeUnknownAndMeasured(t *testing.T) {
+	no, yes := false, true
+	a := DaySource{Source: "apple_health", BundleID: "a"}
+	r1 := dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 10)
+	r1.typed = &no
+	r2 := dayRec(a, "Europe/Paris", "2026-05-10 10:00", "2026-05-10 11:00", 20)
+	r2.typed = &no
+	got, _ := mergeDayType(testDay, []dayRecord{r1, r2}, testOrder)
+	assert.False(t, got.Unknown)
+	assert.Nil(t, got.Measured)
+
+	// A typed record that a better source hides still says the day has typed data.
+	b := DaySource{Source: "apple_health", BundleID: "b"}
+	hidden := dayRec(b, "Europe/Paris", "2026-05-10 08:10", "2026-05-10 08:20", 7)
+	hidden.typed = &yes
+	got, _ = mergeDayType(testDay, []dayRecord{r1, r2, hidden}, []string{"apple_health"})
+	require.NotNil(t, got.Measured)
+	assert.Equal(t, got.Value, *got.Measured)
+}
+
+func TestMergeDayTypeSumIsExact(t *testing.T) {
+	a := DaySource{Source: "apple_health", BundleID: "a"}
+	got, _ := mergeDayType(testDay, []dayRecord{
+		dayRec(a, "Europe/Paris", "2026-05-10 08:00", "2026-05-10 09:00", 0.1),
+		dayRec(a, "Europe/Paris", "2026-05-10 10:00", "2026-05-10 11:00", 0.2),
+	}, testOrder)
+	assert.Equal(t, 0.3, got.Value)
+}
+
+func TestMergeDayTypeDaysOf23And25Hours(t *testing.T) {
+	a := DaySource{Source: "apple_health", BundleID: "a"}
+	spring := time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC)
+	got, _ := mergeDayType(spring, []dayRecord{
+		dayRec(a, "Europe/Paris", "2026-03-28 23:30", "2026-03-28 23:50", 1),
+		dayRec(a, "Europe/Paris", "2026-03-29 00:30", "2026-03-29 00:40", 2),
+		dayRec(a, "Europe/Paris", "2026-03-29 23:30", "2026-03-29 23:50", 4),
+		dayRec(a, "Europe/Paris", "2026-03-30 00:30", "2026-03-30 00:40", 8),
+	}, testOrder)
+	assert.Equal(t, 6.0, got.Value)
+	autumn := time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)
+	got, _ = mergeDayType(autumn, []dayRecord{
+		dayRec(a, "Europe/Paris", "2026-10-24 23:30", "2026-10-24 23:50", 1),
+		dayRec(a, "Europe/Paris", "2026-10-25 00:30", "2026-10-25 00:40", 2),
+		dayRec(a, "Europe/Paris", "2026-10-25 23:30", "2026-10-25 23:50", 4),
+		dayRec(a, "Europe/Paris", "2026-10-26 00:30", "2026-10-26 00:40", 8),
+	}, testOrder)
+	assert.Equal(t, 6.0, got.Value)
+}
+
+// A record longer than the rule's span does not hide what overlaps it.
+func TestMergeDayTypeVeryLongRecordHidesNothing(t *testing.T) {
+	watch := DaySource{Source: "apple_health", BundleID: "w", Worn: true}
+	phone := DaySource{Source: "apple_health", BundleID: "p"}
+	got, _ := mergeDayType(testDay, []dayRecord{
+		dayRec(watch, "Europe/Paris", "2026-05-08 00:00", "2026-05-11 00:00", 99),
+		dayRec(phone, "Europe/Paris", "2026-05-10 09:00", "2026-05-10 09:10", 500),
+	}, testOrder)
+	assert.Equal(t, 500.0, got.Value)
+}
+
+// One long record in a better source must not make every lookup scan the day.
+func TestMergeDayTypeManyRecordsStayFast(t *testing.T) {
+	watch := DaySource{Source: "apple_health", BundleID: "w", Worn: true}
+	phone := DaySource{Source: "apple_health", BundleID: "p"}
+	midnight := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+	recs := []dayRecord{{start: midnight, end: midnight.Add(12 * time.Hour), value: 1, zone: time.UTC, source: watch}}
+	for i := range 28000 {
+		start := midnight.Add(12*time.Hour + time.Duration(i)*time.Second)
+		recs = append(recs, dayRecord{start: start, end: start.Add(time.Second / 2), value: 1, zone: time.UTC, source: watch})
+	}
+	for i := range 30000 {
+		start := midnight.Add(20*time.Hour + time.Duration(i)*100*time.Millisecond)
+		recs = append(recs, dayRecord{start: start, end: start.Add(time.Millisecond), value: 1, zone: time.UTC, source: phone})
+	}
+	begin := time.Now()
+	got, ok := mergeDayType(testDay, recs, testOrder)
+	require.True(t, ok)
+	assert.Equal(t, 58001.0, got.Value)
+	assert.Less(t, time.Since(begin), 500*time.Millisecond)
+}
+
+func TestDayTotalJSONNames(t *testing.T) {
+	m := 4.0
+	b, err := json.Marshal(DayTotal{Value: 5, Measured: &m, Unknown: true, Records: 2, Min: 1, Max: 4, Sources: []DaySource{{
+		Source: "s", Name: "n", BundleID: "b", DeviceID: "d", ProductType: "p", DeviceType: "t", Worn: true, Share: 1,
+	}}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"value":5,"measured":4,"unknown":true,"records":2,"min":1,"max":4,"sources":[{"source":"s","source_name":"n","source_bundle_id":"b","device_id":"d","product_type":"p","device_type":"t","worn":true,"share":1}]}`, string(b))
 }
