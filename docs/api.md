@@ -389,10 +389,13 @@ curl -s "$OHS/v1/users/$USER_ID/workouts?start=2026-11-01&end=2026-12-01&order=d
 `heartrate`), so a wrong name is not mistaken for missing data. The names are listed in
 [data-model.md](data-model.md) and by the MCP tool `list_quantity_types`.
 
-`samples/stats` gives count, sum, mean, min and max per `hour` or per local `day` (the default)
-in the IANA zone `tz` (default UTC), one series per provider, source and unit. A phone and a
-watch that both count steps stay two series: pick one, or the largest, rather than adding
-them up. A year of daily heart rate is one call:
+`samples/stats` gives count, sum, mean, min and max per `hour` or per local `day` (the default) in
+the IANA zone `tz` (default UTC), one series per provider, source and unit. A phone and a watch that
+both count steps stay two series: pick one, or the largest, rather than adding them up. In the
+merged view (the default) one stream is kept per interval, as `samples` ranks them, with one
+exception: on an instance without the vault, or for rows it has not sealed yet, a ring or a band
+known by its device type alone (Health Connect) does not count as worn here, so a phone of the same
+source can be kept instead. A year of daily heart rate is one call:
 
 ```sh
 curl -s "$OHS/v1/users/$USER_ID/samples/stats?type=heart_rate&interval=day&tz=Europe/Paris&start=2026-01-01&end=2027-01-01" \
@@ -491,12 +494,16 @@ Sources are ranked by their `source` (the vendor; the provider when unknown). In
 a stream worn on the body (a watch, a ring, a band) ranks before the others (a phone); a remaining
 tie goes to the provider name, so a sample seen twice is listed once. The device type says what is worn
 when the source sends one (`device_type` in `metadata`); without it, a name with "watch" in it is, and so is
-everything from Garmin, Oura, Polar, Ultrahuman and WHOOP. A sleep session that holds no sleep, such as
-the time in bed of a phone, ranks after every one that holds some, whatever the order of sources. A
-sleep session or a workout that is left out covers no other one. The order of sources is resolved per
-metric, most specific first: the user's order for the metric, for its group (`activity`,
-`heart`, `recovery`, `body`, `sleep`, `workouts`), for every metric (`*`), then the built-in
-order of the group, which names every source. A source missing from an order ranks after every listed one.
+everything from Garmin, Oura, Polar, Ultrahuman and WHOOP. Oura and WHOOP are known as worn when
+they are the record's own source. The same data that reaches the server through Apple Health has the
+source `apple_health`, and only a name with "watch" in it is worn there. A sleep session that holds
+no sleep, such as the time in bed of a phone, ranks after every one that holds some, whatever the
+order of sources. A sleep session or a workout that is left out covers no other one. The order of
+sources is resolved per metric, most specific first: the user's order for the metric, for its group
+(`activity`, `heart`, `recovery`, `body`, `sleep`, `workouts`), for every metric (`*`), then the
+built-in order of the group, which names every connector of a device or a service. A source missing
+from an order, such as a Health Connect application the server does not know, ranks after every
+listed one.
 
 ```bash
 curl -s -X PUT "$OHS/v1/users/$USER_ID/source-priorities" -H "Authorization: Bearer $OHS_KEY" \

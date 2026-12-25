@@ -64,9 +64,12 @@ the metric, then its group, then `*`, then the built-in order of the group. A so
 an order ranks after every listed one. Within one source, a stream worn on the body (a watch, a ring, a band,
 a chest strap) ranks before the others (a phone). The device type tells them apart when the source sends one,
 as Health Connect does. Otherwise a name with "watch" in it is worn, and so is everything from Garmin, Oura,
-Polar, Ultrahuman and WHOOP.
+Polar, Ultrahuman and WHOOP. Oura and WHOOP are known as worn when they are the record's own source. The
+same data that reaches the server through Apple Health has the source `apple_health`, and only a name with
+"watch" in it is worn there.
 
-The built-in orders name every source. They start with:
+The built-in orders name every connector of a device or a service. A Health Connect application that they do not
+name ranks last. They start with:
 
 | Order | First sources |
 |---|---|
