@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/restate"
 )
 
 // All is the key of an order that applies to every metric.
@@ -347,13 +348,17 @@ type Beginner interface {
 }
 
 // SavePriorities replaces every order of a user with p (normalized by the
-// caller). An empty p goes back to the defaults.
+// caller). An empty p goes back to the defaults. The derived records of the
+// user follow in the background (restate.Request).
 func SavePriorities(ctx context.Context, db Beginner, tenantID, userID uuid.UUID, p Priorities) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("fusion: save priorities: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if err := restate.Request(ctx, tx, tenantID, userID); err != nil {
+		return fmt.Errorf("fusion: save priorities: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM ohs_sync.source_priorities WHERE tenant_id = $1 AND user_id = $2`,
 		tenantID, userID); err != nil {
 		return fmt.Errorf("fusion: save priorities: %w", err)
