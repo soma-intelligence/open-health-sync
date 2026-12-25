@@ -403,17 +403,24 @@ func (d Deps) connect(ctx context.Context, tenantID, userID uuid.UUID, provider 
 		return errInactive
 	}
 	// A connection that is active and already backfilled (the user went
-	// through consent again) only gets new tokens.
+	// through consent again, with the same account at the provider) only gets
+	// new tokens. Another account at the provider has a history that was
+	// never asked for, so it is backfilled; the grant of the first account
+	// is not revoked at its provider, as it never was.
 	var prevStatus string
 	var prevBackfill *time.Time
+	var prevAccount *string
 	err = tx.QueryRow(ctx, `
-		SELECT status, initial_backfill_at FROM ohs_sync.connections
+		SELECT status, initial_backfill_at, provider_user_id FROM ohs_sync.connections
 		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 FOR UPDATE`,
-		tenantID, userID, provider).Scan(&prevStatus, &prevBackfill)
+		tenantID, userID, provider).Scan(&prevStatus, &prevBackfill, &prevAccount)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("load connection: %w", err)
 	}
-	backfilled := err == nil && prevStatus == StatusActive && prevBackfill != nil
+	// An id missing on either side (a provider that names none) counts as the
+	// same account.
+	sameAccount := prevAccount == nil || s.providerUserID == nil || *prevAccount == *s.providerUserID
+	backfilled := err == nil && prevStatus == StatusActive && prevBackfill != nil && sameAccount
 	now := d.now()
 	backfillAt := &now
 	if backfilled {

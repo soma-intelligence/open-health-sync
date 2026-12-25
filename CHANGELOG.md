@@ -27,6 +27,7 @@ release may change the API, the configuration or the database schema.
 
 ### Fixed
 
+- Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.
 - Disconnecting or erasing a user no longer cuts another user linked to the same provider account.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes

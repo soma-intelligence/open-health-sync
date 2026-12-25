@@ -920,6 +920,27 @@ func TestReconnectWhileActiveSkipsBackfill(t *testing.T) {
 	assert.NotEqual(t, before, after, "the new tokens are stored")
 }
 
+func TestReconnectWithAnotherAccountBackfills(t *testing.T) {
+	e := newConnEnv(t)
+	t0 := time.Now()
+	e.setNow(t0)
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	e.drain(t)
+	require.Equal(t, 5, e.jobs(t, e.userA, "done"))
+
+	e.setNow(t0.Add(time.Hour))
+	e.connect(t, e.keyA, e.userA, "pu-2")
+	assert.Equal(t, 5, e.jobs(t, e.userA, "pending"), "the new account's own 30 days")
+	assert.Equal(t, 1, e.scalar(t, `SELECT count(*) FROM ohs_sync.connections
+		WHERE provider_user_id = 'pu-2' AND initial_backfill_at > $1`, t0.Add(30*time.Minute)))
+
+	// The same account again: only new tokens.
+	e.drain(t)
+	e.setNow(t0.Add(2 * time.Hour))
+	e.connect(t, e.keyA, e.userA, "pu-2")
+	assert.Zero(t, e.jobs(t, e.userA, "pending"))
+}
+
 func TestInboundFansOutAcrossTenants(t *testing.T) {
 	e := newConnEnv(t)
 	ctx := context.Background()
