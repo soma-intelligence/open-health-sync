@@ -55,8 +55,9 @@ release may change the API, the configuration or the database schema.
 - One sport has one name. A workout stored as `rowing_machine`, `stairs` or `mixed_metabolic_cardio_training`
   is served as `rowing`, `stair_climbing` or `mixed_cardio`, and `/workouts?type=` finds a sport under each
   of its old names. Apple's transition between two sports was served as `swimming_open_water`: it is
-  `transition`. `apple_stand_hour` carried the opposite label: value 0 is `stood`, 1 is `idle`. Stored
-  records are read the new way at once.
+  `transition`. Open water swimming from intervals.icu and Wahoo is `swimming_open_water`, no longer
+  `swimming`, for new workouts and those read again. `apple_stand_hour` carried the opposite label: value 0 is `stood`, 1 is `idle`. Other
+  stored records are read the new way at once.
 - Garmin epochs of a ride, a swim and other sports no longer count as walking and running distance. Rows stored
   before stay; [the recipe](docs/connectors/garmin.md#data-produced) removes them.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes

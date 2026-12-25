@@ -22,14 +22,21 @@ import (
 // activityMaps are the package-level maps whose string values are activity types.
 var activityMaps = map[string]bool{
 	"workoutActivityTypes": true, "exerciseTypes": true, "sportTypes": true, "textSports": true,
-	"workoutAliases": true,
+	"workoutAliases": true, "fitSports": true, "fitSubSports": true,
 }
 
+// activitySets are the package-level sets whose keys are activity types.
+var activitySets = map[string]bool{"canonicalActivities": true}
+
+// activityColumns are the package-level maps of structs written without field names, with the place of
+// the activity type in the struct.
+var activityColumns = map[string]int{"workoutTypes": 1}
+
 // activityLiterals is every activity type a connector writes in its source: the value of a field
-// `activity:` or `ActivityType:`, and the values of the maps above.
-func activityLiterals(t *testing.T) map[string][]string {
+// `activity:` or `ActivityType:`, and those of the tables above. tables are the names of the tables met.
+func activityLiterals(t *testing.T) (found map[string][]string, tables map[string]bool) {
 	t.Helper()
-	found := map[string][]string{}
+	found, tables = map[string][]string{}, map[string]bool{}
 	add := func(fset *token.FileSet, e ast.Expr) {
 		lit, ok := e.(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
@@ -54,13 +61,28 @@ func activityLiterals(t *testing.T) map[string][]string {
 				}
 			case *ast.ValueSpec:
 				for i, name := range n.Names {
-					if !activityMaps[name.Name] || i >= len(n.Values) {
+					if i >= len(n.Values) {
 						continue
 					}
-					if cl, ok := n.Values[i].(*ast.CompositeLit); ok {
-						for _, el := range cl.Elts {
-							if kv, ok := el.(*ast.KeyValueExpr); ok {
-								add(fset, kv.Value)
+					cl, ok := n.Values[i].(*ast.CompositeLit)
+					if !ok {
+						continue
+					}
+					tables[name.Name] = true
+					column, positional := activityColumns[name.Name]
+					for _, el := range cl.Elts {
+						kv, ok := el.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						switch {
+						case activityMaps[name.Name]:
+							add(fset, kv.Value)
+						case activitySets[name.Name]:
+							add(fset, kv.Key)
+						case positional:
+							if row, ok := kv.Value.(*ast.CompositeLit); ok && column < len(row.Elts) {
+								add(fset, row.Elts[column])
 							}
 						}
 					}
@@ -70,15 +92,25 @@ func activityLiterals(t *testing.T) map[string][]string {
 		})
 		return nil
 	}))
-	return found
+	return found, tables
 }
 
 // A connector that writes an activity type the list does not hold, or one the list renames, drifts
 // from the one name per sport.
 func TestConnectorActivitiesAreListed(t *testing.T) {
 	list := model.Activities()
-	found := activityLiterals(t)
+	found, tables := activityLiterals(t)
 	require.NotEmpty(t, found)
+	// A renamed table must not pass unseen.
+	for name := range activityMaps {
+		assert.True(t, tables[name], "no table %s", name)
+	}
+	for name := range activitySets {
+		assert.True(t, tables[name], "no table %s", name)
+	}
+	for name := range activityColumns {
+		assert.True(t, tables[name], "no table %s", name)
+	}
 	for v, where := range found {
 		assert.Equal(t, v, model.CanonicalActivity("", v), "%s is renamed by the list (%v)", v, where)
 		assert.True(t, slices.Contains(list, v), "%s is not in model.Activities (%v)", v, where)

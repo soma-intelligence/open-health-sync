@@ -156,7 +156,7 @@ Each activity of `GET /api/v1/athlete/0/activities` becomes one workout:
 
 | Workout field | From |
 |---|---|
-| `activity_type` | `type`, which uses Strava's names: `Run`, `TrailRun`, `VirtualRun` → `running`; `Ride`, `GravelRide`, `MountainBikeRide`, `VirtualRide` → `cycling`; `Swim`, `OpenWaterSwim` → `swimming`; `WeightTraining` → `traditional_strength_training`; and so on. An unknown type is `other`; the intervals.icu name is always in `metadata.intervals_type` |
+| `activity_type` | `type`, which uses Strava's names: `Run`, `TrailRun`, `VirtualRun` → `running`; `Ride`, `GravelRide`, `MountainBikeRide`, `VirtualRide` → `cycling`; `Swim` → `swimming`; `OpenWaterSwim` → `swimming_open_water`; `WeightTraining` → `traditional_strength_training`; and so on. An unknown type is `other`; the intervals.icu name is always in `metadata.intervals_type` |
 | `start_date`, `end_date` | `start_date` (UTC), or `start_date_local` in the activity's `timezone`; plus `elapsed_time` (s) |
 | `duration_s` | `moving_time` (s), or `elapsed_time` when missing; both are in metadata |
 | `distance_m`, `avg_speed_mps`, `elevation_gain_m` | `distance` (m), `average_speed` (m/s), `total_elevation_gain` (m). A zero distance or speed is left empty |

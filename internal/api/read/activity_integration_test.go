@@ -33,6 +33,7 @@ func TestWorkoutsOfOneSportWhateverItsName(t *testing.T) {
 		for i, w := range []struct{ provider, kind string }{
 			{"health_connect", "rowing_machine"}, {"garmin", "rowing"},
 			{"garmin", "swimming_open_water"}, {"apple_health", "swimming_open_water"},
+			{"dev", "Underwater_Hockey"},
 		} {
 			start := at.Add(time.Duration(i) * 24 * time.Hour)
 			_, err := etl.WriteSynthetic(ctx, f.pool, write, f.tenant, user, w.provider, &model.MapResult{Workouts: []model.Workout{{
@@ -55,7 +56,8 @@ func TestWorkoutsOfOneSportWhateverItsName(t *testing.T) {
 		assert.Equal(t, want, types("rowing_machine"))
 		assert.Equal(t, []string{"garmin:swimming_open_water"}, types("swimming_open_water"))
 		assert.Equal(t, []string{"apple_health:transition"}, types("transition"))
-		assert.Len(t, types(""), 4)
+		assert.Equal(t, []string{"dev:underwater_hockey"}, types("Underwater_Hockey"), "a name stored in mixed case")
+		assert.Len(t, types(""), 5)
 	}
 }
 

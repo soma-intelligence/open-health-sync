@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -757,7 +758,11 @@ func (w *Workout) rename() {
 // transition and not to the swim.
 func workoutTypeWhere(arg func(any) string, name string) string {
 	n := model.CanonicalActivity("", name)
-	names := arg(model.ActivityAliases(n))
+	stored := model.ActivityAliases(n)
+	if !slices.Contains(stored, name) {
+		stored = append(stored, name) // a name stored in mixed case
+	}
+	names := arg(stored)
 	switch n {
 	case "transition":
 		return "(activity_type = ANY(" + names + ") OR (activity_type = 'swimming_open_water' AND provider = 'apple_health'))"

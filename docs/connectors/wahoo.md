@@ -131,7 +131,7 @@ Each workout:
 
 | Workout field | From |
 |---|---|
-| `activity_type` | `workout_type_id`, through Wahoo's workout type table: `BIKING*` and indoor trainers → `cycling`, `RUNNING*` → `running`, `WALKING*` → `walking`, `HIKING` → `hiking`, `SWIMMING_*` → `swimming`, `FE_ROWER` and `ROWING` → `rowing`, `YOGA` → `yoga`, and so on. `255` (UNKNOWN) or a new id is `other`; the id and name are always in `metadata.wahoo_workout_type_id` and `metadata.wahoo_workout_type` |
+| `activity_type` | `workout_type_id`, through Wahoo's workout type table: `BIKING*` and indoor trainers → `cycling`, `RUNNING*` → `running`, `WALKING*` → `walking`, `HIKING` → `hiking`, `SWIMMING_LAP` → `swimming`, `SWIMMING_OPEN_WATER` → `swimming_open_water`, `FE_ROWER` and `ROWING` → `rowing`, `YOGA` → `yoga`, and so on. `255` (UNKNOWN) or a new id is `other`; the id and name are always in `metadata.wahoo_workout_type_id` and `metadata.wahoo_workout_type` |
 | `start_date`, `end_date` | `starts`, plus `duration_total_accum` (or `minutes` without a summary) |
 | `duration_s` | `duration_active_accum`; both durations and `duration_paused_accum` are in metadata |
 | `distance_m`, `avg_speed_mps`, `elevation_gain_m` | `distance_accum`, `speed_avg`, `ascent_accum` (zero is left empty) |
