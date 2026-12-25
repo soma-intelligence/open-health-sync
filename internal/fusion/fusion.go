@@ -128,9 +128,10 @@ func Groups() []string {
 // Defaults is the built-in order of each group and of '*'. The order is a
 // starting point, not a verdict on any vendor: a device worn all day counts
 // steps and daytime heart rate better than one worn at night, and the
-// reverse for sleep and overnight recovery figures. Every source has a place;
-// a new one goes after the sources of its kind, so that nobody who does not
-// have it sees a change.
+// reverse for sleep and overnight recovery figures. Every connector of a
+// device or a service has a place, and so do the Health Connect applications it
+// knows; a new one goes after the sources of its kind, so that nobody who does
+// not have it sees a change. Another application ranks last.
 func Defaults() map[string][]string {
 	orders := map[string][]string{
 		All:           {"apple_health", "oura", "whoop", "polar", "garmin", "fitbit", "samsung_health", "ultrahuman", "withings", "suunto", "coros", "zepp", "xiaomi", "ringconn", "eight_sleep", "google_fit", "health_connect", "wahoo", "intervals_icu", "zwift", "strava"},

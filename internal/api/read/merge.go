@@ -212,9 +212,9 @@ type family struct {
 }
 
 // sessionChain is the chain of sleep sessions and workouts. It falls short only
-// when five sources or more follow one another in one night, each matching the
-// next and better ranked: the last one can then be left out although it is not
-// covered.
+// when five sources or more follow one another, in one night or in workouts that
+// run into each other, each matching the next and better ranked: the last one can
+// then be left out although it is not covered.
 const sessionChain = 3
 
 var (
