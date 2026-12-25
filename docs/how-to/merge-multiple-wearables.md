@@ -117,6 +117,11 @@ Two trackers of one provider that names no application, such as two Withings dev
 by their device id in `daily`: where both count the same hours, one of them counts. `samples` sees them as one source and
 lists the records of both.
 
+To check a step total, request `samples/stats?type=step_count&interval=day` for the same dates
+and compare `sum` with `step_count` in `daily`. Leave out `tz` to use the user's time zone.
+With a different `tz`, the server groups the merged samples by their start time in that zone.
+A late walk can then count toward the next day.
+
 ## 5. Pick the order from your own data
 
 The `compare-sources` recipe shows how far two devices are apart on the days both measured:
@@ -134,7 +139,7 @@ It prints one column per provider, the typical gap and which one reads higher
 
 - `samples/stats` with `view=all` returns one series per provider, source and unit. A phone and a
   watch that both count steps stay two series: do not add them up. The default view is merged, and
-  its days of steps are those of `/daily`.
+  its days of steps in the user's own time zone are those of `/daily`.
 - Nutrition logs and ECG recordings have no merge: two apps logging one meal are two entries.
 - A full backup export should pass `view=all`:
 

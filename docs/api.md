@@ -402,9 +402,9 @@ is one row per interval and nothing counts twice:
   insulin), and of those five in another time zone, are the sum of the merged records, those
   `samples` lists, by the day they start in. `provider` and `source` are the best ranked of the day.
 - Everything else, and every hour, comes from one source per interval, as `samples` ranks them, with
-  one exception: on an instance without the vault, or for rows it has not sealed yet, a ring or a
-  band known by its device type alone (Health Connect) does not count as worn here, so a phone of the
-  same source can be kept instead.
+  one exception when the statistics come from the hourly aggregate. On an instance without the vault,
+  or for rows it has not sealed yet, a ring or a band known by its device type alone (Health Connect)
+  does not count as worn in that aggregate, so a phone of the same source can be kept instead.
 
 With `view=all` there is one series per provider, source and unit. A phone and a watch that both
 count steps stay two series: do not add them up. A year of daily heart rate is one call:
