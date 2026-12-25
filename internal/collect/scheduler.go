@@ -133,6 +133,10 @@ type Scheduler struct {
 	d   Deps
 	q   *queue.Pull
 	cfg SchedulerConfig
+
+	// appSubs is when each set of keys with application subscriptions is
+	// looked at next (appsubs.go).
+	appSubs appSubsState
 }
 
 // NewScheduler returns the pull scheduler. Deps needs Pool, Raw and Box.
@@ -176,7 +180,7 @@ func NewScheduler(d Deps, cfg SchedulerConfig) *Scheduler {
 // does not leave half claimed jobs.
 func (s *Scheduler) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		s.scheduleLoop(ctx)
@@ -184,6 +188,10 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	go func() {
 		defer wg.Done()
 		s.subscribeLoop(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		s.appSubsLoop(ctx)
 	}()
 	s.workLoop(ctx)
 	wg.Wait()
@@ -242,6 +250,24 @@ func (s *Scheduler) subscribeLoop(ctx context.Context) {
 			slog.ErrorContext(ctx, "collect: subscribe pending", "error", err)
 		}
 		done()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// appSubsLoop keeps the application subscriptions of the providers that have
+// them, one pass per tick under ctx, so a stop ends it. The API role answers
+// the provider's challenge during a create; at start it may not listen yet,
+// and the first retry comes a minute later.
+func (s *Scheduler) appSubsLoop(ctx context.Context) {
+	t := time.NewTicker(s.cfg.Tick)
+	defer t.Stop()
+	for {
+		// MaintainAppSubscriptions logs its own failures.
+		_, _ = s.MaintainAppSubscriptions(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -512,7 +538,7 @@ func (s *Scheduler) Schedule(ctx context.Context) (int, error) {
 // slugs are the providers this instance pulls: Deps.Slugs when set, else
 // the providers of active connections; either way only those the instance's
 // keys or a tenant's run as an OAuth connector.
-func (s *Scheduler) slugs(ctx context.Context, tx pgx.Tx) ([]string, error) {
+func (s *Scheduler) slugs(ctx context.Context, tx querier) ([]string, error) {
 	candidates := s.d.Slugs
 	if candidates == nil {
 		// A loose scan of connections_provider_user: one index probe per

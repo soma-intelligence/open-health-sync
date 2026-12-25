@@ -30,6 +30,9 @@ release may change the API, the configuration or the database schema.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.
 - Disconnecting or erasing a user no longer cuts another user linked to the same provider account.
+- Oura webhook subscriptions are created and renewed by the server. An instance with Oura users and a public https
+  address starts receiving Oura notifications after the upgrade; `OHS_OURA_SUBSCRIPTIONS=off` keeps the manual way
+  ([oura.md](docs/connectors/oura.md#5-webhooks)).
 - Garmin epochs of a ride, a swim and other sports no longer count as walking and running distance. Rows stored
   before stay; [the recipe](docs/connectors/garmin.md#data-produced) removes them.
 - `scripts/restore.sh` refuses an archive that names a database role this Postgres does not have, before it changes
