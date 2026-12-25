@@ -97,11 +97,11 @@ func (h *Handlers) resume(ctx context.Context, tx pgx.Tx, o inboundOwner, provid
 				SELECT 1 FROM ohs_sync.pull_jobs j
 				WHERE j.tenant_id = c.tenant_id AND j.user_id = c.user_id AND j.provider = c.provider
 				  AND j.status = 'parked' AND j.trigger = 'backfill'
-				  AND j.from_time >= c.initial_backfill_at - make_interval(secs => $4::double precision))
+				  AND j.finished_at >= c.initial_backfill_at)
 			THEN NULL ELSE c.initial_backfill_at END
 		WHERE c.tenant_id = $1 AND c.user_id = $2 AND c.provider = $3 AND c.status = 'needs_reauth'
 		  AND c.broken_reason = 'missing_scope' AND c.access_token_enc IS NOT NULL
-		RETURNING c.broken_since`, o.tenant, o.user, provider, MaxBackfillWindow.Seconds()).Scan(&since)
+		RETURNING c.broken_since`, o.tenant, o.user, provider).Scan(&since)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

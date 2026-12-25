@@ -152,6 +152,30 @@ func TestGrantResumedQueuesAParkedFirstBackfillAgain(t *testing.T) {
 		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA), "the backfill windows are pending again")
 }
 
+// A finished backfill is not queued again by a later pause and resume: only the
+// parked jobs of the current backfill count.
+func TestGrantResumedKeepsAFinishedBackfillFinished(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	t0 := time.Now().Truncate(time.Second)
+	e.setNow(t0)
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	e.notifyGrant(t, "pu-1", "paused")
+	e.setNow(t0.Add(2 * time.Hour))
+	e.notifyGrant(t, "pu-1", "resumed")
+	_, err := e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	e.exec(t, `UPDATE ohs_sync.pull_jobs SET status = 'done' WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA)
+
+	e.notifyGrant(t, "pu-1", "paused")
+	e.setNow(t0.Add(4 * time.Hour))
+	e.notifyGrant(t, "pu-1", "resumed")
+	_, err = e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs
+		WHERE user_id = $1 AND trigger = 'backfill' AND status = 'pending'`, e.userA), "a finished backfill stays finished")
+}
+
 // A subscription dropped while the connection was paused is queued again.
 func TestGrantResumedQueuesTheSubscriptionAgain(t *testing.T) {
 	e := newConnEnv(t)
