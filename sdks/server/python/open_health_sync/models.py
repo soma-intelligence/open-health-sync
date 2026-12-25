@@ -43,6 +43,16 @@ WebhookEventType = Literal["data.written", "data.deleted", "data.erased", "user.
 # Provider fields kept as is, plus timezone (IANA name) when known.
 Metadata = Dict[str, Any]
 
+# Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+# those of a day the server added up from samples (`derived` is true).
+# Any key can be there. The schema names these:
+#   timezone (str)
+#   derived (bool): True when the server added the day up from samples.
+#   basal_kcal (float)
+#   distance_cycling_m (float)
+#   totals (Dict[str, DayTotal]): What each total of a derived day is made of, by quantity type.
+DailyMetadata = Dict[str, Any]
+
 # Orders of source slugs, best first, keyed by metric, group or `*`.
 SourceOrders = Dict[str, List[str]]
 
@@ -60,9 +70,32 @@ LabStatus = Literal["preliminary", "final", "amended", "corrected", "cancelled"]
 # HL7 v3 ObservationInterpretation flags; HH, LL and AA are the critical ones. An upload may send `critical`, stored as AA.
 LabInterpretation = Literal["H", "L", "N", "A", "HH", "LL", "AA"]
 
+# A FHIR R4 Bundle, DiagnosticReport or Observation of category laboratory. A
+# DiagnosticReport's results are resolved in the Bundle (by fullUrl or Type/id) or in
+# its contained resources. See docs/labs.md for the elements read and those rejected.
+# Any key can be there. The schema names these:
+#   resourceType (Literal["Bundle", "DiagnosticReport", "Observation"])
+FHIRLabUpload = Dict[str, Any]
+
 # The consent categories a share link can hold: those with records in the FHIR view.
 # location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
 ShareCategory = Literal["activity", "heart", "blood_pressure", "glucose", "respiratory", "body", "sleep", "other"]
+
+# A FHIR R4 resource of the user's health records as the health system wrote it, under
+# this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
+# the elements of its type in the FHIR specification; only those below are listed here.
+# Any key can be there. The schema names these:
+#   resourceType (Literal["Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure", "DiagnosticReport"])
+#   id (str)
+#   meta (FHIRClinicalResourceMeta)
+#   identifier (List[Dict[str, Any]]): The health system's own identifiers, then its resource id.
+FHIRClinicalResource = Dict[str, Any]
+
+# Any key can be there. The schema names these:
+#   source (str)
+#   lastUpdated (str): When the resource last changed here.
+#   profile (List[str]): The profiles the health system claims.
+FHIRClinicalResourceMeta = Dict[str, Any]
 
 
 class SetupStatus(TypedDict):
@@ -1316,20 +1349,6 @@ class NutritionLog(_NutritionLogRequired, total=False):
     external_id: Optional[str]
 
 
-class DailyMetadata(TypedDict, total=False):
-    """Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
-    those of a day the server added up from samples (`derived` is true).
-    """
-
-    timezone: str
-    # True when the server added the day up from samples.
-    derived: bool
-    basal_kcal: float
-    distance_cycling_m: float
-    # What each total of a derived day is made of, by quantity type.
-    totals: Dict[str, DayTotal]
-
-
 class _DayTotalRequired(TypedDict):
     # The total, in the unit of the quantity type.
     value: float
@@ -1933,15 +1952,6 @@ class LabResultInput(_LabResultInputRequired, total=False):
     performer: str
     # Why there is no value (a FHIR data absent reason code).
     absent: str
-
-
-class FHIRLabUpload(TypedDict):
-    """A FHIR R4 Bundle, DiagnosticReport or Observation of category laboratory. A
-    DiagnosticReport's results are resolved in the Bundle (by fullUrl or Type/id) or in
-    its contained resources. See docs/labs.md for the elements read and those rejected.
-    """
-
-    resourceType: Literal["Bundle", "DiagnosticReport", "Observation"]
 
 
 class LabUploadResponse(TypedDict):
@@ -2573,30 +2583,6 @@ class FHIRDiagnosticReportBundleEntry(_FHIRDiagnosticReportBundleEntryRequired, 
 
 class FHIRDiagnosticReportBundleEntrySearch(TypedDict, total=False):
     mode: Literal["match"]
-
-
-class FHIRClinicalResource(TypedDict):
-    """A FHIR R4 resource of the user's health records as the health system wrote it, under
-    this server's `id`, `meta.source`, `subject` and references (docs/fhir.md). It holds
-    the elements of its type in the FHIR specification; only those below are listed here.
-    """
-
-    resourceType: Literal["Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure", "DiagnosticReport"]
-    id: str
-    meta: FHIRClinicalResourceMeta
-    # The health system's own identifiers, then its resource id.
-    identifier: List[Dict[str, Any]]
-
-
-class _FHIRClinicalResourceMetaRequired(TypedDict):
-    source: str
-    # When the resource last changed here.
-    lastUpdated: str
-
-
-class FHIRClinicalResourceMeta(_FHIRClinicalResourceMetaRequired, total=False):
-    # The profiles the health system claims.
-    profile: List[str]
 
 
 class _FHIRClinicalBundleRequired(TypedDict):
