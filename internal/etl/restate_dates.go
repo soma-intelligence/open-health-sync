@@ -16,6 +16,7 @@ import (
 
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
+	"github.com/soma-intelligence/open-health-sync/internal/withingsday"
 )
 
 // --- dates ---
@@ -55,8 +56,10 @@ var dateOnlySources = map[string][]string{
 	},
 }
 
-// dateProviders are the keys of dateOnlySources, dateTypes the types of any of them.
+// The dates pass also repairs Withings activity spans in their provider zone.
+// All their quantity types already occur among the date-only sources.
 var dateProviders, dateTypes = func() (providers, types []string) {
+	providers = append(providers, "withings")
 	for p, of := range dateOnlySources {
 		providers, types = append(providers, p), append(types, of...)
 	}
@@ -188,6 +191,22 @@ func (r datedRow) spans(day time.Time) (to time.Time, ok bool) {
 	return time.Time{}, false
 }
 
+// withingsRepair selects only spans produced by the old mapper around a
+// midnight change. Verify the sealed provider metadata and device before moving.
+func (r datedRow) withingsRepair(day time.Time) (datedMove, bool) {
+	loc, ok := loadZone(textOf(r.Zone))
+	if !ok || !withingsday.Activity(r.Type) {
+		return datedMove{}, false
+	}
+	y, m, d := day.Date()
+	old := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if !old.Equal(r.Start) || !old.AddDate(0, 0, 1).Add(-time.Second).Equal(r.End) {
+		return datedMove{}, false
+	}
+	start, end := dateSpan(day, day.AddDate(0, 0, 1).Add(-time.Second), loc)
+	return datedMove{row: r, start: start, end: end}, dateOnly(start.In(loc)).Equal(day) && (!start.Equal(r.Start) || !end.Equal(r.End))
+}
+
 // datedMove is a row and where it goes.
 type datedMove struct {
 	row        datedRow
@@ -257,10 +276,22 @@ func restateDatesOf(ctx context.Context, tx pgx.Tx, sc scope, month time.Time) e
 		day                          time.Time
 	}
 	copies := map[figure][]datedRow{}
+	var open []datedRow
+	var repairs []datedMove
 	for _, r := range found {
 		day, ok := namedDate(r.ExternalID)
-		if !ok || !slices.Contains(dateOnlySources[r.Provider], r.Type) ||
+		if !ok ||
 			day.Year() != month.Year() || day.Month() != month.Month() || !sc.keepsDay(day) {
+			continue
+		}
+		if r.Provider == "withings" {
+			if m, ok := r.withingsRepair(day); ok {
+				repairs = append(repairs, m)
+				open = append(open, r)
+			}
+			continue
+		}
+		if !slices.Contains(dateOnlySources[r.Provider], r.Type) {
 			continue
 		}
 		hash := r.Hash
@@ -282,7 +313,6 @@ func restateDatesOf(ctx context.Context, tx pgx.Tx, sc scope, month time.Time) e
 		start, end := dateSpan(day, to, zone)
 		return r.Start.Equal(start) && r.End.Equal(end) && localDate(start, zoneMetadata(r.Zone)).Equal(day)
 	}
-	var open []datedRow
 	for k, rs := range copies {
 		if len(rs) == 1 && inPlace(rs[0], k.day) {
 			delete(copies, k)
@@ -296,6 +326,17 @@ func restateDatesOf(ctx context.Context, tx pgx.Tx, sc scope, month time.Time) e
 	}
 
 	var moves []datedMove
+	for _, m := range repairs {
+		// An unzoned activity uses UTC even if the account has a zone.
+		row := opened[m.row.ID]
+		loc, ok := loadZone(textOf(metaText(row["metadata"], MetadataTimezone)))
+		if !ok || loc.String() != textOf(m.row.Zone) {
+			continue
+		}
+		if _, _, ok := withingsday.Span(m.row.ExternalID, m.row.Type, row.text("device_id"), m.row.Start, m.row.End, loc); ok {
+			moves = append(moves, m)
+		}
+	}
 	var gone []datedRow
 	for k, rs := range copies {
 		byDate := func(r datedRow) bool {
@@ -384,10 +425,10 @@ var errDatedGone = errors.New("a row went meanwhile")
 // places are in.
 func moveDated(ctx context.Context, tx pgx.Tx, sc scope, moves []datedMove, opened map[int64]Row) error {
 	t := vault.Schema[tQuantity]
-	var tz *string
+	var userZone *string
 	if sc.zone != nil {
 		name := sc.zone.String()
-		tz = &name
+		userZone = &name
 	}
 	var (
 		ids               []int64
@@ -397,6 +438,10 @@ func moveDated(ctx context.Context, tx pgx.Tx, sc scope, moves []datedMove, open
 		wd                window
 	)
 	for _, m := range moves {
+		tz := userZone
+		if m.row.Provider == "withings" {
+			tz = m.row.Zone
+		}
 		to := m.row
 		to.Start, to.End, to.Zone = m.start, m.end, tz
 		sc.removed(to.Provider, to.removed())

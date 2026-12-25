@@ -30,7 +30,7 @@ import (
 // (Restater.Share).
 
 // restateRules is the version of the rules the pass applies. A release that adds or changes a step raises it.
-const restateRules = 5
+const restateRules = 6
 
 // restateLock is the advisory lock of the process that makes the pass. Losing it
 // (its connection dropped) is harmless: see restateStore.

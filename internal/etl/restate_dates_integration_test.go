@@ -112,12 +112,12 @@ func TestRestateDatesMovesADay(t *testing.T) {
 			job := e.upload(e.tenant, e.user, "polar", "activity", `{}`)
 			e.run(job)
 			rest := func() string {
-				return e.asStored(`SELECT (to_jsonb(q) - '{start_date,end_date,tz,sealed}'::text[])::text FROM ohs_data.quantity_samples q WHERE user_id = $1`, e.user)
+				return e.asStored(`SELECT (to_jsonb(q) - '{start_date,end_date,tz,sealed}'::text[])::text FROM ohs_data.quantity_samples q WHERE tenant_id = $2 AND user_id = $1`, e.user, e.tenant)
 			}
 			opened := func() string {
 				var v string
 				require.NoError(t, e.read().QueryRow(context.Background(), `SELECT value || source_name || device_model || metadata::text
-						FROM ohs_data.quantity_samples WHERE user_id = $1`, e.user).Scan(&v))
+						FROM ohs_data.quantity_samples WHERE tenant_id = $2 AND user_id = $1`, e.user, e.tenant).Scan(&v))
 				return v
 			}
 			before, values := rest(), opened()
@@ -127,7 +127,7 @@ func TestRestateDatesMovesADay(t *testing.T) {
 			loc := zoneOf(t, zone)
 			assert.Equal(t, []string{time.Date(2026, 5, 10, 0, 0, 0, 0, loc).UTC().Format(time.RFC3339) + " 9000"}, e.starts())
 			assert.Equal(t, time.Date(2026, 5, 10, 23, 59, 59, 0, loc).UTC().Format(time.RFC3339),
-				e.asStored(`SELECT to_char(end_date AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM ohs_data.quantity_samples WHERE user_id = $1`, e.user))
+				e.asStored(`SELECT to_char(end_date AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') FROM ohs_data.quantity_samples WHERE tenant_id = $2 AND user_id = $1`, e.user, e.tenant))
 			assert.Equal(t, map[float64]string{9000: zone}, e.sampleZones())
 			assert.Equal(t, []daySteps{{"2026-05-10", 9000}}, e.dailySteps("polar"))
 			assert.Equal(t, before, rest())
@@ -633,5 +633,22 @@ func TestRestateDatesMovesTheHeartFigures(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "2026-01-10 42", days())
 		assert.Equal(t, []string{"2026-01-09T15:00:00Z 42"}, e.starts())
+	})
+}
+
+func TestRestateDatesWithingsLegacyMidnight(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		loc := zoneOf(t, "America/Santiago")
+		e.setZone("Asia/Tokyo") // never move the provider's date to the account zone
+		a, b := span("withings", "2026-09-05", loc, 100), span("withings", "2026-09-06", loc, 200)
+		a.Metadata = map[string]any{"timezone": loc.String()}
+		b.Metadata = a.Metadata
+		e.spans(time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC), a, b)
+		e.again()
+		assert.Equal(t, []daySteps{{"2026-09-05", 100}, {"2026-09-06", 200}}, e.dailySteps("withings"))
+		assert.Equal(t, 2, e.stored(`SELECT count(*) FROM ohs_data.quantity_samples WHERE tenant_id=$1 AND user_id=$2 AND tz=$3 AND (start_date,end_date) IN (('2026-09-05 04:00:00Z'::timestamptz,'2026-09-06 03:59:59Z'::timestamptz),('2026-09-06 04:00:00Z','2026-09-07 02:59:59Z'))`, e.tenant, e.user, loc.String()))
+		before := e.allVersions()
+		e.again()
+		assert.Equal(t, before, e.allVersions())
 	})
 }

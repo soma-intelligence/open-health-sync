@@ -302,15 +302,15 @@ func TestDerivedDayKeepsItsSources(t *testing.T) {
 			Totals   map[string]DayTotal `json:"totals"`
 		}
 		var raw []byte
-		require.NoError(t, e.read().QueryRow(context.Background(), `SELECT metadata FROM ohs_data.daily_summaries WHERE user_id = $1`, e.user).Scan(&raw))
+		require.NoError(t, e.read().QueryRow(context.Background(), `SELECT metadata FROM ohs_data.daily_summaries WHERE tenant_id = $2 AND user_id = $1`, e.user, e.tenant).Scan(&raw))
 		require.NoError(t, json.Unmarshal(raw, &md))
 		assert.Equal(t, "Europe/Paris", md.Timezone)
 		assert.Equal(t, map[string]DayTotal{model.QTStepCount: {Value: 4000, Unknown: true, Records: 2, Min: 1000, Max: 3000, Sources: []DaySource{
 			{Source: "dev", Name: "Apple Watch", Worn: true, Share: 0.75}, {Source: "dev", Name: "iPhone", Share: 0.25}}}}, md.Totals)
 		if !e.clear {
 			assert.EqualValues(t, 0, e.stored(`SELECT num_nonnulls(step_count, active_kcal, total_kcal, distance_m, floors_climbed, metadata)
-				FROM ohs_data.daily_summaries WHERE user_id = $1`, e.user), "no figure in a clear column")
-			assert.EqualValues(t, 1, e.stored(`SELECT count(*) FROM ohs_data.daily_summaries WHERE user_id = $1 AND sealed IS NOT NULL`, e.user))
+				FROM ohs_data.daily_summaries WHERE tenant_id = $2 AND user_id = $1`, e.user, e.tenant), "no figure in a clear column")
+			assert.EqualValues(t, 1, e.stored(`SELECT count(*) FROM ohs_data.daily_summaries WHERE tenant_id = $2 AND user_id = $1 AND sealed IS NOT NULL`, e.user, e.tenant))
 		}
 	})
 }
