@@ -98,3 +98,34 @@ func TestQuantity_PreProvenanceRecordIsUnchanged(t *testing.T) {
 	assert.InDelta(t, 58, s.Value, 0.001, "the reading itself is untouched")
 	assert.NotEmpty(t, s.ContentHash)
 }
+
+// The field of the line wins, then HealthKit's own metadata key, then nothing: a source that does not say
+// is not a source that says no.
+func TestWasUserEntered(t *testing.T) {
+	yes, no := true, false
+	for name, tc := range map[string]struct {
+		field    any
+		metadata map[string]any
+		want     *bool
+	}{
+		"not said":            {nil, nil, nil},
+		"field true":          {true, nil, &yes},
+		"field false":         {false, nil, &no},
+		"metadata bool":       {nil, map[string]any{"HKWasUserEntered": true}, &yes},
+		"metadata number":     {nil, map[string]any{"HKWasUserEntered": 1.0}, &yes},
+		"metadata text":       {nil, map[string]any{"HKWasUserEntered": "0"}, &no},
+		"metadata unreadable": {nil, map[string]any{"HKWasUserEntered": "maybe"}, nil},
+		"the field wins":      {false, map[string]any{"HKWasUserEntered": true}, &no},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := map[string]any{}
+			if tc.field != nil {
+				rec["wasUserEntered"] = tc.field
+			}
+			if tc.metadata != nil {
+				rec["metadata"] = tc.metadata
+			}
+			assert.Equal(t, tc.want, userEntered(rec))
+		})
+	}
+}

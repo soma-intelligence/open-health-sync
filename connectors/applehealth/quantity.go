@@ -69,7 +69,7 @@ func (m *mapper) mapQuantity(record map[string]any, userID string) (*model.MapRe
 		DeviceID:       stringField(record, "device"),
 		ProductType:    stringField(record, "productType"),
 		DeviceModel:    stringField(record, "deviceModel"),
-		WasUserEntered: boolField(record, "wasUserEntered"),
+		WasUserEntered: userEntered(record),
 		ExternalID:     sampleExternalID(record),
 		QuantityType:   canonicalType,
 		Value:          value,
@@ -228,6 +228,42 @@ func stringField(record map[string]any, key string) string {
 func boolField(record map[string]any, key string) *bool {
 	b, ok := record[key].(bool)
 	if !ok {
+		return nil
+	}
+	return &b
+}
+
+// userEntered says whether the source typed the value by hand. The field of the line wins, then
+// HealthKit's own metadata key (a bool, 0 or 1, or the text "0", "1", "true", "false"), then nothing:
+// a source that does not say is not a source that says no.
+func userEntered(record map[string]any) *bool {
+	if b := boolField(record, "wasUserEntered"); b != nil {
+		return b
+	}
+	md, _ := record["metadata"].(map[string]any)
+	var b bool
+	switch v := md["HKWasUserEntered"].(type) {
+	case bool:
+		b = v
+	case float64:
+		switch v {
+		case 0:
+			b = false
+		case 1:
+			b = true
+		default:
+			return nil
+		}
+	case string:
+		switch v {
+		case "0", "false":
+			b = false
+		case "1", "true":
+			b = true
+		default:
+			return nil
+		}
+	default:
 		return nil
 	}
 	return &b

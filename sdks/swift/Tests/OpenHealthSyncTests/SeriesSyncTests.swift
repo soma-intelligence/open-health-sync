@@ -566,6 +566,14 @@ final class HealthKitTypeTableTests: XCTestCase {
             RoutePointLine(timestamp: at, latitude: 48.85, longitude: 2.35))
     }
 
+    // A sample that does not say whether it was typed by hand is not a sample measured by a device.
+    func testUserEnteredIsNilWhenHealthKitDoesNotSay() {
+        XCTAssertNil(HealthKitLines.userEntered(nil))
+        XCTAssertNil(HealthKitLines.userEntered(["HKTimeZone": "Europe/Paris"]))
+        XCTAssertEqual(HealthKitLines.userEntered(["HKWasUserEntered": true]), true)
+        XCTAssertEqual(HealthKitLines.userEntered(["HKWasUserEntered": false]), false)
+    }
+
     func testSeriesKinds() {
         XCTAssertTrue(HealthKitChangeSource.readsSeries(HKSeriesType.workoutRoute()))
         XCTAssertTrue(HealthKitChangeSource.readsSeries(HKObjectType.electrocardiogramType()))

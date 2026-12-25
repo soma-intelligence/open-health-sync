@@ -293,8 +293,9 @@ the token.
 | `electrocardiograms/*.csv` | ECG recording line and its voltage lines (microvolts in the file, volts on the line), one part per ECG. The name and birth date in the file header are never read |
 
 Every `MetadataEntry` goes to the line's `metadata`; `HKWasUserEntered` also sets
-`wasUserEntered`; the `device` description gives `device`, `deviceModel`, `productType`,
-`deviceManufacturer` and `deviceSoftwareVersion`. Anything else (`ActivitySummary`, clinical
+`wasUserEntered`, and a record that does not say leaves `was_user_entered` null; the `device`
+description gives `device`, `deviceModel`, `productType`, `deviceManufacturer` and
+`deviceSoftwareVersion`. Anything else (`ActivitySummary`, clinical
 records, types the server does not store) is left out and counted by type in the summary, as is
 a record that cannot be read (a date or value that does not parse).
 

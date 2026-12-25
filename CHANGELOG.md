@@ -25,6 +25,12 @@ release may change the API, the configuration or the database schema.
   the project's app. `ohs import` sends it. It is stored with the part, which is processed as before, and only keeps
   the part from counting as a live sync.
 
+### Changed
+
+- The iOS SDK no longer says that a value was measured when HealthKit does not say whether it was typed by
+  hand: `was_user_entered` is then null, and the server reads HealthKit's own field when an app sends it.
+  New records only.
+
 ### Fixed
 
 - Connecting another account of the same provider now pulls that account's history.
