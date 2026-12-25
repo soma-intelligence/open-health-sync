@@ -96,6 +96,8 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 		// Durations in seconds: the day's moderate and intense activity.
 		{quantityType: model.QTModerateActivityTime, unit: "s", value: a.Moderate},
 		{quantityType: model.QTVigorousActivityTime, unit: "s", value: a.Intense},
+		{quantityType: model.QTLightActivityTime, unit: "s", value: a.Soft},
+		{quantityType: model.QTTotalEnergyBurned, unit: "kcal", value: a.TotalCalories},
 	} {
 		add(m.quantityType, m.unit, m.value)
 	}

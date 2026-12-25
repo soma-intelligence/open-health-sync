@@ -96,7 +96,7 @@ func paris(t *testing.T) *time.Location {
 func TestMapDailyActivity(t *testing.T) {
 	line := fixture(t, DataTypeDailyActivity, 0)
 	res := mustMap(t, DataTypeDailyActivity, line)
-	require.Len(t, res.QuantitySamples, 5)
+	require.Len(t, res.QuantitySamples, 8)
 	require.Empty(t, model.CanonicalizeUnits(&res), "seconds convert to the storage unit")
 	assertCanonical(t, res.QuantitySamples)
 	m := byType(res.QuantitySamples)
@@ -567,3 +567,17 @@ func TestOffsetZone(t *testing.T) {
 
 // isEmpty reports whether a returned result holds no record.
 func isEmpty(r model.MapResult) bool { return r.IsEmpty() }
+
+func TestMapDailyActivity_TotalEnergyAndQuietTime(t *testing.T) {
+	line := edit(t, fixture(t, DataTypeDailyActivity, 0), map[string]any{
+		"total_calories": 2410, "low_activity_time": 9000, "sedentary_time": 28800})
+	res := mustMap(t, DataTypeDailyActivity, line)
+	require.Empty(t, model.CanonicalizeUnits(&res))
+	m := byType(res.QuantitySamples)
+	assert.InDelta(t, 2410, m[model.QTTotalEnergyBurned].Value, 1e-9)
+	assert.InDelta(t, 150, m[model.QTLightActivityTime].Value, 1e-9)
+	assert.InDelta(t, 480, m[model.QTSedentaryTime].Value, 1e-9)
+	assert.Equal(t, 28800.0, m[model.QTStepCount].Metadata["sedentary_time"], "the metadata copy stays")
+	line = edit(t, line, map[string]any{"sedentary_time": nil})
+	assert.NotContains(t, byType(mustMap(t, DataTypeDailyActivity, line).QuantitySamples), model.QTSedentaryTime)
+}

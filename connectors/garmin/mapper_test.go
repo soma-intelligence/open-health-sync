@@ -418,3 +418,32 @@ func TestOffsetZone(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestMapDaily_IntensityMinutes(t *testing.T) {
+	line := func(fields map[string]any) []byte {
+		var obj map[string]any
+		require.NoError(t, json.Unmarshal(garminfake.Summaries(DataTypeDailies)[0], &obj))
+		for k, v := range fields {
+			obj[k] = v
+		}
+		b, err := json.Marshal(obj)
+		require.NoError(t, err)
+		return b
+	}
+	res := mapLine(t, DataTypeDailies, line(map[string]any{
+		"moderateIntensityDurationInSeconds": 1800, "vigorousIntensityDurationInSeconds": 600}))
+	require.Empty(t, model.CanonicalizeUnits(&res))
+	q := byType(res)
+	require.Len(t, q[model.QTModerateActivityTime], 1)
+	require.Len(t, q[model.QTVigorousActivityTime], 1)
+	assert.InDelta(t, 30, q[model.QTModerateActivityTime][0].Value, 1e-9)
+	assert.InDelta(t, 10, q[model.QTVigorousActivityTime][0].Value, 1e-9)
+	assert.Equal(t, "min", q[model.QTModerateActivityTime][0].Unit)
+	assert.Equal(t, "2026-03-01", q[model.QTModerateActivityTime][0].Metadata[model.MetadataSummaryDate])
+
+	res = mapLine(t, DataTypeDailies, line(map[string]any{
+		"moderateIntensityDurationInSeconds": -5, "vigorousIntensityDurationInSeconds": 90000}))
+	q = byType(res)
+	assert.NotContains(t, q, model.QTModerateActivityTime, "a negative duration gives no sample")
+	assert.NotContains(t, q, model.QTVigorousActivityTime, "more than a day gives no sample")
+}

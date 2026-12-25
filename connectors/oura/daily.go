@@ -33,11 +33,12 @@ func dayWindow(dataType, day, timestamp string, md map[string]any) (time.Time, t
 }
 
 // mapDailyActivity turns one daily_activity document into step_count,
-// active_energy_burned, distance_walking_running, moderate_activity_time and
-// vigorous_activity_time samples for its day. Oura's distance is the
-// equivalent walking distance of the day's movement; its medium and high
-// activity time (seconds) are the moderate and vigorous minutes. The activity
-// score and the time spent at each intensity stay in metadata too.
+// active_energy_burned, total_energy_burned, distance_walking_running and the
+// light, moderate, vigorous and sedentary time samples for its day. Oura's
+// distance is the equivalent walking distance of the day's movement; its low,
+// medium and high activity time and its sedentary time (seconds) are the
+// provider's own classes. The activity score and the time spent at each
+// intensity stay in metadata too.
 func mapDailyActivity(line []byte, userID string) (*model.MapResult, error) {
 	var a DailyActivity
 	if err := decode(DataTypeDailyActivity, line, &a); err != nil {
@@ -72,6 +73,9 @@ func mapDailyActivity(line []byte, userID string) (*model.MapResult, error) {
 		{quantityType: model.QTDistanceWalkingRunning, unit: "m", value: a.EquivalentWalkingDistance},
 		{quantityType: model.QTModerateActivityTime, unit: "s", value: a.MediumActivityTime},
 		{quantityType: model.QTVigorousActivityTime, unit: "s", value: a.HighActivityTime},
+		{quantityType: model.QTTotalEnergyBurned, unit: "kcal", value: a.TotalCalories},
+		{quantityType: model.QTLightActivityTime, unit: "s", value: a.LowActivityTime},
+		{quantityType: model.QTSedentaryTime, unit: "s", value: a.SedentaryTime},
 	} {
 		if m.value == nil {
 			continue

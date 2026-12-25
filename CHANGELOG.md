@@ -9,6 +9,11 @@ release may change the API, the configuration or the database schema.
 
 ### Added
 
+- Total energy of the day from Oura, Withings and Polar (`total_energy_burned`), which fills `total_kcal` in
+  `/daily`; Garmin's minutes of moderate and vigorous activity; and two new types, `light_activity_time`
+  (Oura, Withings) and `sedentary_time` (Oura, Polar). They were in `metadata`, where they stay too. What is
+  already stored gets them when its raw files are read again (docs/self-hosting.md). Migration `0067` adds
+  the two codes.
 - `OHS_HOSTED_METRICS=true`, for an instance run as a hosted service, counts in its own database how projects read
   samples, with an API key or a user token: answers by class, empty and nonempty reads, and the first complete read,
   per project and UTC day. It also notes the first live sync of each project: the first time a real source, not the

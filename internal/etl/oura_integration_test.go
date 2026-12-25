@@ -74,6 +74,12 @@ func TestOuraPullThenDeleteWebhook(t *testing.T) {
 		assert.Equal(t, unit, got, qt)
 		assert.NotZero(t, n, qt)
 	}
+	// Oura's own total energy of the day fills total_kcal of the derived day.
+	var total float64
+	require.NoError(t, e.read().QueryRow(ctx, `SELECT total_kcal FROM ohs_data.daily_summaries
+		WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND summary_date = '2026-03-01'`,
+		e.tenant, e.user, oura.Slug).Scan(&total))
+	assert.InDelta(t, 2500.0, total, 1e-9, "total_calories of the day")
 	nightSamples := func() int {
 		var n int
 		require.NoError(t, e.read().QueryRow(ctx, `SELECT count(*) FROM ohs_data.quantity_samples

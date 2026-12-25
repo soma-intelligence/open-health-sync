@@ -130,7 +130,7 @@ requests.
 | Exercise | workouts: activity type from the Polar sport, start (local time and `start_time_utc_offset`), duration, distance, calories, average and maximum heart rate; training load, running index and the Polar sport names in the metadata |
 | Sleep | sleep sessions (light, deep, REM, interruptions as awake time, sleep score) with phases from the hypnogram, and `heart_rate` samples from the sleep heart rate |
 | Nightly Recharge | quantity samples `hrv_rmssd` (ms) and `respiratory_rate`; ANS charge, average heart rate, beat-to-beat interval and the status codes in the metadata |
-| Daily activity | quantity samples per day: `step_count`, `active_energy_burned`, `distance_walking_running` (distance from steps); the daily summary is derived from them |
+| Daily activity | quantity samples per day: `step_count`, `active_energy_burned`, `distance_walking_running` (distance from steps), `total_energy_burned` (`calories`) and `sedentary_time` (`inactive_duration`, stored in minutes); the daily summary is derived from them |
 | Continuous heart rate | `heart_rate` samples |
 | Physical info | `body_mass`, `height`, `resting_heart_rate`, `vo2_max`; maximum heart rate in the metadata |
 

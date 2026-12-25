@@ -22,7 +22,8 @@ const (
 
 // mapDaily turns one daily summary into a DailySummary, day total samples
 // (step_count, distance_walking_running, active_energy_burned,
-// basal_energy_burned, flights_climbed, resting_heart_rate) and heart_rate
+// basal_energy_burned, flights_climbed, resting_heart_rate, and the minutes
+// of moderate and vigorous intensity) and heart_rate
 // samples from timeOffsetHeartRateSamples.
 //
 // Garmin re-sends a day's summary with growing totals while the day is open,
@@ -108,6 +109,8 @@ func mapDaily(line []byte, userID string) (*model.MapResult, error) {
 		{model.QTBasalEnergyBurned, "kcal", d.BMRKilocalories, inRange(d.BMRKilocalories, maxDailyKcal)},
 		{model.QTFlightsClimbed, "count", d.FloorsClimbed, inRange(d.FloorsClimbed, maxDailyFloors)},
 		{model.QTRestingHeartRate, "bpm", d.RestingHeartRate, inBounds(d.RestingHeartRate, 20, 250)},
+		{model.QTModerateActivityTime, "s", d.ModerateIntensityDuration, inRange(d.ModerateIntensityDuration, 86400)},
+		{model.QTVigorousActivityTime, "s", d.VigorousIntensityDuration, inRange(d.VigorousIntensityDuration, 86400)},
 	} {
 		if !m.ok {
 			continue

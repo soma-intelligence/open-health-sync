@@ -291,7 +291,7 @@ func TestMapActivity(t *testing.T) {
 		assert.Equal(t, 2500.0, q.Metadata["total_calories"])
 		assert.Equal(t, 11400, q.Metadata["active_duration_s"])
 	}
-	require.Len(t, byType, 3)
+	require.Len(t, byType, 5)
 	assert.Equal(t, 10000.0, byType[model.QTStepCount].Value)
 	assert.Equal(t, "count", byType[model.QTStepCount].Unit)
 	assert.Equal(t, 700.0, byType[model.QTActiveEnergyBurned].Value)
@@ -373,4 +373,16 @@ func TestMap_MalformedIsError(t *testing.T) {
 		_, err := mapLine(t, dt, `{"date":12,"start_time":12,"id":12,"heart_rate_samples":"x","modified":5}`)
 		assert.Error(t, err, dt)
 	}
+}
+
+func TestMapActivity_TotalEnergyAndQuietTime(t *testing.T) {
+	res, err := mapLine(t, DataTypeActivity,
+		`{"start_time":"2026-03-04T00:00:00","steps":9000,"calories":2300,"inactive_duration":"PT7H30M"}`)
+	require.NoError(t, err)
+	require.Empty(t, model.CanonicalizeUnits(&res))
+	got := map[string]float64{}
+	for _, s := range res.QuantitySamples {
+		got[s.QuantityType] = s.Value
+	}
+	assert.Equal(t, map[string]float64{model.QTStepCount: 9000, model.QTTotalEnergyBurned: 2300, model.QTSedentaryTime: 450}, got)
 }
