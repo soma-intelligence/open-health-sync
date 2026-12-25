@@ -20,7 +20,10 @@ export type HealthSyncErrorCode =
   | "permission_denied"
   /** The health store failed (locked device, Health Connect unreachable). */
   | "health_store"
-  /** The Keychain or the Android Keystore refused to keep or give the credentials. */
+  /**
+   * The Keychain or the Android Keystore refused to keep or give the credentials, or what was
+   * kept for the last user could not be deleted.
+   */
   | "storage"
   /** The native side answered something this package cannot read. */
   | "decode"

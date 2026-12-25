@@ -6,11 +6,13 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.openhealthsync.sdk.healthconnect.SignInStore
 
 /**
  * Where to upload and with which user token, kept between runs because a background sync
@@ -19,18 +21,18 @@ import javax.crypto.spec.GCMParameterSpec
  * The token is encrypted with an AES key that never leaves the Android Keystore; the
  * ciphertext and the base URL are in the app's private preferences. Nothing here is logged.
  */
-internal class CredentialStore(context: Context) {
+internal class CredentialStore(context: Context) : SignInStore {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** The base URL of the server; null when no credentials are stored. */
-    val baseUrl: String? get() = prefs.getString(KEY_BASE_URL, null)
+    override val baseUrl: String? get() = prefs.getString(KEY_BASE_URL, null)
 
     /**
      * The user token; null when none is stored or it can no longer be decrypted (the
      * preferences were restored on another device, whose keystore has no such key).
      */
-    fun token(): String? {
+    override fun token(): String? {
         val stored = prefs.getString(KEY_TOKEN, null) ?: return null
         return try {
             decrypt(stored)
@@ -39,12 +41,19 @@ internal class CredentialStore(context: Context) {
         }
     }
 
-    fun save(baseUrl: String, token: String) {
+    override fun save(baseUrl: String, token: String) {
         prefs.edit().putString(KEY_BASE_URL, baseUrl).putString(KEY_TOKEN, encrypt(token)).apply()
     }
 
-    fun clear() {
-        prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).apply()
+    /**
+     * Deletes the credentials, off the disk when it returns, else it throws, and the
+     * background results nobody has read.
+     */
+    override fun clear() {
+        HealthSyncBridge.dropBuffered()
+        if (!prefs.edit().remove(KEY_BASE_URL).remove(KEY_TOKEN).commit()) {
+            throw IOException("the credentials could not be deleted")
+        }
         try {
             keyStore().deleteEntry(KEY_ALIAS)
         } catch (_: Exception) {

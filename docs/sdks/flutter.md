@@ -330,7 +330,7 @@ One object, `OpenHealthSyncHealth.instance`. Every method is a `Future`; a failu
 | `availability()` | `available`, `updateRequired` (Android 13 and lower: the Health Connect app must be installed or updated) or `unavailable` |
 | `isAvailable()` | Whether `availability()` is `available`. False on the web and on desktops |
 | `setCredentials(baseUrl:, userToken:)` | Stores where to upload and the user token ([credentials](#credentials)) |
-| `clearCredentials()` | Forgets them, for example at sign out |
+| `clearCredentials()` | The sign out: forgets them and, on Android, everything kept for the user ([sign out](#sign-out)) |
 | `requestAuthorization(types, background:, history:)` | Shows the system screen and returns an `AuthorizationResult` |
 | `sync(types:)` | Reads what changed and uploads it; returns a `SyncReport`. Without `types`, every type the native SDK reads |
 | `flush(force:)` | Android: uploads the queue without reading. iOS: an empty report |
@@ -448,6 +448,29 @@ whenever your server gives a new token, and the next upload uses it. A backgroun
 expired token loses nothing: on Android the parts stay queued, on iOS the anchor does not move.
 The token is never logged and never appears in an error.
 
+### Sign out
+
+When a phone goes from one person to another, call `clearCredentials()` between the two, and wait
+for it. Storing the second person's token with `setCredentials` alone is not a sign out: the
+plugin takes it for a renewed token of the same person.
+
+```dart
+await health.clearCredentials(); // the first person signs out
+await health.setCredentials(baseUrl: baseUrl, userToken: tokenOfTheNextPerson);
+```
+
+- **Android**: the credentials go first, so an upload in flight stops; its `sync()` fails with
+  `not_configured`. Then the plugin cancels the background job and deletes the upload queue, the
+  changes tokens and the background results nobody has read. Nothing read for the first person
+  goes up as the second, who starts from a full read. Call `enableBackgroundSync` again for the
+  next person. If something cannot be deleted, `clearCredentials()` throws `storage_error`: call
+  it again. `setCredentials` waits for a `clearCredentials` that is still running, and when no
+  credentials are stored it first deletes what a sign out left behind, or throws the same error.
+  If the app was closed before `clearCredentials()` completed, call it again at the next start.
+- **iOS**: the credentials are forgotten and the observers stop. There is no upload queue. The
+  sync positions of HealthKit and the background sync request are kept, so the next person's sync
+  goes on from where the last one stopped, not from a full read.
+
 ### Background sync
 
 `enableBackgroundSync` needs the credentials first, and the background entitlement or
@@ -489,6 +512,7 @@ the server's `requestId`.
 | `store_locked` | iOS: HealthKit cannot be read while the device is locked |
 | `api_error` | The server answered with an error |
 | `network_error` | The request did not reach the server |
+| `storage_error` | Android: what was kept for the last user could not be deleted ([sign out](#sign-out)) |
 | `invalid_argument`, `health_store_error` | A refused argument; anything else the store reports |
 
 On iOS a failed upload throws (`api_error`, `network_error`) and the next sync sends the same

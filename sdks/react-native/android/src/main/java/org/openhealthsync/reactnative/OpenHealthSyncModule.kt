@@ -13,6 +13,7 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -22,6 +23,7 @@ import org.json.JSONObject
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectRecordType
 import org.openhealthsync.sdk.healthconnect.HealthConnectSync
+import org.openhealthsync.sdk.healthconnect.SignOutFailedException
 
 /**
  * The Turbo Native Module `OpenHealthSync` on Android. Every call goes to the Kotlin SDK's
@@ -61,25 +63,25 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
             promise.reject("invalid_argument", "baseUrl must be an http or https URL and userToken must not be empty")
             return
         }
-        try {
-            store.save(baseUrl, userToken)
-            promise.resolve(null)
-        } catch (e: Exception) {
-            promise.reject("storage", "the Android Keystore could not keep the credentials (${e.javaClass.simpleName})")
+        runInOrder(promise) {
+            try {
+                HealthSyncRuntime.gate(reactApplicationContext).signIn(baseUrl, userToken)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SignOutFailedException) {
+                throw e
+            } catch (e: Exception) {
+                throw Rejection("storage", "the Android Keystore could not keep the credentials (${e.javaClass.simpleName})")
+            }
+            null
         }
     }
 
     override fun clearCredentials(promise: Promise) {
-        run(promise) {
-            HealthConnectSync.stopObserving(reactApplicationContext)
-            // What was read for this user must not go up under the next one's token, and the
-            // next user starts from a full backfill.
-            HealthSyncRuntime.createSync(reactApplicationContext)?.let { sync ->
-                sync.queue.clear()
-                HealthConnectSync.allSupportedTypes.forEach(sync::resetAnchor)
-            }
-            store.clear()
-            store.clearLastBackgroundSync()
+        // What was read for this user must not go up under the next one's token, and the next
+        // user starts from a full backfill.
+        runInOrder(promise) {
+            HealthSyncRuntime.gate(reactApplicationContext).signOut()
             null
         }
     }
@@ -150,14 +152,16 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
     ) {
         // `frequency` is the iOS setting; Health Connect has no push, so the job polls.
         val recordTypes = recordTypes(types, promise) ?: return
-        run(promise) {
-            sync() // rejects when not configured or unavailable
-            HealthConnectSync.enableBackgroundDelivery(
-                reactApplicationContext,
-                recordTypes,
-                Duration.ofMinutes(intervalMinutes.toLong().coerceAtLeast(1)),
-                requireUnmeteredNetwork,
-            )
+        runInOrder(promise) {
+            HealthSyncRuntime.gate(reactApplicationContext).inOrder {
+                sync() // rejects when not configured or unavailable
+                HealthConnectSync.enableBackgroundDelivery(
+                    reactApplicationContext,
+                    recordTypes,
+                    Duration.ofMinutes(intervalMinutes.toLong().coerceAtLeast(1)),
+                    requireUnmeteredNetwork,
+                )
+            }
             null
         }
     }
@@ -190,17 +194,28 @@ class OpenHealthSyncModule(reactContext: ReactApplicationContext) : NativeOpenHe
 
     /** Runs [block] off the main thread and settles [promise] with its result or its failure. */
     private fun run(promise: Promise, block: suspend () -> Any?) {
-        scope.launch {
-            try {
-                promise.resolve(block())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Rejection) {
-                promise.reject(e.code, e.message)
-            } catch (e: Exception) {
-                val (code, message) = HealthSyncRuntime.failure(e)
-                promise.reject(code, message)
-            }
+        scope.launch { settle(promise, block) }
+    }
+
+    /**
+     * [run], started at once on the calling thread, up to where [block] first waits. The gate
+     * gives turns in that order, and finishes a sign-out even when this module is invalidated
+     * meanwhile.
+     */
+    private fun runInOrder(promise: Promise, block: suspend () -> Any?) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { settle(promise, block) }
+    }
+
+    private suspend fun settle(promise: Promise, block: suspend () -> Any?) {
+        try {
+            promise.resolve(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Rejection) {
+            promise.reject(e.code, e.message)
+        } catch (e: Exception) {
+            val (code, message) = HealthSyncRuntime.failure(e)
+            promise.reject(code, message)
         }
     }
 

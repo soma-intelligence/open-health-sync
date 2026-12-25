@@ -9,9 +9,13 @@ import java.io.File
 import java.io.IOException
 import org.openhealthsync.sdk.OhsApiException
 import org.openhealthsync.sdk.OhsClient
+import org.openhealthsync.sdk.healthconnect.BackgroundRun
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectSync
 import org.openhealthsync.sdk.healthconnect.HealthConnectSyncFactory
+import org.openhealthsync.sdk.healthconnect.SignInGate
+import org.openhealthsync.sdk.healthconnect.SignOutFailedException
+import org.openhealthsync.sdk.healthconnect.SignedOutException
 import org.openhealthsync.sdk.healthconnect.SyncReport
 import org.openhealthsync.sdk.healthconnect.UploadQueue
 
@@ -34,14 +38,23 @@ internal object HealthSyncBridge {
 
     private val main = Handler(Looper.getMainLooper())
 
-    // The two below are only touched on the main thread.
+    private var gate: SignInGate? = null
+
+    /** The one gate of the process: every change of the credentials goes through it. */
+    fun gate(context: Context): SignInGate = synchronized(this) {
+        gate ?: context.applicationContext.let { SignInGate(it, CredentialStore(it)) }.also { gate = it }
+    }
+
+    /** Only touched on the main thread. */
     private var sink: EventChannel.EventSink? = null
+
+    /** The results nobody has read, guarded by itself: a sign out drops them off the main thread. */
     private val buffered = ArrayDeque<Map<String, Any?>>()
 
     /** Tells the Kotlin SDK how a background run builds its sync and where its result goes. */
-    fun install() {
-        HealthConnectSync.backgroundFactory = HealthConnectSyncFactory { context -> createSync(context) }
-        HealthConnectSync.onBackgroundSync = { result -> publish(resultMap(result)) }
+    fun install(context: Context) {
+        HealthConnectSync.backgroundFactory = HealthConnectSyncFactory { createSync(it) }
+        HealthConnectSync.onBackgroundRun = { run, result -> publish(context, run, resultMap(result)) }
     }
 
     fun availabilityName(context: Context): String = when (HealthConnectSync.availability(context)) {
@@ -51,18 +64,15 @@ internal object HealthSyncBridge {
     }
 
     /** The sync of this device with the stored credentials; null when there are none or no Health Connect. */
-    fun createSync(context: Context): HealthConnectSync? {
-        val store = CredentialStore(context)
-        val baseUrl = store.baseUrl ?: return null
-        if (store.token() == null) return null
-        if (HealthConnectSync.availability(context) != HealthConnectAvailability.AVAILABLE) return null
-        // The token is read again before each request, so a token stored later is used at once.
+    fun createSync(context: Context): HealthConnectSync? = gate(context).withSession { session ->
+        if (HealthConnectSync.availability(context) != HealthConnectAvailability.AVAILABLE) return@withSession null
+        // The token is read again before each request, so a renewed token is used at once.
         val client = OhsClient(
-            baseUrl = baseUrl,
-            tokenProvider = { store.token() ?: throw MissingTokenException() },
+            baseUrl = session.baseUrl,
+            tokenProvider = { session.token() ?: throw MissingTokenException() },
             userAgent = USER_AGENT,
         )
-        return HealthConnectSync.create(context, client)
+        HealthConnectSync.create(context, client)
     }
 
     /** [createSync], or the error that says what is missing. */
@@ -97,6 +107,8 @@ internal object HealthSyncBridge {
     fun errorMap(error: Throwable): Map<String, Any?> = when (error) {
         is BridgeException -> mapOf("code" to error.code, "message" to error.message)
         is MissingTokenException -> mapOf("code" to "not_configured", "message" to error.message)
+        is SignedOutException -> mapOf("code" to "not_configured", "message" to "the credentials were cleared")
+        is SignOutFailedException -> mapOf("code" to "storage_error", "message" to error.message)
         is OhsApiException -> mapOf(
             "code" to "api_error",
             "message" to error.message,
@@ -117,23 +129,33 @@ internal object HealthSyncBridge {
         )
     }
 
-    /** Sends [event] to the Dart side, or keeps it until it listens. */
-    private fun publish(event: Map<String, Any?>) {
+    /** Sends [event] to the Dart side, or keeps it until it listens; drops it when the person of [run] signed out. */
+    private fun publish(context: Context, run: BackgroundRun, event: Map<String, Any?>) {
         main.post {
-            val current = sink
-            if (current != null) {
-                current.success(event)
-            } else {
-                buffered.addLast(event)
-                while (buffered.size > MAX_BUFFERED) buffered.removeFirst()
+            gate(context).deliver(run) {
+                val current = sink
+                if (current != null) {
+                    current.success(event)
+                } else {
+                    synchronized(buffered) {
+                        buffered.addLast(event)
+                        while (buffered.size > MAX_BUFFERED) buffered.removeFirst()
+                    }
+                }
             }
         }
+    }
+
+    /** Forgets the results nobody has read. */
+    fun dropBuffered() {
+        synchronized(buffered) { buffered.clear() }
     }
 
     /** The Dart side listens: it gets what was kept, then every new result. Main thread. */
     fun attach(events: EventChannel.EventSink) {
         sink = events
-        while (buffered.isNotEmpty()) events.success(buffered.removeFirst())
+        val kept = synchronized(buffered) { buffered.toList().also { buffered.clear() } }
+        kept.forEach(events::success)
     }
 
     /** The Dart side stopped listening. Main thread. */

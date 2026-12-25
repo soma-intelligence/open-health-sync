@@ -94,9 +94,15 @@ public class UploadQueue(
         updated
     }
 
-    /** Removes every part. */
+    /** Removes every part. Throws when a file could not be deleted; the others are gone. */
+    @Throws(IOException::class)
     public fun clear() {
-        synchronized(lock) { directory.listFiles()?.forEach { it.delete() } }
+        synchronized(lock) {
+            if (!directory.exists()) return
+            // The meta files go first, as in delete.
+            directory.listFiles()?.sortedByDescending { it.name.endsWith(META) }?.forEach { it.delete() }
+            if (directory.listFiles()?.isEmpty() != true) throw IOException("the upload queue could not be emptied")
+        }
     }
 
     // Files

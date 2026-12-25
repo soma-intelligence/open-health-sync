@@ -12,8 +12,16 @@ import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,6 +48,12 @@ public enum class HealthConnectAvailability {
 public fun interface HealthConnectPartUploader {
     public suspend fun upload(part: HealthConnectPart): UploadResult
 }
+
+/**
+ * The user was signed out with [HealthConnectSync.forgetUser] while this sync ran, or before
+ * it started. Build another [HealthConnectSync] for the next user.
+ */
+public class SignedOutException : IllegalStateException("the user was signed out: build a new HealthConnectSync")
 
 /** The settings of a [HealthConnectSync]. */
 public data class HealthConnectSyncOptions(
@@ -132,6 +146,8 @@ public data class SyncReport(
  * and nothing is lost. The server keeps each record once, so a part sent twice is harmless.
  *
  * Build one with [create]. Calls are serialized: a sync started while another runs waits.
+ * When the user signs out, call [forgetUser] and drop the instance: it belongs to that user,
+ * and [sync] and [flush] throw [SignedOutException] from then on.
  */
 public class HealthConnectSync(
     public val reader: HealthConnectReader,
@@ -154,6 +170,12 @@ public class HealthConnectSync(
         // Fails here rather than at the first sync.
         AppleHealthPartBuilder.newBatchId(options.batchPrefix)
     }
+
+    /** The user this instance was made for. */
+    private val session: Long = Sessions.current()
+
+    /** Whether [forgetUser] was called since this instance was made. */
+    internal val isSignedOut: Boolean get() = !Sessions.isCurrent(session)
 
     /** How many parts wait in the queue on disk. */
     public val pendingParts: Int get() = queue.size
@@ -181,7 +203,7 @@ public class HealthConnectSync(
      * `IOException` or `RemoteException` when Health Connect is unreachable); what was read
      * before it is already queued.
      */
-    public suspend fun sync(types: Set<HealthConnectRecordType> = allSupportedTypes): SyncReport = mutex.withLock {
+    public suspend fun sync(types: Set<HealthConnectRecordType> = allSupportedTypes): SyncReport = exclusive {
         val report = Report()
         val granted = reader.grantedPermissions()
         var readError: Exception? = null
@@ -213,7 +235,7 @@ public class HealthConnectSync(
      * retry wait of a part that failed before is ignored: use it when the user asks for a sync
      * or the network just came back.
      */
-    public suspend fun flush(force: Boolean = false): SyncReport = mutex.withLock {
+    public suspend fun flush(force: Boolean = false): SyncReport = exclusive {
         val report = Report()
         drain(report, force)
         report.toReport(queue.size)
@@ -225,6 +247,72 @@ public class HealthConnectSync(
      */
     public fun resetAnchor(type: HealthConnectRecordType) {
         tokens.setToken(type.wireName, null)
+    }
+
+    /**
+     * Runs [block] alone, for the user this instance was made for. [forgetUser] cancels the
+     * run, not the coroutine of the caller, who gets a [SignedOutException].
+     */
+    private suspend fun <T> exclusive(block: suspend () -> T): T {
+        try {
+            return coroutineScope {
+                val run = coroutineContext.job
+                if (!Sessions.enter(session, run)) throw SignedOutException()
+                try {
+                    mutex.withLock { withContext(InSync) { block() } }
+                } finally {
+                    Sessions.leave(run)
+                }
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            // Whatever the cut run failed with, this is why.
+            throw if (isSignedOut) SignedOutException() else e
+        }
+    }
+
+    /** In the context of everything a sync or a flush calls, under the lock. */
+    private object InSync : AbstractCoroutineContextElement(InSyncKey)
+
+    private object InSyncKey : CoroutineContext.Key<InSync>
+
+    /**
+     * Which user the runs of this process belong to. A sync keeps the number it was made
+     * under, and [forgetUser] moves it on.
+     */
+    private object Sessions {
+        private var number = 0L
+        private var forgetting = 0
+        private val runs = HashSet<Job>()
+
+        fun current(): Long = synchronized(this) { number }
+
+        fun isCurrent(session: Long): Boolean = synchronized(this) { forgetting == 0 && session == number }
+
+        /** Records [run], which [begin] may cancel; false when [session] is over. */
+        fun enter(session: Long, run: Job): Boolean = synchronized(this) { isCurrent(session) && runs.add(run) }
+
+        fun leave(run: Job) {
+            synchronized(this) { runs.remove(run) }
+        }
+
+        /** Ends the session: cancels every run, and lets none start before [end]. */
+        fun begin() {
+            val ended = synchronized(this) {
+                number++
+                forgetting++
+                runs.toList()
+            }
+            ended.forEach { it.cancel() }
+        }
+
+        /** The next instances belong to the next user; those made since [begin] to nobody. */
+        fun end() {
+            synchronized(this) {
+                number++
+                forgetting--
+            }
+        }
     }
 
     // One type
@@ -483,6 +571,14 @@ public class HealthConnectSync(
         public var onBackgroundSync: ((Result<SyncReport>) -> Unit)? = null
 
         /**
+         * Like [onBackgroundSync], with the run the result belongs to: a listener that keeps
+         * results looks at [BackgroundRun.isSignedOut] when it writes ([SignInGate.deliver]).
+         */
+        @Volatile
+        @JvmStatic
+        public var onBackgroundRun: ((BackgroundRun, Result<SyncReport>) -> Unit)? = null
+
+        /**
          * Schedules a periodic WorkManager job that syncs [types] every [repeatInterval] (at
          * least 15 minutes, WorkManager's floor), when the network is up, across restarts of
          * the app and the phone. Call it once the permissions are granted; calling it again
@@ -503,10 +599,86 @@ public class HealthConnectSync(
             HealthConnectSyncWorker.schedule(context, types, repeatInterval, requireUnmeteredNetwork)
         }
 
-        /** Cancels the job scheduled by [enableBackgroundDelivery]. Queued parts are kept. */
+        /**
+         * Cancels the job scheduled by [enableBackgroundDelivery]. Queued parts are kept: for a
+         * sign-out call [forgetUser].
+         */
         public fun stopObserving(context: Context) {
             HealthConnectSyncWorker.cancel(context)
         }
+
+        /**
+         * Forgets everything this library keeps for the user of this device. Call it when the
+         * user signs out, before another one signs in: what was read for one user must never go
+         * up under the token of the next.
+         *
+         * It cancels the job of [enableBackgroundDelivery], ends the [sync] or [flush] in
+         * flight, waiting on the network or not, then deletes the upload queue and every changes
+         * token, so the next user starts from the whole backfill window. When it returns, no
+         * part read before can be queued or uploaded. It needs no credentials and no Health
+         * Connect.
+         *
+         * Delete your own copy of the user token first, and store the next one only once this
+         * has returned. Every [HealthConnectSync] made before is over ([SignedOutException]):
+         * build another for the next user.
+         *
+         * Throws an `IOException` when something could not be deleted: the data of the user is
+         * then still on the device, so call it again before anybody signs in. Once started it
+         * runs to its end, even when the calling coroutine is cancelled.
+         *
+         * Do not call it from inside a sync, such as from the token provider of the client: it
+         * waits for that sync to end. It throws an `IllegalStateException` there. Launch it in
+         * a scope of your app, and do not wait for it in the token provider.
+         *
+         * WorkManager must be initialised before the call: an app that initialises it by hand
+         * and has not done so yet keeps its scheduled job. It covers what [create] keeps
+         * ([defaultDirectory]): an app that gave the constructor its own [ChangesTokenStore] or
+         * [UploadQueue] clears them itself, after this has returned.
+         */
+        public suspend fun forgetUser(context: Context) {
+            val app = context.applicationContext
+            forgetUser(defaultDirectory(app)) { HealthConnectSyncWorker.cancelAndWait(app) }
+        }
+
+        /** [forgetUser] on the files of [directory], as [create] lays them out. */
+        internal suspend fun forgetUser(directory: File, cancelJob: suspend () -> Unit) {
+            checkNotInSync()
+            // Never left half done: a sign-out often closes the screen whose scope called this.
+            withContext(NonCancellable + Dispatchers.IO) {
+                Sessions.begin()
+                try {
+                    // One step that fails does not keep the others from running.
+                    val job = failureOf { cancelJob() }
+                    // The run that was cancelled holds the lock until its last write is over.
+                    val files = mutex.withLock {
+                        listOf(failureOf { queueIn(directory).clear() }, failureOf { tokensIn(directory).clear() })
+                    }
+                    (files + job).firstNotNullOfOrNull { it }?.let { throw it }
+                } finally {
+                    Sessions.end()
+                }
+            }
+        }
+
+        /** Throws when the caller runs inside a sync: what it is about to do waits for that sync to end. */
+        internal suspend fun checkNotInSync() {
+            check(currentCoroutineContext()[InSyncKey] == null) { "called from inside a sync, which this call waits for" }
+        }
+
+        internal fun currentSession(): Long = Sessions.current()
+
+        internal fun isCurrentSession(session: Long): Boolean = Sessions.isCurrent(session)
+
+        private inline fun failureOf(step: () -> Unit): Exception? = try {
+            step()
+            null
+        } catch (e: Exception) {
+            e
+        }
+
+        private fun queueIn(directory: File) = UploadQueue(File(directory, "queue"))
+
+        private fun tokensIn(directory: File) = FileChangesTokenStore(File(directory, "tokens.json"))
 
         /** The directory [create] keeps its changes tokens and upload queue in. */
         public fun defaultDirectory(context: Context): File = File(context.filesDir, "open-health-sync/health-connect")
@@ -528,8 +700,8 @@ public class HealthConnectSync(
             return HealthConnectSync(
                 reader = ClientHealthConnectReader(HealthConnectClient.getOrCreate(app)),
                 client = client,
-                tokens = FileChangesTokenStore(File(dir, "tokens.json")),
-                queue = UploadQueue(File(dir, "queue")),
+                tokens = tokensIn(dir),
+                queue = queueIn(dir),
                 options = options,
             )
         }

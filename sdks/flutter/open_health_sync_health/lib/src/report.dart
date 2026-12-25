@@ -12,7 +12,9 @@ import 'types.dart';
 /// (iOS, `NSHealthShareUsageDescription`), `no_activity` and
 /// `authorization_in_progress` (Android), `permission_denied`, `store_locked`
 /// (iOS, the device is locked), `api_error` (the server answered, see
-/// [status]), `network_error`, `invalid_argument` and `health_store_error`.
+/// [status]), `network_error`, `invalid_argument`, `storage_error` (Android,
+/// what was kept for the last user could not be deleted) and
+/// `health_store_error`.
 ///
 /// The message never holds a token or a health value.
 class HealthSyncException implements Exception {

@@ -12,6 +12,9 @@ import org.openhealthsync.sdk.OhsClient
 import org.openhealthsync.sdk.healthconnect.HealthConnectAvailability
 import org.openhealthsync.sdk.healthconnect.HealthConnectSync
 import org.openhealthsync.sdk.healthconnect.HealthConnectSyncFactory
+import org.openhealthsync.sdk.healthconnect.SignInGate
+import org.openhealthsync.sdk.healthconnect.SignOutFailedException
+import org.openhealthsync.sdk.healthconnect.SignedOutException
 import org.openhealthsync.sdk.healthconnect.SyncReport
 
 /** No user token is kept: the app has not called `configure`, or cleared its credentials. */
@@ -27,6 +30,13 @@ internal object HealthSyncRuntime {
     @Volatile
     var listener: ((String) -> Unit)? = null
 
+    private var gate: SignInGate? = null
+
+    /** The one gate of the process: every change of the credentials goes through it. */
+    fun gate(context: Context): SignInGate = synchronized(this) {
+        gate ?: context.applicationContext.let { SignInGate(it, CredentialStore(it)) }.also { gate = it }
+    }
+
     /**
      * Tells the Kotlin SDK how to build the sync of a background run and where its result
      * goes. Called at process start by [OpenHealthSyncInitProvider]; calling it again is
@@ -37,10 +47,13 @@ internal object HealthSyncRuntime {
         if (HealthConnectSync.backgroundFactory == null) {
             HealthConnectSync.backgroundFactory = HealthConnectSyncFactory { createSync(it) }
         }
-        HealthConnectSync.onBackgroundSync = { result ->
+        HealthConnectSync.onBackgroundRun = { run, result ->
             val json = backgroundJson(result)
-            CredentialStore(app).lastBackgroundSync = json
-            listener?.invoke(json)
+            // Dropped when the person of the run has signed out.
+            gate(app).deliver(run) {
+                CredentialStore(app).lastBackgroundSync = json
+                listener?.invoke(json)
+            }
         }
     }
 
@@ -48,12 +61,11 @@ internal object HealthSyncRuntime {
     fun createSync(context: Context): HealthConnectSync? {
         val app = context.applicationContext
         if (HealthConnectSync.availability(app) != HealthConnectAvailability.AVAILABLE) return null
-        val store = CredentialStore(app)
-        val baseUrl = store.baseUrl ?: return null
-        if (store.token() == null) return null
-        // The token is read at each request, so a token renewed by `configure` is used at once.
-        val client = OhsClient(baseUrl, tokenProvider = { store.token() ?: throw MissingCredentialsException() })
-        return HealthConnectSync.create(app, client)
+        return gate(app).withSession { session ->
+            // The token is read at each request, so a token renewed by `configure` is used at once.
+            val client = OhsClient(session.baseUrl, tokenProvider = { session.token() ?: throw MissingCredentialsException() })
+            HealthConnectSync.create(app, client)
+        }
     }
 
     // JSON
@@ -97,6 +109,8 @@ internal object HealthSyncRuntime {
 
     /** The code and message a failed call rejects with. The message never quotes the exception's own. */
     fun failure(error: Throwable): Pair<String, String> = when (error) {
+        is SignOutFailedException -> "storage" to error.message.orEmpty()
+        is SignedOutException -> "not_configured" to "the credentials were cleared"
         is SecurityException -> "permission_denied" to "Health Connect refused the read: a permission is missing"
         is IOException, is RemoteException -> "health_store" to "Health Connect could not be read (${error.javaClass.simpleName})"
         is IllegalArgumentException -> "invalid_argument" to "invalid argument"

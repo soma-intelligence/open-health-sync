@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -46,7 +47,7 @@ public data class Range(
 
 /**
  * The Open Health Sync REST API (api/openapi.yaml). Every call suspends and runs its I/O on
- * [Dispatchers.IO].
+ * [Dispatchers.IO]. Cancelling a call ends its request.
  *
  * In an app, build it with a user token your server minted (`tokenProvider` lets you fetch a new
  * one when it expires). Never ship a tenant API key (`ohs_sk_`) in an app.
@@ -267,7 +268,11 @@ public class OhsClient(
         if (body != null) headers["Content-Type"] = "application/json"
         headers.putAll(extraHeaders)
         val req = HttpRequest(method, base + pathAndQuery, headers, body)
-        val res = withContext(Dispatchers.IO) { transport.send(req) }
+        val res = if (transport is UrlConnectionTransport) {
+            withContext(Dispatchers.IO) { transport.sendCancellable(req) }
+        } else {
+            runInterruptible(Dispatchers.IO) { transport.send(req) }
+        }
         if (res.status !in 200..299) throw problemOf(res)
         return res
     }
