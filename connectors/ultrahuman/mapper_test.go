@@ -214,14 +214,14 @@ func TestMap_NightRHRFallbackAndOffsets(t *testing.T) {
 	require.Equal(t, "Etc/GMT+5", s.Metadata["timezone"])
 	require.Equal(t, -300, s.Metadata["utc_offset_minutes"])
 
-	// A +05:30 user keeps the offset but gets no zone.
+	// A +05:30 user gets the zone of a place with that offset.
 	ds = float64(utc("2026-03-08T18:30:00Z").Unix())
 	fields["body"].(map[string]any)["data"].(map[string]any)["metric_data"].([]any)[0].(map[string]any)["object"].(map[string]any)["day_start_timestamp"] = ds
 	res, err = mapFields(t, fields)
 	require.NoError(t, err)
 	require.Equal(t, 330, res.QuantitySamples[0].Metadata["utc_offset_minutes"])
-	require.NotContains(t, res.QuantitySamples[0].Metadata, "timezone")
-	require.False(t, res.QuantitySamples[0].DateOnly, "the offset is known, a zone name or not")
+	require.Equal(t, "Asia/Kolkata", res.QuantitySamples[0].Metadata["timezone"])
+	require.False(t, res.QuantitySamples[0].DateOnly, "the offset is known")
 	require.True(t, res.QuantitySamples[0].SupersedeMoved, "it replaces the copy sent without an offset")
 
 	// No day start at all: the date is read as a UTC day and flagged. Its

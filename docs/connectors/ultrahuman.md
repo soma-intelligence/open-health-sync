@@ -159,8 +159,9 @@ scores, toss-and-turn count and sleep cycles. A re-map after a canonical name is
 up from the stored lines.
 
 **Time zones.** The user's UTC offset for each date is derived from `day_start_timestamp` (local
-midnight of that date). Every record carries `utc_offset_minutes`, plus `timezone` as an
-`Etc/GMT` zone when the offset is a whole hour. A day without `day_start_timestamp` is
+midnight of that date). Every record carries `utc_offset_minutes`, plus `timezone`: an
+`Etc/GMT` zone when the offset is a whole hour, else a zone of a place that uses the offset
+(`Asia/Kolkata` for +05:30). A day without `day_start_timestamp` is
 flagged `local_date_as_utc`: its daily figures span the date in the
 [user's time zone](../api.md#users), or in UTC when the user has none. When the same day
 comes again with its offset, its figures replace those. Timestamps are Unix seconds (a value too

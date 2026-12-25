@@ -98,7 +98,7 @@ func mapMetricsDay(fields map[string]any, userID string) (*model.MapResult, erro
 	if off, ok := dayOffset(date, objects); ok {
 		d.start = date.Add(-time.Duration(off) * time.Minute)
 		d.base["utc_offset_minutes"] = off
-		if z := offsetZone(off); z != "" {
+		if z := offsetZone(d.start, off); z != "" {
 			d.base["timezone"] = z
 		}
 	} else {
@@ -496,12 +496,41 @@ func unixTime(v float64) (time.Time, bool) {
 	return time.Unix(int64(sec), int64(frac*1e9)).UTC(), true
 }
 
-// offsetZone returns the Etc/GMT zone of a whole hour offset, or "".
-func offsetZone(minutes int) string {
+// fractionalOffsetZones are IANA zones whose offset is not a whole number of
+// hours, in standard or in daylight saving time. A place that uses an offset
+// only part of the year comes after the one that uses it all year.
+var fractionalOffsetZones = []string{
+	"Pacific/Marquesas",   // -09:30
+	"America/St_Johns",    // -03:30, -02:30 in summer
+	"Asia/Tehran",         // +03:30
+	"Asia/Kabul",          // +04:30
+	"Asia/Kolkata",        // +05:30
+	"Asia/Kathmandu",      // +05:45
+	"Asia/Yangon",         // +06:30
+	"Australia/Eucla",     // +08:45
+	"Australia/Darwin",    // +09:30
+	"Australia/Adelaide",  // +09:30, +10:30 in summer
+	"Australia/Lord_Howe", // +10:30, +11:00 in summer
+	"Pacific/Chatham",     // +12:45, +13:45 in summer
+}
+
+// offsetZone names a zone whose offset at t is minutes: the Etc/GMT zone of a
+// whole hour, one of fractionalOffsetZones for another offset, or "" when none
+// has it.
+func offsetZone(t time.Time, minutes int) string {
 	if minutes == 0 {
 		return "Etc/UTC"
 	}
 	if minutes%60 != 0 {
+		for _, name := range fractionalOffsetZones {
+			loc, err := time.LoadLocation(name)
+			if err != nil {
+				continue
+			}
+			if _, secs := t.In(loc).Zone(); secs == minutes*60 {
+				return name
+			}
+		}
 		return ""
 	}
 	h := minutes / 60
