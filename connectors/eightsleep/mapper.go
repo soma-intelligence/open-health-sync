@@ -103,7 +103,8 @@ func mapTrendDay(fields map[string]any, userID string) (*model.MapResult, error)
 			s := sample(userID, "hrv_"+d.Day, model.QTHRVRMSSD, "ms", *m.HRVAvgMs, m.BedtimeStart, m.BedtimeEnd,
 				map[string]any{model.MetadataSummaryDate: d.Day, "session_id": m.ExternalID})
 			s.ContentHash = hash(userID, "date", d.Day, "quantity_type", model.QTHRVRMSSD)
-			s.Replaceable = true
+			// The night is that of the longest session, which can change with the next copy.
+			s.Replaceable, s.SupersedeMoved = true, true
 			res.QuantitySamples = append(res.QuantitySamples, s)
 		}
 		for _, b := range sessions {

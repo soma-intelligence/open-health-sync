@@ -15,6 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/connectors/eightsleep"
+	"github.com/soma-intelligence/open-health-sync/connectors/garmin"
+	"github.com/soma-intelligence/open-health-sync/connectors/polar"
+	"github.com/soma-intelligence/open-health-sync/connectors/withings"
 	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/consent"
@@ -402,4 +406,59 @@ func TestWebhooks_NameTheDayOfWaking(t *testing.T) {
 	data, err := json.Marshal(evs[0]["data"])
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"last_day":"2026-05-10"`)
+}
+
+// A provider sends one figure for a day, and later sends it again under another start: another session of the night is the
+// longest, the night was corrected, the day came back in another time zone, the profile was edited twice. The new copy replaces
+// the old one, and the day does not count both.
+func TestAFigureOfADayWhoseStartMoved(t *testing.T) {
+	session := func(id int, ts string, minutes int) map[string]any {
+		return map[string]any{"id": id, "ts": ts, "stages": []any{map[string]any{"stage": "light", "duration": minutes * 60}}}
+	}
+	bed := func(hrv float64, sessions ...any) map[string]any {
+		return map[string]any{"day": "2026-05-10", "sessions": sessions,
+			"sleepQualityScore": map[string]any{"hrv": map[string]any{"current": hrv}}}
+	}
+	early, late := session(1, "2026-05-09T23:00:00Z", 210), session(2, "2026-05-10T03:00:00Z", 270)
+	night := func(start string, v float64) map[string]any {
+		at, err := time.Parse(time.RFC3339, start)
+		require.NoError(t, err)
+		return map[string]any{"summaryId": "s", "calendarDate": "2026-05-10", "startTimeInSeconds": at.Unix(), "startTimeOffsetInSeconds": 0,
+			"durationInSeconds": 5 * 3600, "lastNightAvg": v}
+	}
+	for _, c := range []struct {
+		conn       connector.Connector
+		dataType   string
+		old, moved map[string]any
+		want       string // the one sample left
+		heart      []heartDay
+		steps      []daySteps
+	}{
+		{eightsleep.New(eightsleep.Options{}), eightsleep.DataTypeTrends, bed(40, early), bed(50, early, late),
+			"2026-05-10T03:00:00Z 50", []heartDay{{"2026-05-10", 0, 50}}, nil},
+		{garmin.New(garmin.Options{}), garmin.DataTypeHRV, night("2026-05-09T22:00:00Z", 40), night("2026-05-09T23:30:00Z", 50),
+			"2026-05-09T23:30:00Z 50", []heartDay{{"2026-05-10", 0, 50}}, nil},
+		{polar.New(polar.Options{}), polar.DataTypePhysicalInfo, map[string]any{"modified": "2026-05-10T08:00:00Z", "resting_heart_rate": 60},
+			map[string]any{"modified": "2026-05-10T18:00:00Z", "resting_heart_rate": 50},
+			"2026-05-10T18:00:00Z 50", []heartDay{{"2026-05-10", 50, 0}}, nil},
+		{withings.New(withings.Options{}), withings.DataTypeActivity, map[string]any{"date": "2026-05-10", "timezone": "Europe/Paris", "steps": 4000},
+			map[string]any{"date": "2026-05-10", "timezone": "America/New_York", "steps": 5000},
+			"2026-05-10T04:00:00Z 5000", nil, []daySteps{{"2026-05-10", 5000}}},
+	} {
+		slug := c.conn.Slug()
+		t.Run(slug, func(t *testing.T) {
+			eachMode(t, func(t *testing.T, e *env) {
+				e.reg.Register(c.conn)
+				e.run(e.upload(e.tenant, e.user, slug, c.dataType, line(c.old)))
+				require.Len(t, e.starts(), 1)
+				e.run(e.upload(e.tenant, e.user, slug, c.dataType, line(c.moved)))
+				assert.Equal(t, []string{c.want}, e.starts())
+				if c.steps != nil {
+					assert.Equal(t, c.steps, e.dailySteps(slug))
+				} else {
+					assert.Equal(t, c.heart, e.heartDays(slug))
+				}
+			})
+		})
+	}
 }

@@ -83,6 +83,9 @@ release may change the API, the configuration or the database schema.
 - Two devices of one Fitbit account that send the same minute, a tracker and a phone, no longer count twice in the
   steps, distance and energy of the day.
 - A sample sent again with another `summary_date` alone goes to that day. It kept the first one.
+- A figure of a day sent again under another start replaces the first copy. Both were stored, and `/daily` added or
+  averaged them: the HRV of a Garmin night whose start changed, a Withings day that comes back in another time zone, the
+  resting heart rate of a Polar profile edited twice in a day. Copies already stored go when the day is read again.
 - Eight Sleep and Ultrahuman send the HRV of the night as an `hrv_rmssd` sample too, beside its readings.
 - Connecting another account of the same provider now pulls that account's history.
 - Garmin deregistration and permission notices now mark the connection, instead of being ignored.

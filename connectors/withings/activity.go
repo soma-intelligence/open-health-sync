@@ -17,7 +17,9 @@ import (
 //
 // A day's total is re-sent with a larger value while the day is open, so the
 // samples are Replaceable and their hash leaves the value out: the newest
-// total replaces the stored one.
+// total replaces the stored one. A day sent again in another time zone has
+// another start, so the samples are SupersedeMoved: the external id names one
+// figure of one date and device.
 func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 	var a Activity
 	if err := decode(DataTypeActivity, line, &a); err != nil {
@@ -78,6 +80,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 			EndDate:         end,
 			Metadata:        md(),
 			Replaceable:     true,
+			SupersedeMoved:  true,
 		}
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,

@@ -110,6 +110,7 @@ func TestMapNight(t *testing.T) {
 	assert.Equal(t, s.BedtimeEnd, hrv[0].EndDate)
 	assert.Equal(t, "2026-03-01", hrv[0].Metadata[model.MetadataSummaryDate])
 	assert.True(t, hrv[0].Replaceable)
+	assert.True(t, hrv[0].SupersedeMoved, "another session of the night can become the longest")
 }
 
 func TestMapNapAndProcessingNight(t *testing.T) {
