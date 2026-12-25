@@ -290,7 +290,8 @@ already covers its window), and `POST /v1/users/{id}/connections/{provider}/sync
 queues every failed run of the connection (202 with `{"retried": n}`). See
 [background sync](background-sync.md#cloud-providers) and
 [sync history and connection health](sync-health.md). `DELETE /v1/users/{id}/connections/{provider}` revokes the
-grant (best effort) and stops pulling; data already collected is kept, unless you add
+grant (best effort, unless another connection on this server uses the same provider account:
+then the grant stays until the last of them is disconnected) and stops pulling; data already collected is kept, unless you add
 `?delete_data=true`, which also erases it (see [erasing one provider's data](#erasing-one-providers-data)).
 
 `GET /v1/users/{id}/freshness` says how up to date each source of the user is, Apple Health

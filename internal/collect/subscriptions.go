@@ -23,6 +23,7 @@ import (
 // Lock order, everywhere: the connections row first, then its subscription
 // rows. Disconnect and RevokeAll lock both before talking to the provider, so
 // a subscribe in flight finishes (or has not started) before the unsubscribe.
+// The lock on a provider account (grantShared) comes last, after both rows.
 
 // Subscription statuses.
 const (
@@ -397,9 +398,12 @@ func lockSub(ctx context.Context, tx pgx.Tx, sub subRef, now time.Time) (c connR
 // connections row the caller locked FOR UPDATE in tx. Tokens are refreshed
 // first when expired; every subscribed (or tried pending) row is
 // unsubscribed; the grant is revoked when the connector can; every live row
-// is marked removed. Provider calls run under pctx; the database work under
-// ctx, which the caller keeps alive past pctx, so what the provider already
-// did is always recorded. Provider failures are logged, never returned; a
+// is marked removed. A grant that another live connection uses (the same
+// provider account, linked to two users) is neither unsubscribed nor revoked:
+// the provider keeps one registration per account, so ending it would cut the
+// other person off; the last one to leave ends it. Provider calls run under
+// pctx; the database work under ctx, which the caller keeps alive past pctx,
+// so what the provider already did is always recorded. Provider failures are logged, never returned; a
 // database failure is returned.
 func (d Deps) revokeLocked(ctx, pctx context.Context, tx pgx.Tx, c connRow) error {
 	log := slog.With("tenant_id", c.tenant, "user_id", c.user, "provider", c.provider)
@@ -423,6 +427,14 @@ func (d Deps) revokeLocked(ctx, pctx context.Context, tx pgx.Tx, c connRow) erro
 		return fmt.Errorf("lock subscriptions: %w", err)
 	}
 
+	shared, err := grantShared(ctx, tx, c.provider, c.providerUserID, c.keys, c.tenant, c.user)
+	if err != nil {
+		return err
+	}
+	if shared {
+		log.InfoContext(ctx, "collect: grant kept, another connection uses the same provider account")
+	}
+
 	oc, ok := d.oauthOf(c)
 	if !ok {
 		// Its keys are not set in this process (or the tenant keys it was
@@ -430,7 +442,7 @@ func (d Deps) revokeLocked(ctx, pctx context.Context, tx pgx.Tx, c connRow) erro
 		// rows are still marked removed below.
 		log.WarnContext(ctx, "collect: provider not enabled in this process, grant not revoked and subscriptions not unsubscribed at the provider")
 	}
-	if ok && c.accessEnc != nil {
+	if ok && !shared && c.accessEnc != nil {
 		conn, err := d.renewLocked(ctx, pctx, tx, c, "")
 		if err != nil {
 			log.WarnContext(ctx, "collect: token refresh before revoke failed, using stored tokens", "error", safeErr(err))
@@ -467,4 +479,39 @@ func (d Deps) revokeLocked(ctx, pctx context.Context, tx pgx.Tx, c connRow) erro
 		}
 	}
 	return nil
+}
+
+// grantShared reports whether another live connection uses the provider account
+// of (tenantID, userID): same provider, same provider user id, made with the same
+// keys (keys nil for the instance's), its user not being deleted. It takes a lock
+// on that account until tx ends, so of two people who disconnect at the same time
+// the second sees what the first did. It looks across tenants on purpose and
+// returns nothing about the other connection.
+func grantShared(ctx context.Context, tx pgx.Tx, provider, providerUserID string,
+	keys *uuid.UUID, tenantID, userID uuid.UUID) (bool, error) {
+	if providerUserID == "" {
+		return false, nil
+	}
+	// Two statements, not one: under READ COMMITTED the second takes its
+	// snapshot after the lock is held.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+		'ohs_sync.grant:' || $1::text || ':' || coalesce($2::uuid::text, '') || ':' || $3::text, 0))`,
+		provider, keys, providerUserID); err != nil {
+		return false, fmt.Errorf("lock provider account: %w", err)
+	}
+	// The join on the user's status matters: RevokeAll leaves the row active,
+	// so without it two people being erased would each leave the grant to the
+	// other.
+	var shared bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM ohs_sync.connections c
+		JOIN ohs_core.end_users u ON u.tenant_id = c.tenant_id AND u.id = c.user_id AND u.status = 'active'
+		WHERE c.provider = $1 AND c.provider_user_id = $3 AND c.status = 'active'
+		  AND c.tenant_keys_id IS NOT DISTINCT FROM $2::uuid
+		  AND (c.tenant_id, c.user_id) <> ($4::uuid, $5::uuid))`,
+		provider, keys, providerUserID, tenantID, userID).Scan(&shared)
+	if err != nil {
+		return false, fmt.Errorf("look up shared grant: %w", err)
+	}
+	return shared, nil
 }

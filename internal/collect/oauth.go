@@ -337,18 +337,45 @@ func (h *Handlers) store(ctx context.Context, provider string, st oauthState, oc
 		// otherwise stay valid at the provider.
 		if rv, ok := oc.(connector.Revoker); ok {
 			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
-			if rerr := rv.Revoke(rctx, tokens); rerr != nil {
-				slog.WarnContext(ctx, "collect: revoking the grant of a user being deleted failed",
-					"tenant_id", st.tenant, "user_id", st.user, "provider", provider, "error", safeErr(rerr))
-			} else {
-				slog.InfoContext(ctx, "collect: grant of a user being deleted revoked",
-					"tenant_id", st.tenant, "user_id", st.user, "provider", provider)
-			}
+			h.revokeFresh(ctx, rctx, rv, provider, st, tokens)
 			cancel()
 		}
 		return errors.New("user no longer exists")
 	}
 	return err
+}
+
+// revokeFresh revokes a grant that was just issued for a user being deleted,
+// unless another live connection uses the same provider account: that person
+// would be cut off. The check holds its lock until the revoke is done, so a
+// disconnection at the same time cannot miss it. When the check fails the grant
+// is left alive, which harms less than cutting someone else off.
+func (h *Handlers) revokeFresh(ctx, rctx context.Context, rv connector.Revoker, provider string, st oauthState, tokens connector.Tokens) {
+	log := slog.With("tenant_id", st.tenant, "user_id", st.user, "provider", provider)
+	skip := func(err error) {
+		log.WarnContext(ctx, "collect: shared grant check failed, grant of a user being deleted not revoked", "error", safeErr(err))
+	}
+	tx, err := h.d.Pool.Begin(rctx)
+	if err != nil {
+		skip(err)
+		return
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	shared, err := grantShared(rctx, tx, provider, tokens.ProviderUserID, st.keys, st.tenant, st.user)
+	if err != nil {
+		skip(err)
+		return
+	}
+	if shared {
+		log.InfoContext(ctx, "collect: grant kept, another connection uses the same provider account")
+		return
+	}
+	if rerr := rv.Revoke(rctx, tokens); rerr != nil {
+		log.WarnContext(ctx, "collect: revoking the grant of a user being deleted failed", "error", safeErr(rerr))
+	} else {
+		log.InfoContext(ctx, "collect: grant of a user being deleted revoked")
+	}
+	_ = tx.Commit(rctx)
 }
 
 // connect stores the sealed tokens as an active connection made with keys

@@ -849,6 +849,10 @@ paths:
         Revokes the provider grant (best effort) and stops pulling. By default the data
         already collected is kept (204).
 
+        The grant is revoked at the provider unless another connection on this server uses the
+        same provider account: then it stays until the last of them is disconnected. The answer
+        does not say which case it was.
+
         With `delete_data=true` the user's data from this provider is erased too: the
         disconnect happens at once, then a background job deletes every record, raw file and
         sync record of this user and provider (the user and their other providers stay). The
