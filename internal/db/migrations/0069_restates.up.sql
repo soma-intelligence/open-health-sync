@@ -4,6 +4,10 @@
 --
 -- rules is the version the last finished pass applied, pass_rules the one of the pass under way: a pass cut
 -- by an upgrade starts again, since the newer rules may add a step before the one it had reached.
+--
+-- attempts counts the failures at the place the pass has reached, retry_at is when to try again, and
+-- failed_at when its records first failed to open. set_aside names the parts the last pass went past
+-- because of that.
 CREATE TABLE ohs_sync.restates (
     tenant_id    uuid        NOT NULL,
     user_id      uuid        NOT NULL,
@@ -13,6 +17,10 @@ CREATE TABLE ohs_sync.restates (
     started_at   timestamptz,
     step         text        NOT NULL DEFAULT '',
     after        text        NOT NULL DEFAULT '',
+    attempts     integer     NOT NULL DEFAULT 0,
+    retry_at     timestamptz,
+    failed_at    timestamptz,
+    set_aside    text[]      NOT NULL DEFAULT '{}',
     PRIMARY KEY (tenant_id, user_id)
 );
 CREATE INDEX restates_due ON ohs_sync.restates (rules, requested_at);

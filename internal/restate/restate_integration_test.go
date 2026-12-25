@@ -64,3 +64,32 @@ func TestRequest(t *testing.T) {
 	require.NoError(t, restate.Request(ctx, pool, tenant, user))
 	assert.Zero(t, rows())
 }
+
+// A request that meets the deletion of the user waits for it and leaves no row.
+func TestRequestDuringADeletion(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.Open(ctx, db.TestDB(t))
+	require.NoError(t, err)
+	defer pool.Close()
+	var tenant, user uuid.UUID
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO ohs_core.tenants (name) VALUES ('t') RETURNING id`).Scan(&tenant))
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO ohs_core.end_users (tenant_id) VALUES ($1) RETURNING id`, tenant).Scan(&user))
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	_, err = tx.Exec(ctx, `DELETE FROM ohs_core.end_users WHERE id = $1`, user)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- restate.Request(ctx, pool, tenant, user) }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+		t.Error("the request did not wait for the deletion")
+	case <-time.After(300 * time.Millisecond):
+		require.NoError(t, tx.Commit(ctx))
+		require.NoError(t, <-done)
+	}
+	var n int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM ohs_sync.restates`).Scan(&n))
+	assert.Zero(t, n)
+}

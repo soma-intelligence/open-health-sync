@@ -46,7 +46,8 @@ release may change the API, the configuration or the database schema.
   follow the order of `activity`, as steps do. A ring or a band counts as worn, from the device type its source
   sends, and so do Oura, WHOOP, Ultrahuman, Polar and Garmin when they send none; only a name with "watch" in it did. For a
   user with several sources the preferred one can change; an order the user set does not. A background pass
-  of the `etl` role applies this to stored records, one user at a time (migration `0069`).
+  of the `etl` role applies this to stored records, one user at a time (migration `0069`);
+  `ohs admin restate --all` asks for it again, at the end of a rolling upgrade.
 
 ### Fixed
 
