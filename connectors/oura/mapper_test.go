@@ -584,3 +584,20 @@ func TestMapDailyActivity_TotalEnergyAndQuietTime(t *testing.T) {
 	line = edit(t, line, map[string]any{"sedentary_time": nil})
 	assert.NotContains(t, byType(mustMap(t, DataTypeDailyActivity, line).QuantitySamples), model.QTSedentaryTime)
 }
+
+// A daily document that lost its timestamp has a day and no zone.
+func TestMapDaily_WithoutTimestampIsADate(t *testing.T) {
+	for _, dt := range []string{DataTypeDailyActivity, DataTypeDailyReadiness, DataTypeDailySleep, DataTypeVO2Max} {
+		for _, ts := range []any{"", nil} {
+			res := mustMap(t, dt, edit(t, fixture(t, dt, 0), map[string]any{"timestamp": ts}))
+			require.NotEmpty(t, res.QuantitySamples, dt)
+			for _, s := range res.QuantitySamples {
+				assert.True(t, s.DateOnly, "%s %s", dt, s.QuantityType)
+				assert.NotContains(t, s.Metadata, "timezone")
+			}
+		}
+		for _, s := range mustMap(t, dt, fixture(t, dt, 0)).QuantitySamples {
+			assert.False(t, s.DateOnly, "%s %s has an offset", dt, s.QuantityType)
+		}
+	}
+}

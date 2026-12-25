@@ -215,9 +215,9 @@ Notes:
   the user's local day: the fixed-offset zone for a whole number of hours (`Etc/GMT-1` for
   +01:00), and a zone of a place that uses the offset otherwise (`Asia/Kolkata` for +05:30,
   `Asia/Kathmandu` for +05:45, `America/St_Johns` for -03:30). The zone name says nothing about
-  where the user is. An offset no zone uses falls back to UTC days. Daily SpO2 and daily stress
-  carry a day and no offset: they span that day in the [user's time zone](../api.md#users), or in
-  UTC when the user has none.
+  where the user is. An offset no zone uses falls back to UTC days. Daily SpO2, daily stress and
+  any daily document without a timestamp carry a day and no offset: they span that day in the
+  [user's time zone](../api.md#users), or in UTC when the user has none.
 - **Empty and odd records.** A null or missing figure is left out, never stored as 0. A sleep
   period that ends when it starts, and any timestamp outside the years 2000 to 2199, is not
   stored. An unknown sleep type, workout activity or intensity, heart rate source, mood or

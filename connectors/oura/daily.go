@@ -11,8 +11,8 @@ import (
 
 // dayWindow resolves the span of a daily document: its "day" from local
 // midnight to one second before the next, in the zone of its "timestamp"
-// offset (UTC when the document has none or the offset has no IANA name). The
-// zone goes into md.
+// offset (UTC when the document has none, see dayResult, or the offset has no
+// IANA name). The zone goes into md.
 func dayWindow(dataType, day, timestamp string, md map[string]any) (time.Time, time.Time, error) {
 	if day == "" {
 		return time.Time{}, time.Time{}, fmt.Errorf("oura: %s: missing day", dataType)
@@ -85,7 +85,7 @@ func mapDailyActivity(line []byte, userID string) (*model.MapResult, error) {
 	if len(samples) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: samples}, nil
+	return dayResult(a.Timestamp, samples...), nil
 }
 
 // mapDailyReadiness turns one daily_readiness document into readiness_score
@@ -128,14 +128,14 @@ func mapDailyReadiness(line []byte, userID string) (*model.MapResult, error) {
 	if len(samples) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: samples}, nil
+	return dayResult(r.Timestamp, samples...), nil
 }
 
 // mapDailySpO2 turns one daily_spo2 document into an oxygen_saturation
 // sample (the night's average, in percent) and a breathing_disturbance_index
 // sample (events per hour of sleep). Each is stored when present, an index of
 // 0 included. The document carries no timestamp, so its day has no
-// zone (dateOnly). The index also stays in the metadata of the SpO2 sample.
+// zone (dayResult). The index also stays in the metadata of the SpO2 sample.
 func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	var s DailySpO2
 	if err := decode(DataTypeDailySpO2, line, &s); err != nil {
@@ -159,15 +159,15 @@ func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	if len(out) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: dateOnly(out)}, nil
+	return dayResult("", out...), nil
 }
 
-// dateOnly marks the samples of a document that has a day and no timestamp:
-// they span the day in UTC, and the ETL moves them to that day in the user's
-// zone.
-func dateOnly(samples []model.QuantitySample) []model.QuantitySample {
+// dayResult wraps the samples of a daily document. Without a timestamp the
+// document has a day and no zone: the samples span the day in UTC and are
+// DateOnly, so the ETL moves them to that day in the user's zone.
+func dayResult(timestamp string, samples ...model.QuantitySample) *model.MapResult {
 	for i := range samples {
-		samples[i].DateOnly = true
+		samples[i].DateOnly = timestamp == ""
 	}
-	return samples
+	return &model.MapResult{QuantitySamples: samples}
 }
