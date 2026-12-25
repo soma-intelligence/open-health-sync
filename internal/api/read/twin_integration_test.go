@@ -68,6 +68,9 @@ func TestTwinReadsTheDayInProgress(t *testing.T) {
 					(tenant_id, user_id, provider, summary_date, step_count, resting_hr, content_hash)
 					VALUES ($1, $2, 'fitbit', $3, $4, $5, $6)`, tn.ID, u.ID, hour(back, 0).Format(time.DateOnly), int(total), 58+back%3, uuid.NewString())
 			}
+			// The first day with minutes of activity, after forty with steps alone.
+			sample("garmin", "moderate_activity_time", 30, hour(0, 0), hour(0, 23))
+			sample("garmin", "vigorous_activity_time", 12, hour(0, 0), hour(0, 23))
 			require.NoError(t, pool.SendBatch(ctx, &b).Close())
 
 			q := TwinQuery{Now: hour(0, 15.5), Location: loc}
@@ -77,6 +80,9 @@ func TestTwinReadsTheDayInProgress(t *testing.T) {
 			assert.Equal(t, "2026-03-12", frame.today.Format(time.DateOnly))
 			assert.InDelta(t, 58, frame.days[twinDaysBack-1][twin.RestingHeartRate], 0)
 			assert.InDelta(t, 59, frame.days[twinDaysBack-2][twin.RestingHeartRate], 0)
+			assert.InDelta(t, 42, frame.days[twinDaysBack-1][twin.ActiveMinutes], 0)
+			assert.False(t, math.IsNaN(frame.days[twinDaysBack-2][twin.StepCount]))
+			assert.True(t, math.IsNaN(frame.days[twinDaysBack-2][twin.ActiveMinutes]), "unknown before the first day that has them")
 
 			so, at, err := frame.soFar(ctx, pool, tn.ID, u.ID, q, "step_count")
 			require.NoError(t, err)

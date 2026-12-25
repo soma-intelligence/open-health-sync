@@ -707,15 +707,16 @@ func (s twinSeries) centred() twinSeries {
 	return s
 }
 
-// zeroWhere sets the unknown days on which other is known to 0: a device that
-// counts steps and exercise writes no exercise on a day without any. A series
-// without a value stays unknown.
+// zeroWhere sets the unknown days on which other is known to 0, from the first
+// known day of s on: a device that counts steps and exercise writes no exercise
+// on a day without any. The days before stay unknown, since a source can start
+// to send the figure long after its steps.
 func (s twinSeries) zeroWhere(other twinSeries) twinSeries {
-	if s.count() == 0 {
-		return s
-	}
+	known := false
 	for i := range s {
-		if math.IsNaN(s[i]) && !math.IsNaN(other[i]) {
+		if !math.IsNaN(s[i]) {
+			known = true
+		} else if known && !math.IsNaN(other[i]) {
 			s[i] = 0
 		}
 	}
