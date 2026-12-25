@@ -27,14 +27,26 @@ import (
 // zone of today.
 
 // dateOnlySources are the providers that send dates without a time zone, with the
-// quantity types they send that way, nil for all. It holds what the mappers mark
-// DateOnly; those of Oura but the first four have a date alone only when their
+// quantity types they send that way. It holds what the mappers mark DateOnly; those of Oura but the first four have a date alone only when their
 // document came without its timestamp (sentByDate).
 var dateOnlySources = map[string][]string{
-	"polar":         nil,
-	"fitbit":        nil,
-	"intervals_icu": nil,
-	"ultrahuman":    nil,
+	"polar": {
+		model.QTStepCount, model.QTActiveEnergyBurned, model.QTDistanceWalkingRunning, model.QTTotalEnergyBurned,
+		model.QTHRVRMSSD, model.QTRespiratoryRate,
+	},
+	"fitbit": {
+		model.QTRestingHeartRate, model.QTHRVRMSSD, model.QTHRVSDNN, model.QTOxygenSaturation, model.QTRespiratoryRate,
+		"vo2_max", model.QTSkinTemperature, model.QTBodyTemperatureDeviation,
+	},
+	"intervals_icu": {
+		"body_mass", model.QTRestingHeartRate, model.QTHRVRMSSD, model.QTHRVSDNN, model.QTSleepScore, model.QTStepCount,
+		model.QTOxygenSaturation, model.QTRespiratoryRate, "body_fat_percentage", "vo2_max", "blood_pressure_systolic",
+		"blood_pressure_diastolic",
+	},
+	"ultrahuman": {
+		model.QTStepCount, model.QTRestingHeartRate, model.QTHRVRMSSD, model.QTBodyTemperatureDeviation, "vo2_max",
+		"ultrahuman_recovery_index", "ultrahuman_movement_index", "ultrahuman_metabolic_score",
+	},
 	"oura": {
 		model.QTOxygenSaturation, "breathing_disturbance_index", model.QTStressHighTime, model.QTRecoveryHighTime,
 		model.QTStepCount, model.QTActiveEnergyBurned, model.QTDistanceWalkingRunning, model.QTTotalEnergyBurned,
@@ -43,14 +55,14 @@ var dateOnlySources = map[string][]string{
 	},
 }
 
-// dateProviders are the keys of dateOnlySources.
-var dateProviders = func() []string {
-	var out []string
-	for p := range dateOnlySources {
-		out = append(out, p)
+// dateProviders are the keys of dateOnlySources, dateTypes the types of any of them.
+var dateProviders, dateTypes = func() (providers, types []string) {
+	for p, of := range dateOnlySources {
+		providers, types = append(providers, p), append(types, of...)
 	}
-	slices.Sort(out)
-	return out
+	slices.Sort(providers)
+	slices.Sort(types)
+	return providers, slices.Compact(types)
 }()
 
 var dateInID = regexp.MustCompile(`(?:^|_)(\d{4}-\d{2}-\d{2})(?:_|$)`)
@@ -69,8 +81,7 @@ func namedDate(externalID string) (time.Time, bool) {
 // sentByDate reports whether a figure of a whole day came as a date without a time
 // zone. A zone or an offset its provider sent with it is in its metadata.
 func sentByDate(provider, quantityType string, md any) bool {
-	types, ok := dateOnlySources[provider]
-	if !ok || types != nil && !slices.Contains(types, quantityType) {
+	if !slices.Contains(dateOnlySources[provider], quantityType) {
 		return false
 	}
 	if _, zoned := loadZone(textOf(metaText(md, MetadataTimezone))); zoned {
@@ -89,14 +100,14 @@ const (
 	// datesNext is the start of the first row from $4 on that can be such a day. The
 	// shortest day, one of 23 hours counted to its last second, has 22 whole hours.
 	datesNext = `SELECT start_date FROM ohs_data.quantity_samples
-	WHERE tenant_id = $1 AND user_id = $2 AND provider = ANY($3) AND start_date >= $4
+	WHERE tenant_id = $1 AND user_id = $2 AND provider = ANY($3) AND quantity_type = ANY($5) AND start_date >= $4
 	  AND external_id IS NOT NULL AND end_date >= start_date + INTERVAL '22 hours'
 	ORDER BY start_date LIMIT 1`
 	// datesFind are the rows in [$4, $5] that can be such days, sealed or not, without
 	// what only a key reads.
 	datesFind = `SELECT id, provider, quantity_type, external_id, content_hash, sealed IS NULL, start_date, end_date, tz,
 		to_char(summary_date, 'YYYY-MM-DD'), captured_at, ingested_at FROM ohs_data.quantity_samples
-	WHERE tenant_id = $1 AND user_id = $2 AND provider = ANY($3) AND start_date BETWEEN $4 AND $5
+	WHERE tenant_id = $1 AND user_id = $2 AND provider = ANY($3) AND quantity_type = ANY($6) AND start_date BETWEEN $4 AND $5
 	  AND external_id IS NOT NULL AND end_date >= start_date + INTERVAL '22 hours'`
 	// datesOpen reads some of them whole ($3 and $4: start and id).
 	datesOpen = `SELECT * FROM ohs_data.quantity_samples q
@@ -211,7 +222,7 @@ func restateDates(ctx context.Context, tx pgx.Tx, sc scope, after string) (strin
 		from = month.Add(-zoneAhead)
 	}
 	var first time.Time
-	err := tx.QueryRow(ctx, datesNext, sc.tenant, sc.user, dateProviders, from).Scan(&first)
+	err := tx.QueryRow(ctx, datesNext, sc.tenant, sc.user, dateProviders, from, dateTypes).Scan(&first)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -232,7 +243,7 @@ func restateDates(ctx context.Context, tx pgx.Tx, sc scope, after string) (strin
 // user's lock on the table.
 func restateDatesOf(ctx context.Context, tx pgx.Tx, sc scope, month time.Time) error {
 	rows, err := tx.Query(ctx, datesFind, sc.tenant, sc.user, dateProviders,
-		month.Add(-zoneAhead), month.AddDate(0, 1, 0).Add(zoneBehind))
+		month.Add(-zoneAhead), month.AddDate(0, 1, 0).Add(zoneBehind), dateTypes)
 	if err != nil {
 		return err
 	}
@@ -248,7 +259,7 @@ func restateDatesOf(ctx context.Context, tx pgx.Tx, sc scope, month time.Time) e
 	copies := map[figure][]datedRow{}
 	for _, r := range found {
 		day, ok := namedDate(r.ExternalID)
-		if types := dateOnlySources[r.Provider]; !ok || types != nil && !slices.Contains(types, r.Type) ||
+		if !ok || !slices.Contains(dateOnlySources[r.Provider], r.Type) ||
 			day.Year() != month.Year() || day.Month() != month.Month() || !sc.keepsDay(day) {
 			continue
 		}

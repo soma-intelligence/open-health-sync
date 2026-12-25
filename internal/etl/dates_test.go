@@ -4,6 +4,9 @@ package etl
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,7 +86,14 @@ func TestSentByDateAgreesWithTheMappers(t *testing.T) {
 	uh := func(dayStart string) string {
 		return `{"date":"2026-05-10","body":{"data":{"metric_data":[
 			{"type":"steps","object":{` + dayStart + `"total":9000,"values":[{"value":60,"timestamp":1778400000}]}},
+			{"type":"avg_sleep_hrv","object":{"value":45}},{"type":"temperature_deviation","object":{"value":0.2,"unit":"celsius"}},
+			{"type":"vo2_max","object":{"value":45}},{"type":"recovery_index","object":{"value":80}},
+			{"type":"movement_index","object":{"value":70}},{"type":"metabolic_score","object":{"value":60}},
 			{"type":"night_rhr","object":{"avg":57,"values":[]}}]}}}`
+	}
+	seen := map[string]map[string]bool{}
+	fb := func(field, figures string) string {
+		return `{"dataSource":{"platform":"FITBIT"},"` + field + `":{"date":{"year":2026,"month":5,"day":10},` + figures + `}}`
 	}
 	for name, c := range map[string]struct {
 		conn     connector.Connector
@@ -91,12 +101,20 @@ func TestSentByDateAgreesWithTheMappers(t *testing.T) {
 		line     string
 		dates    int
 	}{
-		"polar activity":            {polar.New(polar.Options{}), polar.DataTypeActivity, `{"start_time":"2026-05-10T00:00:00","steps":9000,"calories":2100}`, 2},
+		"polar activity":            {polar.New(polar.Options{}), polar.DataTypeActivity, `{"start_time":"2026-05-10T00:00:00","steps":9000,"calories":2100,"active_calories":500,"distance_from_steps":7000}`, 4},
 		"polar half hour offset":    {polar.New(polar.Options{}), polar.DataTypeActivity, `{"start_time":"2026-05-10T00:00:00+05:30","steps":9000}`, 1},
 		"polar offset":              {polar.New(polar.Options{}), polar.DataTypeActivity, `{"start_time":"2026-05-10T00:00:00-07:00","steps":9000}`, 0},
 		"polar recharge":            {polar.New(polar.Options{}), polar.DataTypeNightlyRecharge, `{"date":"2026-05-10","heart_rate_variability_avg":42,"breathing_rate_avg":14}`, 2},
 		"fitbit resting heart rate": {fitbit.New(fitbit.Options{}), fitbit.DataTypeDailyRestingHR, `{"dailyRestingHeartRate":{"date":{"year":2026,"month":5,"day":10},"beatsPerMinute":"55"}}`, 1},
-		"intervals.icu":             {intervalsicu.New(intervalsicu.Options{}), intervalsicu.DataTypeWellness, `{"id":"2026-05-10","restingHR":55,"steps":9000}`, 2},
+		"fitbit hrv":                {fitbit.New(fitbit.Options{}), fitbit.DataTypeDailyHRV, fb("dailyHeartRateVariability", `"averageHeartRateVariabilityMilliseconds":40`), 1},
+		"fitbit hrv of HealthKit": {fitbit.New(fitbit.Options{}), fitbit.DataTypeDailyHRV,
+			strings.Replace(fb("dailyHeartRateVariability", `"averageHeartRateVariabilityMilliseconds":40`), "FITBIT", "HEALTH_KIT", 1), 1},
+		"fitbit spo2":        {fitbit.New(fitbit.Options{}), fitbit.DataTypeDailyOxygen, fb("dailyOxygenSaturation", `"averagePercentage":97`), 1},
+		"fitbit breathing":   {fitbit.New(fitbit.Options{}), fitbit.DataTypeDailyRespiratory, fb("dailyRespiratoryRate", `"breathsPerMinute":14`), 1},
+		"fitbit vo2 max":     {fitbit.New(fitbit.Options{}), fitbit.DataTypeDailyVO2Max, fb("dailyVo2Max", `"vo2Max":45`), 1},
+		"fitbit temperature": {fitbit.New(fitbit.Options{}), fitbit.DataTypeSleepTemperature, fb("dailySleepTemperatureDerivations", `"nightlyTemperatureCelsius":34.5,"baselineTemperatureCelsius":34.2`), 2},
+		"intervals.icu": {intervalsicu.New(intervalsicu.Options{}), intervalsicu.DataTypeWellness, `{"id":"2026-05-10","restingHR":55,"steps":9000,"weight":70,"hrv":40,"hrvSDNN":50,"sleepScore":80,
+			"spO2":97,"respiration":14,"bodyFat":18,"vo2max":45,"systolic":120,"diastolic":75}`, 12},
 		"oura spo2":                 {oura.New(oura.Options{}), oura.DataTypeDailySpO2, `{"id":"o1","day":"2026-05-10","spo2_percentage":{"average":97},"breathing_disturbance_index":3}`, 2},
 		"oura stress":               {oura.New(oura.Options{}), oura.DataTypeDailyStress, `{"id":"o2","day":"2026-05-10","stress_high":600,"recovery_high":1200}`, 2},
 		"oura activity":             {oura.New(oura.Options{}), oura.DataTypeDailyActivity, `{"id":"o3","day":"2026-05-10","timestamp":"","steps":9000,"active_calories":500,"total_calories":2100,"equivalent_walking_distance":7000,"high_activity_time":60,"medium_activity_time":600,"low_activity_time":6000,"sedentary_time":30000}`, 8},
@@ -105,7 +123,7 @@ func TestSentByDateAgreesWithTheMappers(t *testing.T) {
 		"oura readiness":            {oura.New(oura.Options{}), oura.DataTypeDailyReadiness, `{"id":"o4","day":"2026-05-10","timestamp":null,"score":80,"temperature_deviation":0.1,"contributors":{"hrv_balance":70}}`, 3},
 		"oura sleep score":          {oura.New(oura.Options{}), oura.DataTypeDailySleep, `{"id":"o5","day":"2026-05-10","timestamp":"","score":80}`, 1},
 		"oura vo2 max":              {oura.New(oura.Options{}), oura.DataTypeVO2Max, `{"id":"o6","day":"2026-05-10","timestamp":"","vo2_max":45}`, 1},
-		"ultrahuman":                {ultrahuman.New(ultrahuman.Options{}), ultrahuman.DataTypeMetrics, uh(""), 2},
+		"ultrahuman":                {ultrahuman.New(ultrahuman.Options{}), ultrahuman.DataTypeMetrics, uh(""), 8},
 		"ultrahuman offset":         {ultrahuman.New(ultrahuman.Options{}), ultrahuman.DataTypeMetrics, uh(`"day_start_timestamp":1778396400,`), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -121,6 +139,10 @@ func TestSentByDateAgreesWithTheMappers(t *testing.T) {
 				assert.Equal(t, s.DateOnly, whole && named && sentByDate(s.Provider, s.QuantityType, s.Metadata), "%s %s", s.QuantityType, s.ExternalID)
 				if s.DateOnly {
 					dates++
+					if seen[s.Provider] == nil {
+						seen[s.Provider] = map[string]bool{}
+					}
+					seen[s.Provider][s.QuantityType] = true
 					assert.Equal(t, time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), day)
 					md, err := json.Marshal(s.Metadata)
 					require.NoError(t, err)
@@ -129,6 +151,10 @@ func TestSentByDateAgreesWithTheMappers(t *testing.T) {
 			}
 			assert.Equal(t, c.dates, dates)
 		})
+	}
+	// Every type of dateOnlySources, which the pass reads by, is one a mapper sends so, and no other.
+	for name, types := range dateOnlySources {
+		assert.ElementsMatch(t, types, slices.Collect(maps.Keys(seen[name])), name)
 	}
 	assert.False(t, sentByDate("apple_health", model.QTStepCount, nil))
 	assert.False(t, sentByDate("oura", model.QTRestingHeartRate, nil), "a figure of a night has its times")

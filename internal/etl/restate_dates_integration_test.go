@@ -337,7 +337,7 @@ func TestRestateDatesOfADayStoredTwice(t *testing.T) {
 		e.exec(`INSERT INTO ohs_data.quantity_samples (`+cols+`) SELECT `+cols+` FROM ohs_data.quantity_samples WHERE user_id = $1`, e.user)
 		tracker, phone := span("fitbit", "2026-05-10", time.UTC, 500), span("fitbit", "2026-05-10", time.UTC, 400)
 		tracker.ContentHash, phone.ContentHash = "tracker", "phone"
-		tracker.QuantityType, phone.QuantityType = model.QTFlightsClimbed, model.QTFlightsClimbed
+		tracker.QuantityType, phone.QuantityType = model.QTSkinTemperature, model.QTSkinTemperature
 		e.spans(time.Time{}, tracker, phone)
 		e.setZone("America/Los_Angeles")
 		assert.Equal(t, 1, e.pass())
