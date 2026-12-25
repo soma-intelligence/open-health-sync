@@ -359,7 +359,8 @@ class PipelineSource(TypedDict):
     connections: Dict[str, int]
     # Active connections whose health is not ok.
     broken: int
-    # The tenant's records stored from this provider. A provider with records and no
+    # The sum of the coverage figures of this provider (the largest upload or pull of each
+    # day and metric), not a count of stored records. A provider with records and no
     # connection (app uploads, a demo seed) is listed for them.
     records: int
     # Set while the provider's rate limit pauses every pull.

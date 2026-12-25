@@ -2801,7 +2801,8 @@ export interface paths {
          * @description Counts of the tenant's work at each stage, in the order data flows: the sources (providers
          *     that are on, any provider still holding the tenant's connections and any provider with the
          *     tenant's records), the sync runs, the processing jobs, the raw archive, the webhook deliveries
-         *     and the records stored. Counts only, never a health value. The console's overview is this
+         *     and what has been stored, as the coverage report counts it (the largest upload or pull of each
+         *     day and metric, not a count of stored records). Counts only, never a health value. The console's overview is this
          *     answer.
          *
          */
@@ -4873,7 +4874,8 @@ export interface components {
             broken: number;
             /**
              * Format: int64
-             * @description The tenant's records stored from this provider. A provider with records and no
+             * @description The sum of the coverage figures of this provider (the largest upload or pull of each
+             *     day and metric), not a count of stored records. A provider with records and no
              *     connection (app uploads, a demo seed) is listed for them.
              *
              */

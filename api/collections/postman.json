@@ -4588,7 +4588,7 @@
           "name": "The tenant's pipeline, stage by stage",
           "request": {
             "method": "GET",
-            "description": "The tenant's pipeline, stage by stage.\n\n`GET /v1/pipeline`\n\nCounts of the tenant's work at each stage, in the order data flows: the sources (providers\nthat are on, any provider still holding the tenant's connections and any provider with the\ntenant's records), the sync runs, the processing jobs, the raw archive, the webhook deliveries\nand the records stored. Counts only, never a health value. The console's overview is this\nanswer.",
+            "description": "The tenant's pipeline, stage by stage.\n\n`GET /v1/pipeline`\n\nCounts of the tenant's work at each stage, in the order data flows: the sources (providers\nthat are on, any provider still holding the tenant's connections and any provider with the\ntenant's records), the sync runs, the processing jobs, the raw archive, the webhook deliveries\nand what has been stored, as the coverage report counts it (the largest upload or pull of each\nday and metric, not a count of stored records). Counts only, never a health value. The console's overview is this\nanswer.",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/v1/pipeline",

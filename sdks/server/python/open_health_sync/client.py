@@ -3404,7 +3404,8 @@ class OpenHealthSync:
         Counts of the tenant's work at each stage, in the order data flows: the sources (providers
         that are on, any provider still holding the tenant's connections and any provider with the
         tenant's records), the sync runs, the processing jobs, the raw archive, the webhook deliveries
-        and the records stored. Counts only, never a health value. The console's overview is this
+        and what has been stored, as the coverage report counts it (the largest upload or pull of each
+        day and metric, not a count of stored records). Counts only, never a health value. The console's overview is this
         answer.
         """
         return self._request(
