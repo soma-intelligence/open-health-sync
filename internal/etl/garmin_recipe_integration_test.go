@@ -118,8 +118,30 @@ func TestGarminRideRecipe(t *testing.T) {
 	// The upgrade, then the recipe.
 	e.reg = connector.NewRegistry()
 	e.reg.Register(current)
-	_, err := e.pool.Exec(ctx, rideRecipe(t, e.tenant, e.user), pgx.QueryExecModeSimpleProtocol)
+	// A writer of this user holds the lock that the writers of samples and of
+	// hourly statistics take (the code's own key): the recipe waits for it.
+	writer, err := e.pool.Begin(ctx)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = writer.Rollback(ctx) })
+	require.NoError(t, lockUserTable(ctx, writer, tQuantity, scope{tenant: e.tenant, user: e.user}))
+	finished := make(chan error, 1)
+	go func() {
+		_, err := e.pool.Exec(ctx, rideRecipe(t, e.tenant, e.user), pgx.QueryExecModeSimpleProtocol)
+		finished <- err
+	}()
+	select {
+	case err := <-finished:
+		t.Fatalf("the recipe did not wait for the writers' lock (ended with %v): the key of the doc differs from the code's", err)
+	case <-time.After(time.Second):
+	}
+	require.Equal(t, 8, walked(e.user), "nothing is deleted while a writer holds the lock")
+	require.NoError(t, writer.Commit(ctx))
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the recipe did not end once the lock was released")
+	}
 	assert.Equal(t, 5, walked(e.user), "the ride, the swim and the ride without a raw file are gone")
 	assert.Equal(t, 6, walked(other), "another user keeps their rows")
 

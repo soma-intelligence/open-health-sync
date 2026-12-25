@@ -387,11 +387,15 @@ seals `metadata`. It takes the names the connector now stores under another type
 names and backcountry skiing (stored as `snow_sports`, still walking and running) stay. A day
 whose raw file is gone loses the wrong distance and does not get the right one. The recipe also
 deletes the hourly statistics of the hours it touched, whatever the provider, because they are
-sealed and count the ride.
+sealed and count the ride. The `pg_advisory_xact_lock` line takes the lock that the ETL jobs and
+`ohs vault seal` hold for a user while they write samples and hourly statistics, so that none of them
+writes an hour that still counts the ride after the recipe has read its rows. Write the ids in
+lowercase, as Postgres prints them: the lock key is a text.
 
 ```sql
 BEGIN;
 SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0;
+SELECT pg_advisory_xact_lock(hashtextextended('ohs_data.quantity_samples:<tenant id>:<user id>', 0));
 WITH gone AS (
   DELETE FROM ohs_data.quantity_samples
   WHERE provider = 'garmin' AND tenant_id = '<tenant id>' AND user_id = '<user id>'
