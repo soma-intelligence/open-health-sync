@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
@@ -236,7 +238,8 @@ const derivedOwn = `SELECT d.i
 // $4 (day).
 const derivedDrop = `DELETE FROM ohs_data.daily_summaries s
 	USING unnest($3::text[], $4::date[]) AS d(hash, day)
-	WHERE s.tenant_id = $1 AND s.user_id = $2 AND s.content_hash = d.hash AND s.summary_date = d.day`
+	WHERE s.tenant_id = $1 AND s.user_id = $2 AND s.content_hash = d.hash AND s.summary_date = d.day
+	RETURNING s.summary_date`
 
 // derivedLegacy picks the derived rows of the days in $3 (plain content hash)
 // and $4 (day) that are still stored clear, for convertLegacy; $5 and $6
@@ -306,11 +309,13 @@ func sortedDays(days map[dayKey]*time.Location) []dayKey {
 // delete and one upsert per derivedBatch rows. The samples may be sealed, so Go
 // merges them (derivedTotals); with keys the rows are written sealed.
 //
-// The order of sources is read here, once the daily lock is held: a job that
-// read an order before it was changed holds that lock before the change commits,
-// so the background pass the change asks for waits for it. A configured scorer
+// The order of sources is read here, once the daily locks are held: a job that
+// read an order before it was changed holds them before the change commits, so the
+// background pass the change asks for waits for it, before it looks for the days
+// there are (lockDays). A configured scorer
 // (fusion.Scorer) is not asked: nothing in this repository implements one.
 func deriveDailySummaries(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*time.Location) (written, skipped int, err error) {
+	days = sc.keptDays(days)
 	if len(days) == 0 {
 		return 0, 0, nil
 	}
@@ -319,14 +324,15 @@ func deriveDailySummaries(ctx context.Context, tx TxLike, sc scope, days map[day
 	// writing samples for the same day either commits before this read (and is
 	// seen) or reads after this commit (and sees these rows). Without it two
 	// jobs each merge without the other's rows and the last upsert loses data.
-	// Keys are sorted, so locks are taken in a stable order.
+	// Keys are sorted, so locks are taken in a stable order. The lock of the user,
+	// shared here, is the one the background pass takes alone.
 	locked := map[string]bool{}
 	for _, k := range sortedDays(days) {
 		if locked[k.provider] {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-			"ohs_daily|"+sc.tenant.String()+"|"+sc.user.String()+"|"+k.provider); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0)), pg_advisory_xact_lock(hashtextextended($2, 0))`,
+			dailyLock(sc), dailyLock(sc)+"|"+k.provider); err != nil {
 			return 0, 0, fmt.Errorf("lock daily derivation: %w", err)
 		}
 		locked[k.provider] = true
@@ -337,12 +343,61 @@ func deriveDailySummaries(ctx context.Context, tx TxLike, sc scope, days map[day
 	}
 	pol := fusion.NewPolicy(orders, nil)
 	written, skipped, near, err := deriveDays(ctx, tx, sc, days, pol)
+	near = sc.keptDays(near)
 	if err != nil || len(near) == 0 {
 		return written, skipped, err
 	}
 	// Their records did not change, so they change no other day.
 	n, k, _, err := deriveDays(ctx, tx, sc, near, pol)
 	return written + n, skipped + k, err
+}
+
+// dailyLock is the advisory lock of the derived days of a user.
+func dailyLock(sc scope) string { return "ohs_daily|" + sc.tenant.String() + "|" + sc.user.String() }
+
+// lockDays waits for every derivation of the user under way, and keeps new ones
+// waiting until the transaction ends. A transaction that takes it takes no lock
+// of the writer before it, which could be waiting for this one.
+func lockDays(ctx context.Context, tx TxLike, sc scope) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, dailyLock(sc)); err != nil {
+		return fmt.Errorf("lock daily derivations: %w", err)
+	}
+	return nil
+}
+
+// keptDays is days without those that can count or be hidden by a sample from
+// before s.kept: they start up to zoneAhead before midnight UTC, and what hides
+// their records up to dayMaxSpan earlier.
+func (s scope) keptDays(days map[dayKey]*time.Location) map[dayKey]*time.Location {
+	if s.kept.IsZero() {
+		return days
+	}
+	out := map[dayKey]*time.Location{}
+	for k, loc := range days {
+		if !k.day.Add(-zoneAhead - dayMaxSpan).Before(s.kept) {
+			out[k] = loc
+		}
+	}
+	return out
+}
+
+// rewrite runs a statement that returns the day of every derived row it wrote or
+// dropped, notes them (scope.derived) and returns how many there are.
+func (s scope) rewrite(ctx context.Context, tx TxLike, sql string, args ...any) (int, error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return 0, err
+	}
+	days, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		return 0, err
+	}
+	if s.derived != nil {
+		for _, day := range days {
+			s.derived.extend(day)
+		}
+	}
+	return len(days), nil
 }
 
 // deriveDays is deriveDailySummaries for days, under the locks it took and the
@@ -396,7 +451,7 @@ func deriveDays(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*time.
 		rows = append(rows, row)
 	}
 	if len(dropHashes) > 0 {
-		if _, err := tx.Exec(ctx, derivedDrop, sc.tenant, sc.user, dropHashes, dropDays); err != nil {
+		if _, err := sc.rewrite(ctx, tx, derivedDrop, sc.tenant, sc.user, dropHashes, dropDays); err != nil {
 			return 0, 0, nil, fmt.Errorf("drop derived summary: %w", err)
 		}
 	}
@@ -413,11 +468,10 @@ func deriveDays(ctx context.Context, tx TxLike, sc scope, days map[dayKey]*time.
 			phs = append(phs, placeholders(j*len(columns)+1, len(columns)))
 			args = append(args, r...)
 		}
-		tag, err := tx.Exec(ctx, head+strings.Join(phs, ", ")+tail, args...)
+		n, err := sc.rewrite(ctx, tx, head+strings.Join(phs, ", ")+tail+` RETURNING summary_date`, args...)
 		if err != nil {
 			return written, skipped, nil, fmt.Errorf("upsert derived summary: %w", err)
 		}
-		n := int(tag.RowsAffected())
 		written, skipped = written+n, skipped+len(batch)-n
 	}
 	return written, skipped, totals.near, nil

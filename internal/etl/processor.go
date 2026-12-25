@@ -219,6 +219,8 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 	// leaving it to the job queue's own retries.
 	writeObject := func() (Counts, string, bool, error) {
 		dt := cloneDetails(st.details)
+		sc := sc
+		sc.derived = &window{}
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			return nil, "", false, fmt.Errorf("begin transaction: %w", err)
@@ -316,7 +318,7 @@ func ProcessWith(ctx context.Context, pool *pgxpool.Pool, rs rawstore.Store, job
 		if err := writeCoverage(ctx, tx, sc, covEntries); err != nil {
 			return nil, "", false, err
 		}
-		if err := enqueueWebhooks(ctx, tx, sc, counts, covEntries); err != nil {
+		if err := enqueueWebhooks(ctx, tx, sc, counts, covEntries, *sc.derived); err != nil {
 			return nil, "", false, err
 		}
 		if err := tx.Commit(ctx); err != nil {

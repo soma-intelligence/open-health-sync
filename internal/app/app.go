@@ -415,7 +415,7 @@ func runWith(ctx context.Context, cfg config.Config, logOut io.Writer, opts opti
 		}
 		// What a version with older rules stored is brought to the rules of
 		// this one, user by user.
-		rs := &etl.Restater{Pool: pool, Vault: keyVault, Delay: opts.sealDelay}
+		rs := &etl.Restater{Pool: pool, Vault: keyVault, Delay: opts.sealDelay, RetentionDays: live.RetentionDays}
 		goRole("restate", func() error { return rs.Run(ctx) })
 		goRole("automation", func() error {
 			return automation.Start(ctx, automation.Deps{

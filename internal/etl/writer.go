@@ -111,6 +111,13 @@ type scope struct {
 	// write removed, and the days beside them (goneDays): the derived row of
 	// each is merged again (finish). nil collects nothing.
 	stale map[dayKey]*time.Location
+	// derived, set by the callers that announce what they wrote, collects the
+	// days whose derived row was written or dropped. nil collects nothing.
+	derived *window
+	// kept, set by the background pass, is where the samples retention has
+	// certainly not cut start: a derived day that can depend on one before it is
+	// left as it is. Zero leaves none.
+	kept time.Time
 	// zone is the user's time zone (end_users.timezone), nil when the user
 	// has none: the zone of the local day of a record whose metadata names
 	// no zone of its own (scope.location).

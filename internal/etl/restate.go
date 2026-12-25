@@ -57,8 +57,12 @@ type Restater struct {
 	// tried again, doubled each time up to six hours. Zero means a minute, five
 	// minutes and five minutes.
 	Delay, Every, Retry time.Duration
+	// RetentionDays is OHS_RETENTION_DAYS as it is now, nil or zero for everything. The
+	// days whose samples retention may have cut keep the figures they have.
+	RetentionDays func() int
 	// page is how many users one query lists; zero means restateUsers.
 	page int
+	now  func() time.Time // time.Now when nil
 }
 
 // restateStep is one kind of work. run treats what follows after ("" at first) in one transaction and
@@ -477,6 +481,7 @@ func (r *Restater) inTx(ctx context.Context, u restateUser, fn func(tx pgx.Tx, s
 			return false, fmt.Errorf("user keys: %w", keysErr)
 		}
 		sc.zone = zone
+		sc.kept = r.kept()
 		if err := liftDecompressionCap(ctx, tx); err != nil {
 			return false, fmt.Errorf("etl: restate: %w", err)
 		}
@@ -497,6 +502,23 @@ func (r *Restater) inTx(ctx context.Context, u restateUser, fn func(tx pgx.Tx, s
 			return false, err
 		}
 	}
+}
+
+// kept is the instant before which retention may have cut samples, or zero. Its last
+// run was before now, so its cutoff was no later, unless the setting was raised since.
+func (r *Restater) kept() time.Time {
+	if r.RetentionDays == nil {
+		return time.Time{}
+	}
+	days := r.RetentionDays()
+	if days <= 0 {
+		return time.Time{}
+	}
+	now := time.Now
+	if r.now != nil {
+		now = r.now
+	}
+	return now().UTC().AddDate(0, 0, -days)
 }
 
 // pacer keeps a pass to its share of the time: a slow database gets longer rests.
@@ -700,8 +722,14 @@ var daysDense = 100_000
 // sources, applied to what is stored. after is "provider|2026-04", or
 // "provider|2026-04-14" inside a month that is done in days. It goes month by
 // month, and through the providers of a month by name. It writes no sample, so it
-// takes the locks of deriveDailySummaries and no other.
+// takes the locks of the derived days and no other. The days whose samples retention
+// may have cut stay as they are (scope.kept).
 func restateDays(ctx context.Context, tx pgx.Tx, sc scope, after string) (string, error) {
+	// Before the look for a part: an upload under way can hold the first records of
+	// one, derived with the order of sources the pass is here to replace.
+	if err := lockDays(ctx, tx, sc); err != nil {
+		return "", fmt.Errorf("etl: restate: %w", err)
+	}
 	provider, from, to, part, err := nextDaysPart(ctx, tx, sc, after)
 	if err != nil || part == "" {
 		return "", err
@@ -746,7 +774,7 @@ const (
 
 // nextDaysPart is the part of the step that follows after: the days from from up
 // to to of provider, named as after names it; part is "" when nothing is left.
-// Like nextWornPart it takes no lock.
+// The caller holds the lock of the user's days.
 func nextDaysPart(ctx context.Context, tx pgx.Tx, sc scope, after string) (provider string, from, to time.Time, part string, err error) {
 	fail := func(err error) (string, time.Time, time.Time, string, error) {
 		return "", from, to, "", fmt.Errorf("etl: restate: next days: %w", err)
