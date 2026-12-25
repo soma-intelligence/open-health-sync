@@ -209,6 +209,56 @@ func TestDerivedDayHRVOfTheNight(t *testing.T) {
 	}
 }
 
+// Activity refused, then granted again: the days that hold heart figures alone come back with the pass the grant asks for,
+// whether the purge ran before the grant or after it.
+func TestDerivedHeartDaysComeBackWithTheConsent(t *testing.T) {
+	ctx := context.Background()
+	for _, purgeFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("purge first %t", purgeFirst), func(t *testing.T) {
+			e := newEnv(t)
+			e.register("polar", quantityMap)
+			e.process(e.upload(e.tenant, e.user, "polar", "day",
+				resting("2026-05-10T08:00:00Z", "2026-05-10T08:00:00Z", 52, "polar", "UTC"),
+				rmssd("2026-05-12T08:00:00Z", "2026-05-12T08:00:00Z", 40, "polar", "UTC")))
+			want := []heartDay{{"2026-05-10", 52, 0}, {"2026-05-12", 0, 40}}
+			require.Equal(t, want, e.heartDays("polar"))
+			e.pass()
+			set := func(granted ...string) {
+				t.Helper()
+				tx, err := e.pool.Begin(ctx)
+				require.NoError(t, err)
+				_, err = consent.Set(ctx, tx, e.tenant, e.user, "polar", granted, "k", "")
+				require.NoError(t, err)
+				require.NoError(t, tx.Commit(ctx))
+			}
+			purge := func() {
+				t.Helper()
+				purger := consent.NewPurger(e.pool).WithVault(e.v)
+				for did := true; did; {
+					var err error
+					did, err = purger.Once(ctx)
+					require.NoError(t, err)
+				}
+			}
+			set(consent.Heart)
+			// A record of the 10th written meanwhile drops its day.
+			e.process(e.upload(e.tenant, e.user, "polar", "day", resting("2026-05-10T08:00:00Z", "2026-05-10T08:00:00Z", 52, "polar", "UTC")))
+			if purgeFirst {
+				purge()
+				require.Empty(t, e.heartDays("polar"))
+			}
+			set(consent.Heart, consent.Activity)
+			if !purgeFirst {
+				purge()
+			}
+			require.Equal(t, 1, e.pass(), "the grant asks for a pass")
+			assert.Equal(t, want, e.heartDays("polar"))
+			set(consent.Heart, consent.Activity, consent.Sleep)
+			assert.Zero(t, e.pass(), "another category asks for none")
+		})
+	}
+}
+
 // The row says how many records are behind a figure and which source, inside its sealed value only.
 func TestDerivedDayNamesTheSourceOfAFigure(t *testing.T) {
 	eachMode(t, func(t *testing.T, e *env) {

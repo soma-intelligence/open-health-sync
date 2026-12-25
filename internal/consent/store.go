@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/soma-intelligence/open-health-sync/internal/restate"
 )
 
 // DB is a pool or a transaction.
@@ -105,7 +107,9 @@ func Lock(ctx context.Context, tx DB, tenant, user uuid.UUID) error {
 // source: every other category is revoked. It records an event per change
 // with actor and evidence, queues a purge per newly revoked category, and
 // returns the changes. Run it in a transaction (with the webhook events it
-// announces): it holds the user's consent Lock until that ends.
+// announces): it holds the user's consent Lock until that ends. Activity granted
+// again asks for a pass over the user's derived days (restate): the days that hold
+// heart figures alone are activity, and went with it while their samples stayed.
 func Set(ctx context.Context, tx DB, tenant, user uuid.UUID, provider string, granted []string, actor, evidence string) ([]Change, error) {
 	want := map[string]bool{}
 	for _, c := range granted {
@@ -116,6 +120,16 @@ func Set(ctx context.Context, tx DB, tenant, user uuid.UUID, provider string, gr
 	}
 	if err := Lock(ctx, tx, tenant, user); err != nil {
 		return nil, err
+	}
+	// Before the row locks, as restate.Request asks. The Lock keeps other changes out.
+	before, err := Load(ctx, tx, tenant, user, provider, false)
+	if err != nil {
+		return nil, err
+	}
+	if want[Activity] && !before.Allows(Activity) {
+		if err := restate.Request(ctx, tx, tenant, user); err != nil {
+			return nil, err
+		}
 	}
 	current := map[string]bool{}
 	rows, err := tx.Query(ctx, `

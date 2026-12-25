@@ -74,6 +74,8 @@ release may change the API, the configuration or the database schema.
   With `view=all`, a provider that sends its own summary can have a second row for the day, with the figures its
   summary lacks. A background pass fills the stored days from the stored samples; the HRV of the night of Oura,
   Eight Sleep and Ultrahuman gets there when their raw files are read again.
+- Activity granted again brings back the days of `/daily` that hold heart figures alone. They went with the refusal,
+  though their records stayed.
 - Two devices of one Fitbit account that send the same minute, a tracker and a phone, no longer count twice in the
   steps, distance and energy of the day.
 - Eight Sleep and Ultrahuman send the HRV of the night as an `hrv_rmssd` sample too, beside its readings.
