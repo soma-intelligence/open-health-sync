@@ -536,19 +536,21 @@ func (s *Scheduler) Schedule(ctx context.Context) (int, error) {
 	if _, err := tx.Exec(ctx, `DELETE FROM ohs_core.connect_sessions WHERE expires_at < $1`, now.Add(-time.Hour)); err != nil {
 		return 0, fmt.Errorf("purge connect sessions: %w", err)
 	}
+	if err := pruneRuns(ctx, tx, now, s.cfg.Batch); err != nil {
+		return 0, err
+	}
 	// Maintenance across tenants, like the two purges above: it deletes rows
 	// that no longer grant anything and reads no data. A batch keeps the first
 	// pass on an old instance short; the index user_tokens_expires serves it.
 	// A row that a revocation holds is skipped, never waited for: the next
-	// pass takes it.
+	// pass takes it. It runs after pruneRuns on purpose: a user erasure takes
+	// pull_jobs first and user_tokens second, and the same order here keeps
+	// the two from waiting for each other.
 	if _, err := tx.Exec(ctx, `DELETE FROM ohs_core.user_tokens WHERE hash IN (
 		SELECT hash FROM ohs_core.user_tokens WHERE expires_at < $1 ORDER BY expires_at LIMIT $2
 		FOR UPDATE SKIP LOCKED)`,
 		now.Add(-userTokenGrace), userTokenPurgeBatch); err != nil {
 		return 0, fmt.Errorf("purge user tokens: %w", err)
-	}
-	if err := pruneRuns(ctx, tx, now, s.cfg.Batch); err != nil {
-		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
