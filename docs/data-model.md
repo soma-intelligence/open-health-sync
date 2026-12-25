@@ -56,6 +56,7 @@ Stored in `ohs_data.quantity_samples`.
 | `Metadata` | `map[string]any` | Provider fields kept as sent, plus `timezone` (IANA name) when the provider gives one. |
 | `Replaceable` | `bool` | Writer instruction, not a column: a later value for a still open window replaces the stored one. |
 | `SupersedeMoved` | `bool` | Writer instruction, not a column: the external id names one figure of one record, so a stored copy under another start is deleted. |
+| `DateOnly` | `bool` | Writer instruction, not a column: the source gave a date and no time zone, so the sample is moved to that date in the user's zone. |
 
 ### CategorySample
 

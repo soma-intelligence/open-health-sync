@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//go:build integration
+
+package etl
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/connector"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/queue"
+)
+
+// dayMap maps {"date", "value"} lines to a day's step count as Polar sends
+// it: a date and no zone. A line with "instant" set is the same record as the
+// writer took it before it knew of dates.
+func dayMap(r connector.RawRecord) (model.MapResult, error) {
+	date, _ := r.Fields["date"].(string)
+	at, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return model.MapResult{}, err
+	}
+	instant, _ := r.Fields["instant"].(bool)
+	return model.MapResult{QuantitySamples: []model.QuantitySample{{UserID: r.UserID, Provider: r.Provider,
+		QuantityType: model.QTStepCount, Value: r.Fields["value"].(float64), Unit: "count",
+		StartDate: at, EndDate: at.Add(24*time.Hour - time.Second),
+		Replaceable: true, DateOnly: !instant, ContentHash: "polar-" + date}}}, nil
+}
+
+func dayLine(date string, v float64) string {
+	return line(map[string]any{"date": date, "value": v})
+}
+
+// polarDay is a mapper that gives v steps on 2026-05-10, whatever the line.
+func polarDay(v float64) func(connector.RawRecord) (model.MapResult, error) {
+	return func(r connector.RawRecord) (model.MapResult, error) {
+		r.Fields = map[string]any{"date": "2026-05-10", "value": v}
+		return dayMap(r)
+	}
+}
+
+// run processes a job as the env's mode says: with the keys, or clear.
+func (e *env) run(job queue.ETLJob) Counts {
+	e.t.Helper()
+	opts := e.opts()
+	if e.clear {
+		opts = e.clearOpts()
+	}
+	c, err := ProcessWith(context.Background(), e.pool, e.rs, job, opts)
+	require.NoError(e.t, err)
+	return c
+}
+
+// starts are the stored samples of the env's user as "start value", in time
+// order.
+func (e *env) starts() []string {
+	e.t.Helper()
+	rows, err := e.read().Query(context.Background(), `SELECT start_date, value FROM ohs_data.quantity_samples
+		WHERE tenant_id = $1 AND user_id = $2 ORDER BY start_date, value`, e.tenant, e.user)
+	require.NoError(e.t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var at time.Time
+		var v float64
+		require.NoError(e.t, rows.Scan(&at, &v))
+		out = append(out, fmt.Sprintf("%s %g", at.UTC().Format(time.RFC3339), v))
+	}
+	require.NoError(e.t, rows.Err())
+	return out
+}
+
+func TestDateWithoutZoneStaysOnItsDate(t *testing.T) {
+	for _, zone := range []string{"America/Los_Angeles", "Asia/Tokyo", "Pacific/Auckland"} {
+		t.Run(zone, func(t *testing.T) {
+			eachMode(t, func(t *testing.T, e *env) {
+				e.setZone(zone)
+				e.register("polar", polarDay(9000))
+				e.run(e.upload(e.tenant, e.user, "polar", "activity", `{}`))
+				assert.Equal(t, []daySteps{{"2026-05-10", 9000}}, e.dailySteps("polar"))
+				assert.Equal(t, []string{"2026-05-10"}, e.coverageDays())
+				assert.Equal(t, map[float64]string{9000: zone}, e.sampleZones())
+				loc, err := time.LoadLocation(zone)
+				require.NoError(t, err)
+				var start, end time.Time
+				require.NoError(t, e.read().QueryRow(context.Background(), `SELECT start_date, end_date FROM ohs_data.quantity_samples
+					WHERE user_id = $1`, e.user).Scan(&start, &end))
+				assert.True(t, time.Date(2026, 5, 10, 0, 0, 0, 0, loc).Equal(start))
+				assert.True(t, time.Date(2026, 5, 10, 23, 59, 59, 0, loc).Equal(end))
+			})
+		})
+	}
+}
+
+// Without a zone, or with one that does not load, the day stays a UTC day.
+func TestDateWithoutZoneOfAUserWithoutZone(t *testing.T) {
+	for _, zone := range []string{"", "Not/AZone"} {
+		e := newEnv(t)
+		e.setZone(zone)
+		e.register("polar", dayMap)
+		e.process(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9000)))
+		e.process(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9500)))
+		assert.Equal(t, []string{"2026-05-10T00:00:00Z 9500"}, e.starts())
+		assert.Equal(t, []daySteps{{"2026-05-10", 9500}}, e.dailySteps("polar"))
+	}
+}
+
+// The user had no zone when the day came first: the copy that comes after
+// takes its place, with the same value or a new one. The same holds when the
+// zone changes, and when it is cleared.
+func TestDateWithoutZoneIsNotStoredTwice(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		e.register("polar", dayMap)
+		for i, step := range []struct {
+			zone  string
+			value float64
+			start string
+		}{
+			{"", 9000, "2026-05-10T00:00:00Z"},
+			{"America/Los_Angeles", 9000, "2026-05-10T07:00:00Z"},
+			{"America/Los_Angeles", 9500, "2026-05-10T07:00:00Z"},
+			{"Asia/Tokyo", 9600, "2026-05-09T15:00:00Z"},
+			{"Etc/GMT+12", 9700, "2026-05-10T12:00:00Z"},
+			{"Pacific/Kiritimati", 9800, "2026-05-09T10:00:00Z"},
+			{"", 9900, "2026-05-10T00:00:00Z"},
+		} {
+			e.setZone(step.zone)
+			c := e.run(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", step.value)))
+			assert.Equal(t, TableCount{Written: 1}, c[tQuantity], "step %d", i)
+			assert.Equal(t, []string{fmt.Sprintf("%s %g", step.start, step.value)}, e.starts(), "step %d", i)
+			assert.Equal(t, []daySteps{{"2026-05-10", int(step.value)}}, e.dailySteps("polar"), "step %d", i)
+			if !e.clear {
+				assert.Equal(t, e.expectedBuckets(), e.storedBuckets(""), "step %d: the hour it left has no bucket", i)
+			}
+		}
+	})
+}
+
+// Days next to each other in one file, first without a zone and then with
+// one, across a change of the clocks: each keeps its own total.
+func TestDateWithoutZoneOnNeighbouringDays(t *testing.T) {
+	for _, zone := range []string{"America/Los_Angeles", "America/Santiago", "Pacific/Auckland"} {
+		t.Run(zone, func(t *testing.T) {
+			eachMode(t, func(t *testing.T, e *env) {
+				e.now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+				e.register("polar", dayMap)
+				var want []daySteps
+				var lines []string
+				for _, first := range []string{"2026-03-07", "2026-04-04", "2026-09-05", "2026-09-26", "2026-10-31"} {
+					at, err := time.Parse(time.DateOnly, first)
+					require.NoError(t, err)
+					for i := range 3 {
+						d, v := at.AddDate(0, 0, i).Format(time.DateOnly), 1000*len(want)+100
+						lines, want = append(lines, dayLine(d, float64(v))), append(want, daySteps{d, v})
+					}
+				}
+				job := e.upload(e.tenant, e.user, "polar", "activity", lines...)
+				e.run(job)
+				assert.Equal(t, want, e.dailySteps("polar"))
+				e.setZone(zone)
+				e.run(job)
+				assert.Equal(t, want, e.dailySteps("polar"))
+				assert.Equal(t, len(want), e.count(tQuantity))
+				e.run(job)
+				assert.Equal(t, want, e.dailySteps("polar"))
+				assert.Equal(t, len(want), e.count(tQuantity))
+			})
+		})
+	}
+}
+
+// A file captured earlier than the stored copy changes nothing, although the
+// zone is known now.
+func TestDateWithoutZoneOlderFileChangesNothing(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		e.register("polar", dayMap)
+		at := time.Date(2026, 5, 11, 8, 0, 0, 0, time.UTC)
+		older := e.uploadedAt(at, "polar", dayLine("2026-05-10", 4000))
+		newer := e.uploadedAt(at.Add(time.Hour), "polar", dayLine("2026-05-10", 9000))
+		e.run(newer)
+		samples, days := e.rowVersions(tQuantity), e.rowVersions(tDaily)
+		e.setZone("America/Los_Angeles")
+		c := e.run(older)
+		assert.Equal(t, TableCount{Skipped: 1}, c[tQuantity])
+		assert.Equal(t, samples, e.rowVersions(tQuantity))
+		assert.Equal(t, days, e.rowVersions(tDaily))
+		assert.Equal(t, []daySteps{{"2026-05-10", 9000}}, e.dailySteps("polar"))
+
+		// The newer file read again does move the day.
+		e.run(newer)
+		assert.Equal(t, []string{"2026-05-10T07:00:00Z 9000"}, e.starts())
+		assert.Equal(t, []daySteps{{"2026-05-10", 9000}}, e.dailySteps("polar"))
+	})
+}
+
+// A copy written before dates were known, at midnight UTC but on the day
+// before in the user's zone, leaves that day when the date comes again.
+func TestDateWithoutZoneLeavesTheDayBefore(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		e.register("polar", dayMap)
+		e.setZone("America/Los_Angeles")
+		e.run(e.upload(e.tenant, e.user, "polar", "activity", line(map[string]any{"date": "2026-05-10", "value": 9000.0, "instant": true})))
+		require.Equal(t, []daySteps{{"2026-05-09", 9000}}, e.dailySteps("polar"))
+		e.run(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9000)))
+		assert.Equal(t, []daySteps{{"2026-05-10", 9000}}, e.dailySteps("polar"))
+		assert.Equal(t, 1, e.count(tQuantity))
+	})
+}
+
+// A copy stored clear, before the vault, is found by a job with keys.
+func TestDateWithoutZoneReplacesAClearCopy(t *testing.T) {
+	e := newEnv(t)
+	e.register("polar", dayMap)
+	e.clear = true
+	e.run(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9000)))
+	e.clear = false
+	e.setZone("America/Los_Angeles")
+	e.run(e.upload(e.tenant, e.user, "polar", "activity", dayLine("2026-05-10", 9500)))
+	assert.Equal(t, []string{"2026-05-10T07:00:00Z 9500"}, e.starts())
+	assert.Equal(t, []daySteps{{"2026-05-10", 9500}}, e.dailySteps("polar"))
+}
+
+// Two sources of one provider share an external id: only the copy of the same
+// source is replaced, and another user's day is not read.
+func TestDateWithoutZoneKeepsOtherRecords(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		at := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+		e.register("fitbit", func(r connector.RawRecord) (model.MapResult, error) {
+			src, _ := r.Fields["source"].(string)
+			return model.MapResult{QuantitySamples: []model.QuantitySample{{QuantityType: model.QTRestingHeartRate,
+				Value: r.Fields["value"].(float64), Unit: "bpm", ExternalID: "rhr_2026-05-10", SourceName: src,
+				StartDate: at, EndDate: at.Add(24*time.Hour - time.Second),
+				Replaceable: true, DateOnly: true, ContentHash: "rhr-2026-05-10-" + src}}}, nil
+		})
+		day := func(src string, v float64) string { return line(map[string]any{"source": src, "value": v}) }
+		e.run(e.upload(e.tenant, e.user, "fitbit", "rhr", day("tracker", 55), day("phone", 60)))
+		other := e.newUser(e.tenant)
+		e.run(e.upload(e.tenant, other, "fitbit", "rhr", day("tracker", 70)))
+		e.setZone("America/Los_Angeles")
+		e.run(e.upload(e.tenant, e.user, "fitbit", "rhr", day("tracker", 56)))
+		assert.Equal(t, []string{"2026-05-10T00:00:00Z 60", "2026-05-10T07:00:00Z 56"}, e.starts())
+		assert.Equal(t, 1, e.countFor(tQuantity, e.tenant, other))
+	})
+}
+
+// The copies of old days sit in compressed chunks among many other samples of
+// the type: moving them does not meet the decompression limit.
+func TestDateWithoutZoneMovesCompressedDays(t *testing.T) {
+	e := newEnv(t)
+	base := time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC) // a chunk start
+	var lines []string
+	for i := range 5 {
+		lines = append(lines, dayLine(base.AddDate(0, 0, i).Format(time.DateOnly), float64(1000+i)))
+	}
+	e.register("polar", dayMap)
+	job := e.upload(e.tenant, e.user, "polar", "activity", lines...)
+	e.process(job)
+	many := points(4000, base)
+	for i := range many {
+		many[i].QuantityType, many[i].Unit = model.QTStepCount, "count"
+	}
+	e.write(smallCopy, &model.MapResult{QuantitySamples: many})
+	e.compressQuantity()
+	e.exec(`DO $$ BEGIN EXECUTE format(
+		'ALTER DATABASE %I SET timescaledb.max_tuples_decompressed_per_dml_transaction = 500', current_database()); END $$`)
+	e.pool.Reset() // new connections pick up the database setting
+	e.setZone("Asia/Tokyo")
+	e.process(job)
+	assert.Equal(t, 4005, e.count(tQuantity))
+	var moved int
+	require.NoError(t, e.pool.QueryRow(context.Background(), `SELECT count(*) FROM ohs_data.quantity_samples
+		WHERE user_id = $1 AND provider = 'polar' AND start_date AT TIME ZONE 'Asia/Tokyo' = (start_date AT TIME ZONE 'Asia/Tokyo')::date`, e.user).Scan(&moved))
+	assert.Equal(t, 5, moved)
+}

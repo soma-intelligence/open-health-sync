@@ -78,6 +78,7 @@ var notes = map[string]string{
 	"QuantitySample.WasUserEntered":      "Null when the source does not say.",
 	"QuantitySample.Replaceable":         "Writer instruction, not a column: a later value for a still open window replaces the stored one.",
 	"QuantitySample.SupersedeMoved":      "Writer instruction, not a column: the external id names one figure of one record, so a stored copy under another start is deleted.",
+	"QuantitySample.DateOnly":            "Writer instruction, not a column: the source gave a date and no time zone, so the sample is moved to that date in the user's zone.",
 	"CategorySample.EndDate":             "Null when the source gives no end: an entry that is still running.",
 	"CategorySample.Replaceable":         "Writer instruction, not a column: a later copy of an interval replaces the stored one, but a copy without an end never replaces one that has it.",
 	"DailySummary.SummaryDate":           "The user's local calendar day.",

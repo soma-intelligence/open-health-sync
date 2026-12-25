@@ -60,8 +60,11 @@ deployment that runs `api` without `etl` anywhere never completes user deletions
    A Replaceable sleep, workout or (opted in with `SupersedeMoved`) quantity sample whose start
    moved replaces the stored copy of the same provider record instead of adding a second one. Records go to the `ohs_data` hypertables. Daily totals for step count, energy,
    distance and flights are derived per user, provider and local day when the provider sent no
-   daily summary of its own. The local day comes from the sample's `timezone` metadata (UTC when
-   absent). Where several sources report the same day, the largest per-source sum wins, so a
+   daily summary of its own. The local day comes from the sample's `timezone` metadata, else from the
+   user's time zone, else it is the UTC day. A figure the provider sends with a date and no time
+   zone (`DateOnly`) is moved to that date in the user's zone, from local midnight. The day sent
+   again once the zone is known, or after it changed, replaces the stored copy, unless that copy
+   came from a newer file. Where several sources report the same day, the largest per-source sum wins, so a
    phone and a watch are not added together. Sleep stages that come without a session (Apple
    Health) are grouped by the application that wrote them, then by night: a time in bed takes the
    stages of one application, every other one gets a session of its own, and two applications

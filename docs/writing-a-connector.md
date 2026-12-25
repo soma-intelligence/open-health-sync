@@ -40,7 +40,11 @@ Rules that matter:
   calls `Map` later on each stored line. One raw object holds one data type; `RawRecord.DataType`
   tells `Map` which.
 - **Set `Metadata["timezone"]`** (an IANA name) on every record when the provider gives one. The
-  ETL derives the user's local day from it and falls back to UTC.
+  ETL derives the user's local day from it and falls back to the user's time zone, then to UTC.
+- **Set `DateOnly`** on a daily quantity sample when the provider gives a date and no time zone.
+  Give it midnight UTC of the date as its start, make it `Replaceable`, and put the date in the
+  content hash, not the start. The writer moves it to that date in the user's zone, and replaces the
+  stored copy when the zone was not known before or changed.
 - **Use canonical names and units.** Quantity names come from [data-model.md](data-model.md).
   Unknown names still land, unconverted. Give a known name a known unit, or the record is parked
   as a unit error.

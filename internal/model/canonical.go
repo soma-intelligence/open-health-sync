@@ -67,6 +67,15 @@ type QuantitySample struct {
 	// starts (a day's heart rate series under one id, per-day figures keyed
 	// by a device): the writer would keep only one of them.
 	SupersedeMoved bool
+
+	// DateOnly is an instruction to the writer, not a column. It says that the
+	// source gave a calendar date and no time zone: StartDate is midnight UTC
+	// of that date, and EndDate is counted from it. The writer moves both to
+	// the same clock time in the user's zone, when the user has one, and
+	// deletes the stored copy of the day under another start. Requires
+	// Replaceable, and a ContentHash that holds the date and not the start.
+	// Never set it on a sample whose instant is known.
+	DateOnly bool
 }
 
 // CategorySample represents a categorical health event.
