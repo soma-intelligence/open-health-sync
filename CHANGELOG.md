@@ -133,7 +133,8 @@ release may change the API, the configuration or the database schema.
   early. A background pass moves the stored ones. A day of Ultrahuman or Oura that comes first without its UTC
   offset and later with it is stored once.
 - A day Ultrahuman sends with a UTC offset of a half or quarter hour (India, Nepal) belongs to its date for a user
-  without a time zone too. It was read a day early. Stored days follow when they are read again.
+  without a time zone too. It was read a day early. The figures stored for a day follow when they are read again;
+  the readings within a day (heart rate, HRV, temperature, steps, glucose) keep the day they were stored under.
 
 ## [0.6.0] - 2026-12-23
 
