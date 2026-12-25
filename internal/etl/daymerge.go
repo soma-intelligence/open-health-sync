@@ -180,6 +180,7 @@ func dayStreams(day time.Time, recs []dayRecord, order []string) []*dayStream {
 				}
 				s.hideEnd = append(s.hideEnd, end)
 			}
+			// Known limit: a record that starts the day before and runs past midnight adds no coverage here.
 			if !dateOnly(r.start.In(r.zone)).Equal(day) {
 				continue
 			}
