@@ -5861,9 +5861,11 @@ export interface components {
             /** Format: int64 */
             session_id: number;
             /**
+             * @description `asleep` is sleep the source did not split into stages: it counts in `total_sleep_seconds` and in no stage figure (`deep`, `rem`, `light`).
              * @example deep
              * @example rem
              * @example light
+             * @example asleep
              * @example awake
              */
             phase: string;
@@ -9050,7 +9052,7 @@ export interface operations {
     listWorkouts: {
         parameters: {
             query?: {
-                /** @description Canonical activity type (running, cycling...); all when absent. */
+                /** @description Canonical activity type (running, cycling...), or one of its older names; all when absent. */
                 type?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
                 start?: components["parameters"]["Start"];
@@ -12869,7 +12871,7 @@ export interface operations {
     listAdminTenantWorkouts: {
         parameters: {
             query?: {
-                /** @description Canonical activity type (running, cycling...); all when absent. */
+                /** @description Canonical activity type (running, cycling...), or one of its older names; all when absent. */
                 type?: string;
                 /** @description Inclusive lower bound, RFC 3339 or YYYY-MM-DD. */
                 start?: components["parameters"]["Start"];
