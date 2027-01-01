@@ -81,6 +81,8 @@ describe("keys", () => {
 
   it("creates a key with chosen scopes and an optional expiry, shown once", async () => {
     const key = "ohs_sk_Zz9YyQ1w2e3r4t5y6u7i8o9p0aSdFgHj";
+    // The field takes no day in the past: a fixed one would expire.
+    const expires = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
     const { api, queryClient } = view({ "POST /v1/keys": { status: 201, body: { ...ci, key } } });
     await userEvent.click(await screen.findByRole("button", { name: "New API key" }));
     const ask = screen.getByRole("dialog", { name: "New API key" });
@@ -88,7 +90,7 @@ describe("keys", () => {
     await userEvent.click(within(ask).getByRole("radio", { name: /Pick scopes/ }));
     await userEvent.click(within(ask).getByRole("checkbox", { name: "users:read" }));
     await userEvent.click(within(ask).getByRole("checkbox", { name: "data:read" }));
-    await userEvent.type(within(ask).getByLabelText("Expires on (optional)"), "2027-01-01");
+    await userEvent.type(within(ask).getByLabelText("Expires on (optional)"), expires);
     expect(api.callsTo("POST /v1/keys")).toHaveLength(0);
     await userEvent.click(within(ask).getByRole("button", { name: "Create key" }));
     const dialog = await screen.findByRole("dialog", { name: "Your new API key" });
@@ -99,7 +101,7 @@ describe("keys", () => {
     expect(api.callsTo("POST /v1/keys")[0]?.body).toEqual({
       name: "Analytics export",
       scopes: ["users:read", "data:read"],
-      expires_at: "2027-01-01T00:00:00Z",
+      expires_at: `${expires}T00:00:00Z`,
     });
     await userEvent.click(within(dialog).getByRole("checkbox", { name: "I have stored it somewhere safe" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
