@@ -40,7 +40,37 @@ jobs:
       # go test ./... above already runs FuzzParseUpload on its seed corpus,
       # deterministically. Coverage-guided fuzzing runs nightly (fuzz.yml).
       - name: Integration and API contract (Docker available on the runner)
-        run: make integration
+        # Only the ETL package itself runs separately, not its subpackages.
+        run: |
+          etl=$(go list -tags integration ./internal/etl)
+          packages=$(go list -tags integration ./... | grep -Fxv "$etl")
+          mapfile -t targets <<< "$packages"
+          go test -timeout 30m -tags integration "${targets[@]}"
+
+  etl-integration:
+    # Each database test can start a fresh TimescaleDB. Split the package
+    # across runners rather than using more containers on the same machine.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: A-G
+            filter: '-run=^Test[A-G]'
+          - group: H-Q
+            filter: '-run=^Test[H-Q]'
+          - group: R
+            filter: '-run=^TestR'
+          # The complement also runs examples, fuzz seeds and future names.
+          - group: remaining
+            filter: '-skip=^Test[A-R]'
+    name: ETL integration (${{ matrix.group }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26"
+      - run: go test -timeout 30m -tags integration '${{ matrix.filter }}' ./internal/etl
 
   console:
     # The React console: lint, types, unit tests, and a build that must match

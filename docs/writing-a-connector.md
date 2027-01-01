@@ -40,7 +40,11 @@ Rules that matter:
   calls `Map` later on each stored line. One raw object holds one data type; `RawRecord.DataType`
   tells `Map` which.
 - **Set `Metadata["timezone"]`** (an IANA name) on every record when the provider gives one. The
-  ETL derives the user's local day from it and falls back to UTC.
+  ETL derives the user's local day from it and falls back to the user's time zone, then to UTC.
+- **Set `DateOnly`** on a daily quantity sample when the provider gives a date and no time zone.
+  Give it midnight UTC of the date as its start, make it `Replaceable`, and put the date in the
+  content hash, not the start. The writer moves it to that date in the user's zone, and replaces the
+  stored copy when the zone was not known before or changed.
 - **Use canonical names and units.** Quantity names come from [data-model.md](data-model.md).
   Unknown names still land, unconverted. Give a known name a known unit, or the record is parked
   as a unit error.
@@ -93,8 +97,9 @@ job's tenant and user only:
   of the days its removed samples name in `Metadata["summary_date"]`
   (`model.MetadataSummaryDate`, `YYYY-MM-DD`), and deletes a summary left without any figure.
   Only summary figure names are accepted; any other name is ignored;
-- sums the derived daily totals (steps, energy, distance, flights) of the days of its removed
-  samples again, and drops a derived day left without any sample;
+- derives the daily totals (steps, energy, distance, flights) of the days of its removed
+  samples, and of the day before and after, again, with the resting heart rate and HRV of the days its
+  `resting_heart_rate` and `hrv_rmssd` samples counted in, and drops a derived day left without any sample;
 - records a tombstone in `ohs_data.deleted_records`. A record whose id is tombstoned is never
   written again, so a re-pull, an old raw object processed again, or a deletion that arrives
   before the record cannot bring it back. Applying a deletion twice is harmless.

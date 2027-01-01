@@ -198,16 +198,50 @@ back together, whichever part is processed first:
 
 - Samples less than an hour apart belong to the same night. A longer gap starts another one,
   so a nap is a session of its own.
+- The stages of two applications are never added together. An application is its `sourceBundleId`, else
+  its `sourceName`, else its `device`. An [export](#importing-a-health-app-export) gives no bundle: in one night, a
+  name without one is the application whose bundle has that name, so an export and the SDK store a night
+  once. When two bundles have the name, it stays an application of its own.
 - A night with an in bed sample is that session: `bedtime_start` and `bedtime_end` are the time
-  in bed, and each stage goes to the in bed session that contains it, or else to the nearest.
-- A night with no in bed sample becomes one session from its first stage to its last, with
-  `"synthesized": true` in its metadata.
+  in bed. It takes the stages of one application: the one that wrote the in bed sample when it has
+  stages that night, else a watch (a source name that holds "watch"), else the one with the most time
+  asleep. `stages_source` in its metadata says which. The first part processed can decide: the choice is made
+  among the stages stored at that moment and holds for the stages that come later, so a time in bed can keep
+  a sleep app's stages when the watch's arrive in a later part. The watch then has a session of its own, and the
+  merged view lists that one. Without a watch, which of two apps comes first can decide whose figures the time in
+  bed has.
+- Two in bed samples of one night take the stages of the same application. Each stage goes to the one that
+  contains it, or else to the nearest. When two cover the same hours, one of them holds the stages.
+- An in bed sample can lie outside the sleep, for instance an evening on the sofa. When its times would
+  make the merged view add two applications together, it holds no stage and has no figures, and each
+  application has its own session. A session without sleep is listed only when no session with sleep
+  covers it.
+- A piece of an app's night cut off by a gap of more than an hour, at the edge of the watch's night or in a gap of
+  it, shares too little with the watch's session to be left out: the merged view can list it beside it.
+- A stage that names no application goes to a time in bed only when no application gave its stages to it, else
+  to a session of its own.
+- An application that writes sleep around the clock has no nights: it gets sessions of several days. An upload
+  looks at three days before and after its own samples, not at the whole history.
+- A session can get another `id` when more of the night arrives. The same file read again changes nothing.
+- Every other application, and every application of a night with no in bed sample, gets one session
+  from its first stage to its last, with `"synthesized": true`, `sourceName`, `sourceBundleId` and
+  `timezone` in its metadata.
+- A night stored before the stages kept their application stays as it is, with the stages of all of
+  them, and its files read again add nothing to it. The [recipe](#rebuild-stored-nights) below
+  rebuilds it. The stages that follow go to it too when one application alone brings them and none overlaps
+  a stage it holds (`stages_added` in its metadata names it), so the night of the upgrade is not cut in
+  two. Otherwise they go to a session of their application. Such a night can then be counted twice in the merged
+  view: the old session and the new one are both listed when they share less than half of the shorter one. The
+  same recipe cures it.
 - The figures are sums of the stages: `deep_sleep_seconds`, `rem_sleep_seconds`,
-  `light_sleep_seconds` (core and unstaged sleep) and `awake_seconds`. `total_sleep_seconds` is
-  deep, REM and light together, the Health app's "time asleep".
+  `light_sleep_seconds` (core sleep) and `awake_seconds`. Sleep without a stage (`asleep_unspecified`)
+  is the phase `asleep`: it counts in `total_sleep_seconds` and in no stage figure. `total_sleep_seconds`
+  is deep, REM, light and unstaged sleep together, the Health app's "time asleep".
+
+#### Rebuild stored nights
 
 Nights stored by 0.1.0 can be split at midnight, have no figures or hold stages of another
-night. To rebuild them, delete the person's Apple Health sleep in `psql`, then re-process their
+night, and nights stored up to 0.6.0 can hold the stages of two applications. To rebuild them, delete the person's Apple Health sleep in `psql`, then re-process their
 raw files with the recipe in [self-hosting.md](../self-hosting.md#operating-notes):
 
 ```sql
@@ -293,8 +327,9 @@ the token.
 | `electrocardiograms/*.csv` | ECG recording line and its voltage lines (microvolts in the file, volts on the line), one part per ECG. The name and birth date in the file header are never read |
 
 Every `MetadataEntry` goes to the line's `metadata`; `HKWasUserEntered` also sets
-`wasUserEntered`; the `device` description gives `device`, `deviceModel`, `productType`,
-`deviceManufacturer` and `deviceSoftwareVersion`. Anything else (`ActivitySummary`, clinical
+`wasUserEntered`, and a record that does not say leaves `was_user_entered` null; the `device`
+description gives `device`, `deviceModel`, `productType`, `deviceManufacturer` and
+`deviceSoftwareVersion`. Anything else (`ActivitySummary`, clinical
 records, types the server does not store) is left out and counted by type in the summary, as is
 a record that cannot be read (a date or value that does not parse).
 
@@ -339,8 +374,9 @@ to 6 tries per part. 401 and 403 stop the import at once: check the token and it
 - A deletion line removes the records of a deleted HealthKit sample ([Deletions](#deletions)).
 - A running total HealthKit re-sends with a newer value (a day's step count) replaces the stored
   one.
-- Daily step, energy, distance and flight totals are derived per local day from samples. When an
-  iPhone and an Apple Watch both report, the larger source total wins instead of being added.
+- Daily step, energy, distance and flight totals are derived per local day from samples. An iPhone
+  and an Apple Watch are merged record by record, never added: the watch, then the iPhone where the watch has
+  nothing ([one figure per day](../how-to/merge-multiple-wearables.md#4-read-one-figure-per-day)).
 - A value outside its hard plausible range is refused, that sample only (the rest of the
   record is written); outside the soft range it is stored and flagged in its metadata.
 - Dietary values, single samples and food entries alike, are converted to the unit of their

@@ -78,7 +78,7 @@ var rules = []rule{
 		prefixes: []string{"body_", "skin_temperature", "wrist_temperature"}, contains: []string{"temperature"}},
 	{category: Activity, exact: []string{"strain", "workout_strain", "push_count", "physical_effort",
 		"reported_exertion", "reported_muscle_soreness", "total_energy_burned", "moderate_activity_time",
-		"vigorous_activity_time", "six_minute_walk_test_distance", "time_in_daylight",
+		"vigorous_activity_time", "light_activity_time", "sedentary_time", "six_minute_walk_test_distance", "time_in_daylight",
 		"estimated_workout_effort_score"},
 		prefixes: []string{"step", "distance", "flights", "active_energy", "basal_energy", "apple_", "workout",
 			"running_", "walking_", "cycling_", "swimming", "stand", "exercise", "activity", "cadence",

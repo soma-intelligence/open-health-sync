@@ -123,10 +123,11 @@ func summaryDate(calendarDate string, start time.Time, off *int64) (string, erro
 }
 
 // nightly builds one Replaceable figure of a night or a day, hashed on the
-// date: Garmin may re-send it with a new value.
+// date: Garmin may re-send it with a new value, or with another start of the
+// night (SupersedeMoved: the external id names one figure of one date).
 func nightly(userID, dataType, qt, unit, date string, v float64, start, end time.Time, md map[string]any) *model.MapResult {
 	s := sample(userID, dataType+"_"+date+"_"+qt, qt, unit, v, start, end, md)
-	s.Replaceable = true
+	s.Replaceable, s.SupersedeMoved = true, true
 	s.ContentHash = hash(userID, dataType, "quantity_type", qt, "date", date)
 	return &model.MapResult{QuantitySamples: []model.QuantitySample{s}}
 }

@@ -232,7 +232,7 @@ var workoutTypes = map[int]workoutType{
 	22: {"FE_ROWER", "rowing", true},
 	23: {"FE_CLIMBER", "stair_climbing", true},
 	25: {"SWIMMING_LAP", "swimming", true},
-	26: {"SWIMMING_OPEN_WATER", "swimming", false},
+	26: {"SWIMMING_OPEN_WATER", "swimming_open_water", false},
 	27: {"SNOWBOARDING", "snowboarding", false},
 	28: {"SKIING", "snow_sports", false},
 	29: {"SKIING_DOWNHILL", "downhill_skiing", false},

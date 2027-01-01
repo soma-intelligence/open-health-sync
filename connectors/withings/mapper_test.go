@@ -385,7 +385,7 @@ const activityLine = `{"date":"2024-03-02","timezone":"Europe/Paris","steps":850
 func TestMapActivity_StepsDistanceCalories(t *testing.T) {
 	res := mustMap(t, DataTypeActivity, activityLine)
 	m := byType(res.QuantitySamples)
-	require.Len(t, m, 5)
+	require.Len(t, m, 7)
 	assert.InDelta(t, 8500.0, m["step_count"].Value, 1e-9)
 	assert.Equal(t, "count", m["step_count"].Unit)
 	assert.Equal(t, "withings", m["step_count"].Provider)
@@ -698,4 +698,12 @@ func TestProviderIsLowercase(t *testing.T) {
 			assert.Equal(t, "withings", s.Provider)
 		}
 	}
+}
+
+func TestMapActivity_TotalEnergyAndLightTime(t *testing.T) {
+	res := mustMap(t, DataTypeActivity, `{"date":"2026-03-02","steps":1000,"totalcalories":2105.5,"soft":7200}`)
+	require.Empty(t, model.CanonicalizeUnits(&res))
+	m := byType(res.QuantitySamples)
+	assert.InDelta(t, 2105.5, m[model.QTTotalEnergyBurned].Value, 1e-9)
+	assert.InDelta(t, 120, m[model.QTLightActivityTime].Value, 1e-9)
 }

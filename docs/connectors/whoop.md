@@ -138,7 +138,7 @@ the retry. A rejected token (401) or a 429 stops the pull at once.
 | WHOOP data | Canonical records |
 |---|---|
 | Cycle | quantity samples `strain` and `heart_rate` (the cycle average, `count/min`, stored as `bpm`); the day's summary gets `strain_score` and `total_kcal`, and `step_count` when WHOOP sends the cycle's steps |
-| Recovery | quantity samples `resting_heart_rate`, `hrv_rmssd`, `oxygen_saturation`, `skin_temperature`, identified by the recovery's sleep; the day's summary gets `recovery_score` and `resting_hr` |
+| Recovery | quantity samples `resting_heart_rate`, `hrv_rmssd`, `oxygen_saturation`, `skin_temperature`, identified by the recovery's sleep; the day's summary gets `recovery_score`, `resting_hr` and `hrv_avg_ms` |
 | Sleep | a sleep session per sleep or nap: stage durations (slow wave sleep is `deep`), sleep performance as `sleep_score`, respiratory rate; plus a `respiratory_rate` sample |
 | Workout | a workout (activity in the shared vocabulary, energy, distance, average and maximum heart rate, elevation gain) and a `workout_strain` sample |
 | Body measurement | `body_mass` and `height` samples dated the day they were read; the maximum heart rate is kept in their metadata |
@@ -147,7 +147,7 @@ Notes on the mapping:
 
 - **HRV.** WHOOP reports the RMSSD of the night. It is stored as `hrv_rmssd`, never as
   `hrv_sdnn`, which holds a different statistic (SDNN runs higher for the same heart). The
-  generic `hrv_avg_ms` of daily summaries and sleep sessions is left empty.
+  `hrv_avg_ms` of the daily summary, an RMSSD, holds it too. That of sleep sessions is left empty.
 - **Energy.** A cycle's kilojoules count all the energy of the day, resting metabolism
   included, so they become the summary's `total_kcal`, not `active_energy_burned`. A workout's
   kilojoules become the workout's `active_energy_kcal`, as for every provider.
@@ -189,7 +189,7 @@ Notes on the mapping:
   deleted. Recovery samples are stored under that sleep id, so a `sleep.deleted` removes them
   with the sleep. A `recovery.deleted` removes them too, even when it arrives alone and the
   sleep stays, and tombstones them so that no later pull brings them back.
-- Either deletion also clears the recovery's figures (`recovery_score`, `resting_hr`) from the
+- Either deletion also clears the recovery's figures (`recovery_score`, `resting_hr`, `hrv_avg_ms`) from the
   daily summary of its day (the day is stamped on the recovery samples as `summary_date`); the
   cycle's figures of that day stay, and a summary left without figures is removed. A later copy
   of the deleted recovery writes neither its samples nor its figures. WHOOP has no cycle

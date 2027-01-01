@@ -57,6 +57,7 @@ func TestMapDailyStress(t *testing.T) {
 		assert.Equal(t, "normal", s.Metadata["day_summary"])
 		assert.True(t, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC).Equal(s.StartDate), "no timestamp: a UTC day")
 		assert.True(t, s.Replaceable)
+		assert.True(t, s.DateOnly, "a date without a time zone")
 	}
 	assert.NotEqual(t, m[model.QTStressHighTime].ContentHash, m[model.QTRecoveryHighTime].ContentHash)
 

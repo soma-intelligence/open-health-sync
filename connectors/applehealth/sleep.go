@@ -20,7 +20,7 @@ func (m *mapper) mapSleep(record map[string]any, userID string) (*model.MapResul
 	if !ok {
 		phase = fmt.Sprintf("unknown_%d", valueInt)
 	}
-	// Canonicalize every stage label through the shared four-value enum so
+	// Canonicalize every stage label through the shared vocabulary so
 	// apple_health stores the same vocabulary as the other providers. in_bed is
 	// the one exception: it stays verbatim (never folded to awake) because
 	// session boundary logic keys on it.
@@ -35,6 +35,11 @@ func (m *mapper) mapSleep(record map[string]any, userID string) (*model.MapResul
 
 	durationS := int(endDate.Sub(startDate).Seconds())
 
+	text := func(key string) string {
+		s, _ := record[key].(string)
+		return s
+	}
+
 	result := &model.MapResult{
 		SleepPhases: []model.SleepPhase{
 			{
@@ -43,6 +48,8 @@ func (m *mapper) mapSleep(record map[string]any, userID string) (*model.MapResul
 				StartDate: startDate,
 				EndDate:   endDate,
 				DurationS: durationS,
+				Source: model.SleepSource{Name: text("sourceName"), BundleID: text("sourceBundleId"),
+					Device: text("device"), Zone: tz},
 			},
 		},
 	}

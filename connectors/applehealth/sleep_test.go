@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 func TestSleepAsleepCore(t *testing.T) {
@@ -25,6 +27,21 @@ func TestSleepAsleepCore(t *testing.T) {
 	assert.Equal(t, "light", phase.Phase, "asleep_core canonicalizes to light")
 	assert.Equal(t, "user-123", phase.UserID)
 	assert.True(t, phase.DurationS > 0, "duration should be positive")
+}
+
+// A stage says which application wrote it and in which zone.
+func TestSleepPhaseSource(t *testing.T) {
+	record := map[string]any{
+		"startDate": "2025-03-01T23:00:00Z", "endDate": "2025-03-02T01:00:00Z",
+		"categoryType": "HKCategoryTypeIdentifierSleepAnalysis", "value": float64(3),
+		"sourceName": "Dormir", "sourceBundleId": "com.example.dormir", "device": "Apple Watch",
+		"metadata": map[string]any{"HKTimeZone": "Europe/Paris"},
+	}
+	result, err := New().mapRecord(record, "user-123")
+	require.NoError(t, err)
+	require.Len(t, result.SleepPhases, 1)
+	assert.Equal(t, model.SleepSource{Name: "Dormir", BundleID: "com.example.dormir", Device: "Apple Watch", Zone: "Europe/Paris"},
+		result.SleepPhases[0].Source)
 }
 
 func TestSleepInBedProducesSession(t *testing.T) {
@@ -67,7 +84,7 @@ func TestSleepAllPhaseValues(t *testing.T) {
 		expected string
 	}{
 		{"in_bed", 0, "in_bed"},
-		{"asleep_unspecified", 1, "light"},
+		{"asleep_unspecified", 1, "asleep"},
 		{"awake", 2, "awake"},
 		{"asleep_core", 3, "light"},
 		{"asleep_deep", 4, "deep"},

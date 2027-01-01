@@ -254,6 +254,10 @@ version on a restored backup.
 2. The Deployments roll: with the default single pod (`Recreate`), the old pod stops and the
    new one starts; with several pods, they are replaced a few at a time.
 
+With several pods, old ones store records beside the new ones for a moment. When the rollout is over,
+and after a `helm rollback` once the new version runs again, have the stored records brought to the
+[current rules](self-hosting.md#upgrading): `kubectl -n ohs exec deploy/ohs -- /ohs admin restate --all`.
+
 Two things follow from step 1.
 
 **Migrations must be additive for the old pods** (expand, then contract: see

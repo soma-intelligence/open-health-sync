@@ -177,7 +177,8 @@ The columns queries filter, sort or join on, and nothing else:
 - promoted out of `metadata` because SQL filters or ranks on them: `tz` (the zone the row's
   local day was taken in: the record's own, else the user's `end_users.timezone` at the time
   of the write), `summary_date`,
-  `derived`, `synthesized`, and `source_key` (a keyed HMAC of the source, replacing the
+  `derived`, `synthesized`, `has_sleep` (of a sleep session: whether it holds any time asleep, never
+  how much, so that the merged view does not list an empty time in bed in place of the night), and `source_key` (a keyed HMAC of the source, replacing the
   `sourceName` and `device_id` expressions of the merged view)
 - for `series_blobs`: `kind`, `provider`, `parent`, `start_at`, `end_at`, `point_count` and
   `captured_at`; the points themselves are inside the sealed blob

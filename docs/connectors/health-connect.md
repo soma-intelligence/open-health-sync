@@ -39,7 +39,9 @@ One Health Connect record per line, as a JSON object. Field names follow the and
 - `metadata`: `id` (required: the Health Connect record id), `dataOrigin` (the package name of
   the app that wrote it), `lastModifiedTime`, `clientRecordId`, `recordingMethod`
   (`unknown`, `active`, `automatic` or `manual`) and `device` (`type`, `manufacturer`,
-  `model`).
+  `model`). `device.type` is `watch`, `ring`, `fitness_band`, `chest_strap` (worn on the body, so
+  ranked before the other devices of the same source in the merged view), `phone`, `scale`,
+  `head_mounted`, `smart_display` or `unknown`. Another text is kept and says nothing of the device.
 - Instant records: `time` (an RFC 3339 instant, as `Instant.toString()` writes it) and an
   optional `zoneOffset` (`+02:00`).
 - Interval records: `startTime`, `endTime`, `startZoneOffset`, `endZoneOffset`.
@@ -135,8 +137,13 @@ fails at processing.
   `2339-0`.
 - **Blood pressure**: both halves share time, source and device, so the read API and FHIR pair
   them into one panel.
-- **Sleep**: stages `awake` and `awake_in_bed` are awake, `sleeping` counts as light, `light`,
-  `deep` and `rem` keep their name; `out_of_bed` and `unknown` give no phase.
+- **Applications**: a sleep and a workout name the application that wrote them (`dataOrigin`) in
+  `source`, as a slug, and in `sourceBundleId` and `sourceName` of their metadata, so the merged view
+  tells two applications apart. New records only: a stored one keeps its `source`.
+- **Sleep**: stages `awake` and `awake_in_bed` are awake, `sleeping` is the phase `asleep` (in the total, in no stage), a session without stages is one `asleep` phase, `light`,
+  `deep` and `rem` keep their name; `out_of_bed` and `unknown` give no phase. A night sent again without its
+  stages takes the new times and keeps the stages stored, and their figures, when they all lie in these times
+  (5 minutes of tolerance); else it is one `asleep` phase. The order in which the uploads are processed does not matter.
 - **Nutrition**: masses go up in grams (`Mass.inGrams`) whatever the nutrient; the server
   converts each to [its nutrient's unit](../api.md#nutrition-logs) (`sodiumGrams` 0.8 is
   `sodium_mg` 800, `vitaminDGrams` goes to micrograms). The mass fields are those of

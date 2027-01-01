@@ -54,7 +54,9 @@ lint:
 	golangci-lint run ./...
 
 integration:
-	go test -tags integration ./...
+	# The ETL package starts multiple disposable databases and can exceed
+	# Go's default ten-minute package timeout on shared runners.
+	go test -timeout 30m -tags integration ./...
 
 # API contract: the quickstart calls in process, checked against api/openapi.yaml
 # (testcontainers; also part of `make integration`).

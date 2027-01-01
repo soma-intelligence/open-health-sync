@@ -27,10 +27,11 @@ import (
 // HMAC of the plain hash the mapper computed, so dedup still works and the seal
 // command can derive the same value from a stored clear row. The promoted clear
 // columns (source_key, worn, tz, derived, synthesized, summary_date) are filled
-// from the record, as migration 0050 filled them from stored rows.
+// from the record, as migration 0050 filled them from stored rows (worn follows
+// a newer rule, model.Worn), and so is has_sleep (migration 0068).
 //
 // Without keys (no vault configured) the writer writes clear rows as before,
-// with the promoted columns filled too, source_key aside.
+// with the promoted columns filled too, source_key and has_sleep aside.
 //
 // Whatever Go must compute on a sealed value (a daily sum, sleep totals, the
 // latest wins merge of an upsert) reads the rows through openRows, which opens
@@ -350,6 +351,10 @@ type shape struct {
 	// derive computes the promoted columns, in promoted order, from a full
 	// base row.
 	derive func(sc scope, get func(column string) any) []any
+	// refiles are the promoted columns whose change replaces a stored row as that
+	// of a figure does, also when the new copy has none: the date a provider files a
+	// sample under.
+	refiles []string
 	// keepsEnd says that a Replaceable copy without an end_date never
 	// replaces a stored row that has one (reopens, endGuard), and that a copy
 	// with one always replaces a stored row without (closes, fresh).
@@ -382,6 +387,29 @@ func newShape(table string, base, promoted []string, derive func(scope, func(str
 		}
 	}
 	return s
+}
+
+// refiling sets refiles and returns s.
+func (s *shape) refiling(columns ...string) *shape {
+	s.refiles = columns
+	return s
+}
+
+// refiled reports whether a new base row has another value in a column of refiles
+// than the stored row.
+func (s *shape) refiled(sc scope, base []any, stored Row) bool {
+	if len(s.refiles) == 0 {
+		return false
+	}
+	now := s.derive(sc, func(c string) any {
+		if p, ok := s.index[c]; ok {
+			return base[p]
+		}
+		return nil
+	})
+	return slices.ContainsFunc(s.refiles, func(c string) bool {
+		return !sameValue(now[slices.Index(s.promoted, c)], stored[c])
+	})
 }
 
 // keepingEnd sets keepsEnd and returns s.
@@ -574,6 +602,9 @@ func (s *shape) sealedDistinct(alias, src string, figures []string) string {
 	for _, f := range s.clearFigures(figures) {
 		old, now = append(old, alias+"."+f), append(now, src+"."+f)
 	}
+	for _, c := range s.refiles {
+		old, now = append(old, alias+"."+c), append(now, src+"."+c)
+	}
 	return "(" + strings.Join(old, ", ") + ") IS DISTINCT FROM (" + strings.Join(now, ", ") + ")"
 }
 
@@ -651,8 +682,10 @@ func storedRows(ctx context.Context, tx TxLike, sc scope, table, timeCol, timeTy
 
 // rewriteRow writes back the sensitive columns of a stored row Go changed
 // (r holds every sealed column of the table, opened): sealed again with keys,
-// as clear columns without. The row is found by its id. With keys, a row
-// still clear is converted (convertRow): its content_hash is keyed too.
+// as clear columns without. The promoted columns of a sleep session follow,
+// since they are read from its figures and its metadata; those of another
+// table stay as they are. The row is found by its id. With keys, a row still
+// clear is converted (convertRow): its content_hash is keyed too.
 func rewriteRow(ctx context.Context, tx TxLike, sc scope, table string, r Row) error {
 	if sc.uv != nil && r["sealed"] == nil {
 		return convertRow(ctx, tx, sc, table, r, sc.hash(r.text("content_hash")))
@@ -688,8 +721,20 @@ func rewriteRow(ctx context.Context, tx TxLike, sc scope, table string, r Row) e
 			set = append(set, c.Name+" = NULL")
 		}
 	}
+	if table == tSleep {
+		for i, v := range deriveSleep(sc, func(c string) any { return r[c] }) {
+			args = append(args, v)
+			set = append(set, fmt.Sprintf("%s = $%d", sleepPromoted[i], len(args)))
+		}
+	}
+	locate := "id = $3"
+	// With its time, so a hypertable looks into one chunk (see convertRow).
+	if at, ok := r[sealTime[table]].(time.Time); ok {
+		args = append(args, at)
+		locate += fmt.Sprintf(" AND %s = $%d::%s", quoteCols([]string{sealTime[table]}), len(args), timeType(table))
+	}
 	if _, err := tx.Exec(ctx, `UPDATE `+qualified(table)+` SET `+strings.Join(set, ", ")+`
-		WHERE tenant_id = $1 AND user_id = $2 AND id = $3`, args...); err != nil {
+		WHERE tenant_id = $1 AND user_id = $2 AND `+locate, args...); err != nil {
 		return fmt.Errorf("rewrite %s row: %w", table, err)
 	}
 	return nil
@@ -790,38 +835,16 @@ func (s scope) keyed(acc *model.MapResult) *model.MapResult {
 // --- Promoted columns ---
 //
 // Each follows the backfill expression of migration 0050, so a row the ETL
-// writes and a row the migration filled agree.
+// writes and a row the migration filled agree. worn does not: the migration knew
+// the word "watch" alone. model.StoredWorn corrects its column when it is read,
+// and restate.go that of the Health Connect rows.
 
-// metaValue reads key from a metadata value: the map the writer holds, or the
-// JSON of a stored row.
-func metaValue(md any, key string) any {
-	switch m := md.(type) {
-	case map[string]any:
-		return m[key]
-	case json.RawMessage:
-		var v map[string]any
-		if json.Unmarshal(m, &v) == nil {
-			return v[key]
-		}
+// metaText is metadata->>key (model.MetadataText), nil for NULL.
+func metaText(md any, key string) any {
+	if s, ok := model.MetadataText(md, key); ok {
+		return s
 	}
 	return nil
-}
-
-// metaText is metadata->>key: a string as it is, another JSON value as its
-// JSON text, NULL for a missing key or a JSON null.
-func metaText(md any, key string) any {
-	switch v := metaValue(md, key).(type) {
-	case nil:
-		return nil
-	case string:
-		return v
-	default:
-		b, err := json.Marshal(v)
-		if err != nil {
-			return nil
-		}
-		return string(b)
-	}
 }
 
 // metaTrue is coalesce(metadata->>key = 'true', false).
@@ -862,20 +885,19 @@ func firstNonEmpty(vals ...any) string {
 	return ""
 }
 
-// namesWatch is the ILIKE '%watch%' test of the merged view.
-func namesWatch(vals ...any) bool {
-	for _, v := range vals {
-		if strings.Contains(strings.ToLower(textOf(v)), "watch") {
-			return true
-		}
-	}
-	return false
+// metaDeviceType is the kind of device a source says a record comes from
+// (model.Worn).
+const metaDeviceType = "device_type"
+
+// recordSlug is the source of a row, the provider when it names none.
+func recordSlug(get func(string) any) string {
+	return firstNonEmpty(get("source_slug"), get("provider"))
 }
 
 var (
 	quantityPromoted = []string{"source_key", "worn", "tz", "derived", "synthesized", "summary_date"}
 	parentPromoted   = []string{"source_key", "worn"}
-	sleepPromoted    = []string{"source_key", "worn", "synthesized"}
+	sleepPromoted    = []string{"source_key", "worn", "synthesized", "has_sleep"}
 	tzPromoted       = []string{"tz"}
 	derivedPromoted  = []string{"derived"}
 )
@@ -884,25 +906,59 @@ func deriveQuantity(sc scope, get func(string) any) []any {
 	md := get("metadata")
 	return []any{
 		sc.sourceKey(firstNonEmpty(get("source_bundle_id"), get("source_name"), get("device_id"))),
-		namesWatch(get("product_type"), get("device_model"), get("source_name")),
+		quantityWorn(recordSlug(get), md, get),
 		sc.tzColumn(md, get("tz")), metaTrue(md, "derived"), metaTrue(md, "synthesized"),
 		metaDate(md, model.MetadataSummaryDate),
 	}
 }
 
+// quantityWorn reports whether a quantity sample comes from a device worn on the
+// body (api/read/merge.go quantityFamily).
+func quantityWorn(slug string, md any, get func(string) any) bool {
+	return model.Worn(slug, textOf(metaText(md, metaDeviceType)),
+		textOf(get("product_type")), textOf(get("device_model")), textOf(get("source_name")))
+}
+
 // parentSource is the stream key of a sleep session or a workout
-// (api/read/merge.go parentStream).
+// (api/read/merge.go parentStream). A source that metadata names by its device
+// alone has none: adding the device would change the keys already stored.
 func parentSource(get func(string) any) string {
 	md := get("metadata")
 	return firstNonEmpty(get("device_id"), metaText(md, "sourceBundleId"), metaText(md, "sourceName"))
 }
 
 func deriveWorkout(sc scope, get func(string) any) []any {
-	return []any{sc.sourceKey(parentSource(get)), namesWatch(metaText(get("metadata"), "sourceName"))}
+	return []any{sc.sourceKey(parentSource(get)), parentWorn(recordSlug(get), get("metadata"))}
+}
+
+// parentWorn reports whether a sleep session or a workout comes from a device
+// worn on the body (api/read/merge.go parentWear). For a session that took the
+// stages of another source, that source decides, by its key when it has no name,
+// and the device of the session itself says nothing.
+func parentWorn(slug string, md any) bool {
+	if stages := firstNonEmpty(metaText(md, metaStagesSourceName), metaText(md, metaStagesSource)); stages != "" {
+		return model.Worn(slug, "", stages)
+	}
+	return model.Worn(slug, textOf(metaText(md, metaDeviceType)), textOf(metaText(md, "sourceName")))
 }
 
 func deriveSleep(sc scope, get func(string) any) []any {
-	return append(deriveWorkout(sc, get), metaTrue(get("metadata"), "synthesized"))
+	var sleeps any // NULL without keys: the figures of a clear row say it
+	if sc.uv != nil {
+		sleeps = holdsSleep(get)
+	}
+	return append(deriveWorkout(sc, get), metaTrue(get("metadata"), "synthesized"), sleeps)
+}
+
+// holdsSleep reports whether a session has some time asleep, with stages or as
+// a total alone (api/read/merge.go holdsSleep).
+func holdsSleep(get func(string) any) bool {
+	for _, name := range []string{"total_sleep_seconds", "deep_sleep_seconds", "rem_sleep_seconds", "light_sleep_seconds"} {
+		if v, ok := comparable(get(name)).(int64); ok && v > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func deriveTZ(sc scope, get func(string) any) []any {

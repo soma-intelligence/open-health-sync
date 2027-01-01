@@ -46,7 +46,7 @@ func (e *env) opened() map[string]string {
 		var rows string
 		require.NoError(e.t, e.read().QueryRow(context.Background(), `
 			SELECT coalesce(jsonb_agg(j ORDER BY j::text), '[]')::text FROM (
-			    SELECT to_jsonb(t) - '{sealed,content_hash,content_mac,source_key}'::text[] AS j
+			    SELECT to_jsonb(t) - '{sealed,content_hash,content_mac,source_key,has_sleep}'::text[] AS j
 			    FROM ohs_data.`+table+` t WHERE t.tenant_id = $1 AND t.user_id = $2) x`, e.tenant, e.user).Scan(&rows), table)
 		out[table] = rows
 	}
@@ -321,6 +321,8 @@ func TestSealConvertsWhatWasStoredClear(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, st.Sealed(), "%+v", st)
 	require.Equal(t, before, e.opened(), "every value reads back as before")
+	assert.Equal(t, 1, e.stored(`SELECT count(*) FROM ohs_data.sleep_sessions WHERE tenant_id = $1 AND has_sleep`, e.tenant),
+		"a sealed session says that it holds sleep")
 	for _, table := range vault.PerPoint {
 		assert.Zero(t, e.stored(`SELECT count(*) FROM ohs_data.`+table+` WHERE tenant_id = $1`, e.tenant), "%s: rows left", table)
 	}

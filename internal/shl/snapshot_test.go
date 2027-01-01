@@ -5,6 +5,7 @@ package shl
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"testing"
 	"time"
 
@@ -247,4 +248,19 @@ func TestSnapshotFigures(t *testing.T) {
 			"invented_watch/heart", "invented_watch/respiratory", "invented_watch/sleep"}, sources)
 	})
 	assert.Equal(t, 51.5, *sleep.Sleep.RestingHR, "the caller's record stays as read")
+}
+
+// A day the server wrote for its heart figures alone has nothing to say in a share without heart data.
+func TestSnapshotLeavesOutADayWithoutAFigure(t *testing.T) {
+	for _, c := range []struct {
+		categories []string
+		want       int
+	}{{[]string{"activity"}, 0}, {[]string{"activity", "heart"}, 1}} {
+		s, err := NewSnapshot(io.Discard, SnapshotOptions{User: snapUser, Base: snapBase, Categories: c.categories, At: snapAt})
+		require.NoError(t, err)
+		day := dailyRecord(1)
+		day.Daily.StepCount, day.Daily.HRVAvgMs = nil, ptr(40.0)
+		require.NoError(t, s.Add(day))
+		assert.Equal(t, c.want, s.Observations(), c.categories)
+	}
 }

@@ -133,6 +133,11 @@ func offsetMinutes(t time.Time) int {
 	return off / 60
 }
 
+// offsetOf is the UTC offset of t's zone.
+func offsetOf(t time.Time) time.Duration {
+	return time.Duration(offsetMinutes(t)) * time.Minute
+}
+
 // clockOnDay places an "HH:MM" or "HH:MM:SS" wall clock time on day (a
 // midnight UTC date), as a time whose fields are local wall clock.
 func clockOnDay(day time.Time, clock string) (time.Time, error) {

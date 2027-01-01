@@ -111,6 +111,45 @@ func TestProcess_StaleObjectDoesNotOverwriteNewerRevision(t *testing.T) {
 	assert.EqualValues(t, 12000, value())
 }
 
+// The date a provider names replaces the stored one on its own, from an object captured later alone. A quantity sample
+// without the date is on its own day again.
+func TestWriter_AnotherDateIsAChange(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		at := time.Date(2026, 9, 1, 2, 0, 0, 0, time.UTC)
+		t1 := at.AddDate(0, 0, 1)
+		write := func(captured time.Time, date string) int {
+			md := map[string]any{}
+			if date != "" {
+				md[model.MetadataSummaryDate] = date
+			}
+			c := e.writeAt(captured, &model.MapResult{QuantitySamples: []model.QuantitySample{{Provider: "dev", QuantityType: model.QTRestingHeartRate,
+				Value: 52, Unit: "bpm", StartDate: at, EndDate: at, ContentHash: "r", Metadata: md, Replaceable: true}}})
+			return c[tQuantity].Written
+		}
+		date := func() (clear, opened string) {
+			t.Helper()
+			require.NoError(t, e.read().QueryRow(context.Background(), `SELECT coalesce(summary_date::text, ''), coalesce(metadata->>'summary_date', '')
+				FROM ohs_data.quantity_samples WHERE user_id = $1`, e.user).Scan(&clear, &opened))
+			return clear, opened
+		}
+		for i, step := range []struct {
+			captured   time.Time
+			date, want string
+			written    int
+		}{
+			{t1, "2026-09-01", "2026-09-01", 1},
+			{t1.Add(time.Hour), "2026-09-02", "2026-09-02", 1},
+			{t1, "2026-09-01", "2026-09-02", 0}, // older
+			{t1.Add(2 * time.Hour), "2026-09-02", "2026-09-02", 0},
+			{t1.Add(3 * time.Hour), "", "", 1},
+		} {
+			assert.Equal(t, step.written, write(step.captured, step.date), "step %d", i)
+			column, opened := date()
+			assert.Equal(t, [2]string{step.want, step.want}, [2]string{column, opened}, "step %d", i)
+		}
+	})
+}
+
 // The capture guard on every replaceable table: category samples, daily
 // summaries, nutrition logs, sleep sessions with their phases, workouts with
 // their routes.

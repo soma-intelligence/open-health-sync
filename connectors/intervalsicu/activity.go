@@ -249,7 +249,7 @@ var sportTypes = map[string]sport{
 	"VirtualRide":                   {activity: "cycling", indoor: true},
 	"Handcycle":                     {activity: "hand_cycling"},
 	"Swim":                          {activity: "swimming"},
-	"OpenWaterSwim":                 {activity: "swimming"},
+	"OpenWaterSwim":                 {activity: "swimming_open_water"},
 	"Rowing":                        {activity: "rowing"},
 	"VirtualRow":                    {activity: "rowing", indoor: true},
 	"Canoeing":                      {activity: "paddle_sports"},

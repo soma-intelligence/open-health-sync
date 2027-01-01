@@ -6,16 +6,21 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
-// mapActivity turns one getactivity day into step_count, distance, active
-// energy, moderate_activity_time and vigorous_activity_time samples. The day is the user's local day: it runs from local midnight
-// (in the zone Withings gave, else UTC) to one second before the next.
+// mapActivity turns one getactivity day into step_count, distance, active and
+// total energy, light_activity_time, moderate_activity_time and
+// vigorous_activity_time samples. The day is the user's local day: it runs from
+// local midnight (in the zone Withings gave, else UTC) to one second before the
+// next.
 //
 // A day's total is re-sent with a larger value while the day is open, so the
 // samples are Replaceable and their hash leaves the value out: the newest
-// total replaces the stored one.
+// total replaces the stored one. A day sent again in another time zone has
+// another start, so the samples are SupersedeMoved: the external id names one
+// figure of one date and device.
 func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 	var a Activity
 	if err := decode(DataTypeActivity, line, &a); err != nil {
@@ -25,12 +30,13 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 	if loc == nil {
 		loc = time.UTC
 	}
-	date, err := time.ParseInLocation("2006-01-02", a.Date, loc)
+	date, err := time.Parse(time.DateOnly, a.Date)
 	if err != nil {
 		return nil, fmt.Errorf("withings: activity date %q: %w", a.Date, err)
 	}
-	start := date
-	end := date.AddDate(0, 0, 1).Add(-time.Second)
+	y, m, d := date.Date()
+	start := civil.Start(y, m, d, loc)
+	end := civil.Start(y, m, d+1, loc).Add(-time.Second)
 
 	md := func() map[string]any {
 		m := map[string]any{}
@@ -76,6 +82,7 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 			EndDate:         end,
 			Metadata:        md(),
 			Replaceable:     true,
+			SupersedeMoved:  true,
 		}
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,
@@ -93,9 +100,11 @@ func mapActivity(line []byte, userID string) (*model.MapResult, error) {
 		{quantityType: model.QTStepCount, unit: "count", value: a.Steps},
 		{quantityType: model.QTDistanceWalkingRunning, unit: "m", value: a.Distance},
 		{quantityType: model.QTActiveEnergyBurned, unit: "kcal", value: a.Calories},
-		// Durations in seconds: the day's moderate and intense activity.
+		// Durations in seconds: the day's moderate, intense and soft activity.
 		{quantityType: model.QTModerateActivityTime, unit: "s", value: a.Moderate},
 		{quantityType: model.QTVigorousActivityTime, unit: "s", value: a.Intense},
+		{quantityType: model.QTLightActivityTime, unit: "s", value: a.Soft},
+		{quantityType: model.QTTotalEnergyBurned, unit: "kcal", value: a.TotalCalories},
 	} {
 		add(m.quantityType, m.unit, m.value)
 	}

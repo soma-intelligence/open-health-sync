@@ -20,8 +20,9 @@ import (
 // count, sum, minimum and maximum of the samples, grouped as the continuous
 // aggregate of migration 0035 groups them: provider, source, slug, worn and
 // unit. The source is the keyed source_key (vault.UserVault.SourceKey of the
-// same stream string), worn is true where the aggregate's rank is 0 (a watch),
-// and a missing unit is ''. n, sum, min and max are sealed together.
+// same stream string), worn says that the device is worn on the body
+// (model.Worn, which knows more than the aggregate's watch test), and a missing
+// unit is ''. n, sum, min and max are sealed together.
 //
 // The writer recomputes, inside the job's transaction, every hour the job
 // touched: the hours of the samples it wrote or met again, and of the samples
@@ -168,7 +169,7 @@ const hourSamples = `SELECT q.*
 	FROM unnest($3::text[], $4::timestamptz[]) AS h(quantity_type, bucket)
 	CROSS JOIN LATERAL (
 		SELECT q.content_hash, q.start_date, q.sealed, q.quantity_type, q.provider, q.source_slug, q.unit,
-			q.value, q.source_name, q.source_bundle_id, q.device_id, q.device_model, q.product_type
+			q.value, q.source_name, q.source_bundle_id, q.device_id, q.device_model, q.product_type, q.metadata
 		FROM ohs_data.quantity_samples q
 		WHERE q.tenant_id = $1 AND q.user_id = $2 AND q.quantity_type = h.quantity_type
 		  AND q.start_date >= h.bucket AND q.start_date < h.bucket + INTERVAL '1 hour'
@@ -257,14 +258,14 @@ func recomputeBatch(ctx context.Context, tx TxLike, sc scope, hours []HourKey) e
 		if s, ok := r["source_slug"].(string); ok {
 			slug = s
 		}
-		// The source and worn expressions of migration 0035.
+		// The source expression of migration 0035.
 		source := firstNonEmpty(r["source_bundle_id"], r["source_name"], r["device_id"])
 		g := hourGroup{
 			quantityType: r.text("quantity_type"),
 			provider:     provider,
 			sourceKey:    string(sc.uv.SourceKey(source)),
 			slug:         slug,
-			worn:         namesWatch(r["product_type"], r["device_model"], r["source_name"]),
+			worn:         quantityWorn(slug, r["metadata"], func(c string) any { return r[c] }),
 			unit:         r.text("unit"),
 			bucket:       hourOf(start).UnixMicro(),
 		}

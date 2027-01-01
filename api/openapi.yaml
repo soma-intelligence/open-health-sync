@@ -250,7 +250,7 @@ paths:
         it, and the zone may then be learnt again from the user's device uploads.
 
         The zone applies to what is written from then on. A stored sample keeps the day it
-        was attributed to, and the daily summaries already derived are not recomputed.
+        was attributed to, so the daily summaries already derived keep their days.
       requestBody:
         required: true
         content:
@@ -1417,15 +1417,30 @@ paths:
       summary: Statistics of one quantity type per hour or per local day
       description: |
         Count, sum, mean, min and max of the samples whose start falls in each interval. With
-        `view=merged` (the default) each interval holds one row, from the best ranked source
-        that recorded something in it (see source-priorities), so nothing counts twice; the
-        choice is made per interval, not per record. With `view=all` there is one series per
-        provider, source and unit: a phone and a watch counting the same steps stay apart.
-        Not paged.
+        `view=merged` (the default) each interval holds one row and nothing counts twice (see
+        source-priorities). Where the row comes from:
 
-        Served from a continuous aggregate when the database has one and `tz` has a whole-hour
-        offset over the range, else computed from the samples (same answer). Data written for a
-        past hour (an imported history, a provider deletion) shows within about 5 minutes.
+        - Days of `step_count`, `active_energy_burned`, `total_energy_burned`,
+          `distance_walking_running` and `flights_climbed`: the figures of `/daily` when
+          both boundaries of that day match the user's time zone. `provider` is then the source that `/daily` names for the figure
+          and `source` is empty. `count`, `min` and `max` are those of the records behind the
+          total; a day the provider summed up itself, or whose records are not known, counts as
+          one value.
+        - Days of the other types that add up (minutes of activity, other distances, intraday
+          counts, insulin), and of the five above when either boundary differs: the sum of the merged
+          records, those `/samples` lists, by the day they start in. `provider` and `source` are
+          the best ranked ones of the day. Only records of the requested type count here;
+          a daily summary alone or Fitbit intraday types cannot supply a missing sample.
+        - Everything else, and every hour: the best ranked source that recorded something in the
+          interval. The choice is made per interval, not per record.
+
+        With `view=all` there is one series per provider, source and unit: a phone and a watch
+        counting the same steps stay apart. Not paged.
+
+        The rows of one source are served from a continuous aggregate when the database has one
+        and `tz` has a whole-hour offset over the range, else computed from the samples (same
+        answer). Data written for a past hour (an imported history, a provider deletion) then
+        shows within about 5 minutes.
       security:
         - tenantKey: []
         - userToken: [read]
@@ -1441,8 +1456,10 @@ paths:
           schema: { type: string, enum: [hour, day], default: day }
         - name: tz
           in: query
-          description: IANA time zone of the intervals; a day runs from local midnight to local midnight.
-          schema: { type: string, default: UTC, example: Europe/Paris }
+          description: |
+            IANA time zone of the intervals; a day starts at the first instant of the local date.
+            Default the user's time zone (`timezone`), then UTC.
+          schema: { type: string, example: Europe/Paris }
         - name: start
           in: query
           required: true
@@ -1706,7 +1723,7 @@ paths:
       parameters:
         - name: type
           in: query
-          description: Canonical activity type (running, cycling...); all when absent.
+          description: Canonical activity type (running, cycling...), or one of its older names; all when absent.
           schema: { type: string, examples: [running] }
         - $ref: "#/components/parameters/Start"
         - $ref: "#/components/parameters/End"
@@ -1801,7 +1818,9 @@ paths:
         In the merged view (the default), one summary per local calendar day: each figure
         comes from the best ranked source that has it, and `sources` names that source per
         figure; `id`, the provenance and `metadata` are those of the day's best ranked row.
-        With `view=all`, one row per provider and day. `start` and `end` compare as dates.
+        With `view=all`, one row per provider and day, and a second one when the server fills
+        the resting heart rate or the HRV that the provider's own summary lacks. `start` and
+        `end` compare as dates.
       security:
         - tenantKey: []
         - userToken: [read]
@@ -5194,8 +5213,10 @@ paths:
           schema: { type: string, enum: [hour, day], default: day }
         - name: tz
           in: query
-          description: IANA time zone of the intervals; a day runs from local midnight to local midnight.
-          schema: { type: string, default: UTC, example: Europe/Paris }
+          description: |
+            IANA time zone of the intervals; a day starts at the first instant of the local date.
+            Default the user's time zone (`timezone`), then UTC.
+          schema: { type: string, example: Europe/Paris }
         - name: start
           in: query
           required: true
@@ -5277,7 +5298,7 @@ paths:
       parameters:
         - name: type
           in: query
-          description: Canonical activity type (running, cycling...); all when absent.
+          description: Canonical activity type (running, cycling...), or one of its older names; all when absent.
           schema: { type: string, examples: [running] }
         - $ref: "#/components/parameters/Start"
         - $ref: "#/components/parameters/End"
@@ -7934,8 +7955,8 @@ components:
               type: array
               items: { type: string }
               description: data.written. The metrics the sync held.
-            first_day: { type: string, format: date, description: "data.written. First data day." }
-            last_day: { type: string, format: date, description: "data.written. Last data day." }
+            first_day: { type: string, format: date, description: "data.written. First day with new records or a changed daily total." }
+            last_day: { type: string, format: date, description: "data.written. Last day with new records or a changed daily total." }
             records_deleted: { type: integer, description: data.deleted. }
             job_id: { type: string, format: uuid, description: "data.erased. The deletion job that finished." }
             tag_id: { type: string, format: uuid, description: "tag.created, tag.updated and tag.deleted." }
@@ -8179,7 +8200,12 @@ components:
           properties:
             id: { type: integer, format: int64 }
             session_id: { type: integer, format: int64 }
-            phase: { type: string, examples: [deep, rem, light, awake] }
+            phase:
+              type: string
+              examples: [deep, rem, light, asleep, awake]
+              description: >-
+                `asleep` is sleep the source did not split into stages: it counts in `total_sleep_seconds`
+                and in no stage figure (`deep`, `rem`, `light`).
             start_date: { type: string, format: date-time }
             end_date: { type: [string, "null"], format: date-time }
             duration_s: { type: integer }
@@ -8248,6 +8274,67 @@ components:
             external_id: { type: [string, "null"] }
             metadata: { $ref: "#/components/schemas/Metadata" }
 
+    DailyMetadata:
+      type: object
+      description: |
+        Provider fields kept as is, plus timezone (IANA name) when known. The named fields are
+        those of a day the server added up from samples (`derived` is true).
+      properties:
+        timezone: { type: string }
+        derived: { type: boolean, description: True when the server added the day up from samples. }
+        basal_kcal: { type: number }
+        distance_cycling_m: { type: number }
+        totals:
+          type: object
+          description: |
+            What each total of a derived day is made of, by quantity type. A total added up from
+            the interval records of a source has the name of the total (`step_count`).
+          additionalProperties: { $ref: "#/components/schemas/DayTotal" }
+        figures:
+          type: object
+          description: |
+            What is behind the heart figures of a derived day, by figure (`resting_hr`,
+            `hrv_avg_ms`). Each is the mean of the records of one source.
+          additionalProperties: { $ref: "#/components/schemas/DayFigure" }
+      additionalProperties: true
+
+    DayFigure:
+      type: object
+      required: [records, source]
+      properties:
+        records: { type: integer, description: How many records the figure is the mean of. }
+        source: { $ref: "#/components/schemas/DaySource" }
+
+    DayTotal:
+      type: object
+      required: [value, records, min, max, sources]
+      properties:
+        value: { type: number, description: "The total, in the unit of the quantity type." }
+        measured:
+          type: number
+          description: The total without what a person typed by hand. Absent when nothing typed bears on the day.
+        unknown: { type: boolean, description: True when a counted record does not say whether it was typed. }
+        records: { type: integer, description: How many records the total counts. }
+        min: { type: number, description: The smallest of them. }
+        max: { type: number, description: The largest of them. }
+        sources:
+          type: array
+          description: "The sources behind the total, the largest share first."
+          items: { $ref: "#/components/schemas/DaySource" }
+
+    DaySource:
+      type: object
+      required: [source, share]
+      properties:
+        source: { type: string, description: The source slug. }
+        source_name: { type: string }
+        source_bundle_id: { type: string }
+        device_id: { type: string }
+        product_type: { type: string }
+        device_type: { type: string }
+        worn: { type: boolean, description: True for a device worn on the body. }
+        share: { type: number, description: "Its part of the total, from 0 to 1." }
+
     DailySummary:
       allOf:
         - $ref: "#/components/schemas/Provenance"
@@ -8267,8 +8354,8 @@ components:
             distance_m: { type: [number, "null"] }
             floors_climbed: { type: [integer, "null"] }
             resting_hr: { type: [number, "null"] }
-            hrv_avg_ms: { type: [number, "null"] }
-            metadata: { $ref: "#/components/schemas/Metadata" }
+            hrv_avg_ms: { type: [number, "null"], description: "An RMSSD, in milliseconds. SDNN never fills it." }
+            metadata: { $ref: "#/components/schemas/DailyMetadata" }
             sources:
               type: object
               additionalProperties: { type: string }
@@ -8450,7 +8537,7 @@ components:
             properties:
               start: { type: string, format: date-time, description: "Start of the interval, with the offset of tz." }
               provider: { type: string }
-              source: { type: string, description: "App, bundle or device that recorded the samples; empty when the provider names none." }
+              source: { type: string, description: "App, bundle or device that recorded the samples; empty when the provider names none, and in a day taken from `/daily`." }
               unit: { type: [string, "null"] }
               count: { type: integer }
               sum: { type: number }

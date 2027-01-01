@@ -189,6 +189,8 @@ var storageUnits = map[string]string{
 	// Activity intensity, in minutes of the day.
 	QTModerateActivityTime: "min",
 	QTVigorousActivityTime: "min",
+	QTLightActivityTime:    "min",
+	QTSedentaryTime:        "min",
 
 	// A person's own ratings (SelfReportScales).
 	QTReportedFeeling:        "score",
@@ -370,6 +372,8 @@ var metricUnitConversions = map[string]conversion{
 	// Oura daily_activity and Withings getactivity report seconds.
 	"moderate_activity_time|s": {Factor: 1.0 / 60, To: "min"},
 	"vigorous_activity_time|s": {Factor: 1.0 / 60, To: "min"},
+	"light_activity_time|s":    {Factor: 1.0 / 60, To: "min"},
+	"sedentary_time|s":         {Factor: 1.0 / 60, To: "min"},
 	// Strain: Whoop and some aggregators call the same dimensionless index a "score". Scoped
 	// to the two strain types because readiness_score IS stored as "score", so a
 	// global score -> index rule would be wrong for it. Without these, every

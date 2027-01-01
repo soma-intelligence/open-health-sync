@@ -68,7 +68,7 @@ var archiveLists = []struct {
 	{"samples", archiveEach(read.EachSample)},
 	{"category-samples", archiveList(read.CategorySamples)},
 	{"sleep", archiveList(read.Sleep)},
-	{"sleep-phases", archiveChildren(read.Sleep, func(s read.SleepSession) int64 { return s.ID }, read.SleepPhases)},
+	{"sleep-phases", archiveChildrenOf(read.Sleep, read.SleepPhasesOf)},
 	{"workouts", archiveList(read.Workouts)},
 	{"workout-routes", archiveChildren(read.Workouts, func(w read.Workout) int64 { return w.ID }, read.WorkoutRoute)},
 	{"nutrition", archiveList(read.Nutrition)},
@@ -539,12 +539,21 @@ func archiveEach[T any](each eachFunc[T]) archiveWrite {
 // parent replaced since its page was read (its children are gone with it)
 // is skipped.
 func archiveChildren[P, T any](parents listFunc[P], id func(P) int64, children childFunc[T]) archiveWrite {
+	return archiveChildrenOf(parents, func(ctx context.Context, db read.Querier, tenantID, user uuid.UUID, parent P, q read.Query) (read.Page[T], error) {
+		return children(ctx, db, tenantID, user, id(parent), q)
+	})
+}
+
+// archiveChildrenOf is archiveChildren for children read with their whole
+// parent, as its list gave it.
+func archiveChildrenOf[P, T any](parents listFunc[P],
+	children func(ctx context.Context, db read.Querier, tenantID, user uuid.UUID, parent P, q read.Query) (read.Page[T], error)) archiveWrite {
 	return func(ctx context.Context, db read.Querier, tenantID, user uuid.UUID, emit func(any) error) error {
 		return eachRecord(func(q read.Query) (read.Page[P], error) {
 			return parents(ctx, db, tenantID, user, q)
 		}, func(parent P) error {
 			err := eachRecord(func(q read.Query) (read.Page[T], error) {
-				return children(ctx, db, tenantID, user, id(parent), q)
+				return children(ctx, db, tenantID, user, parent, q)
 			}, func(rec T) error { return emit(rec) })
 			if errors.Is(err, read.ErrNotFound) {
 				return nil

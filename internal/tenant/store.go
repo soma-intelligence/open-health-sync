@@ -22,6 +22,7 @@ import (
 	"github.com/soma-intelligence/open-health-sync/internal/audit"
 	"github.com/soma-intelligence/open-health-sync/internal/auth"
 	"github.com/soma-intelligence/open-health-sync/internal/pgtext"
+	"github.com/soma-intelligence/open-health-sync/internal/restate"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
@@ -413,7 +414,9 @@ func (s *Store) GetUser(ctx context.Context, tenantID, userID uuid.UUID) (User, 
 // ErrNotFound.
 //
 // The zone applies to what the ETL writes from then on. Stored samples keep
-// the day they were attributed to.
+// the day they were attributed to, so another zone moves nothing; a first zone
+// asks for a background pass over the records stored without one
+// (restate.Request).
 func (s *Store) SetUserTimezone(ctx context.Context, tenantID, userID uuid.UUID, timezone string) (User, error) {
 	var zone *string
 	if timezone != "" {
@@ -422,16 +425,35 @@ func (s *Store) SetUserTimezone(ctx context.Context, tenantID, userID uuid.UUID,
 		}
 		zone = &timezone
 	}
-	u, err := scanUser(s.pool.QueryRow(ctx,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, fmt.Errorf("tenant: set user time zone: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	var had bool
+	err = tx.QueryRow(ctx, `SELECT timezone IS NOT NULL FROM ohs_core.end_users
+		WHERE tenant_id = $1 AND id = $2 AND status = 'active' FOR NO KEY UPDATE`, tenantID, userID).Scan(&had)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("tenant: set user time zone: %w", err)
+	}
+	u, err := scanUser(tx.QueryRow(ctx,
 		`UPDATE ohs_core.end_users
 		 SET timezone = $3, timezone_source = CASE WHEN $3::text IS NOT NULL THEN 'explicit' END,
 		     timezone_seen_at = NULL
 		 WHERE tenant_id = $1 AND id = $2 AND status = 'active'
 		 RETURNING `+userColumns, tenantID, userID, zone))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return User{}, ErrNotFound
-	}
 	if err != nil {
+		return User{}, fmt.Errorf("tenant: set user time zone: %w", err)
+	}
+	if zone != nil && !had {
+		if err := restate.Request(ctx, tx, tenantID, userID); err != nil {
+			return User{}, fmt.Errorf("tenant: set user time zone: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return User{}, fmt.Errorf("tenant: set user time zone: %w", err)
 	}
 	return u, nil

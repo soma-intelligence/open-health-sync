@@ -10,7 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/soma-intelligence/open-health-sync/internal/civil"
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
@@ -36,7 +38,7 @@ type StatsQuery struct {
 	// are widened to whole intervals in Location.
 	Start, End time.Time
 	// Location is the time zone of the intervals (a day is local midnight to
-	// local midnight). Nil means UTC.
+	// local midnight). Nil means the user's own (UserLocation).
 	Location *time.Location
 	// Provider keeps one provider when set.
 	Provider string
@@ -67,12 +69,13 @@ type Stats struct {
 // source and unit whose start falls in [Start, Start + interval). Streams are
 // never added up, so a phone and a watch counting the same steps do not
 // count twice: the merged view keeps the best ranked one per interval, the
-// all view returns each.
+// all view returns each. A merged day of a type that adds up (AddsUp) is the
+// exception: it holds the merged records of every source (stats_days.go).
 type StatsBucket struct {
 	Start    time.Time `json:"start"`
 	Provider string    `json:"provider"`
 	// Source is the app, bundle or device that recorded the samples, empty
-	// when the provider names none.
+	// when the provider names none and in a day taken from Daily.
 	Source string  `json:"source"`
 	Unit   *string `json:"unit"`
 	Count  int64   `json:"count"`
@@ -94,10 +97,17 @@ type StatsBucket struct {
 // quantity_hourly aggregate name it.
 const statsSource = `COALESCE(NULLIF(source_bundle_id, ''), NULLIF(source_name, ''), NULLIF(device_id, ''), '')`
 
-// statsWorn is 0 for a sample a watch recorded and 1 otherwise, as the
-// merged view ranks streams and quantity_hourly stores it.
-const statsWorn = `CASE WHEN (coalesce(product_type, '') || ' ' || coalesce(device_model, '') || ' ' ||
-	coalesce(source_name, '')) ILIKE '%watch%' THEN 0 ELSE 1 END`
+// statsWorn is 0 for a sample of a device worn on the body and 1 otherwise,
+// as the merged view ranks streams.
+var statsWorn = wearRank(model.WornSQL("coalesce(source_slug, provider)", "metadata->>'device_type'",
+	"product_type", "device_model", "source_name"))
+
+// hourlyWorn is statsWorn over quantity_hourly. The aggregate only knows the
+// word "watch" (migration 0035) and holds clear rows: the slug of the source is
+// tested here, but a device type, which Health Connect sends, is not in it. A
+// Health Connect ring stored clear is therefore not worn in the statistics read
+// from the aggregate, until the vault seals it.
+var hourlyWorn = wearRank(model.StoredWornSQL("provider", "slug", "worn = 0"))
 
 // SampleStats returns count, sum, mean, min and max of a quantity type per
 // hour or per local day. It reads hourly statistics when the database has
@@ -109,11 +119,10 @@ const statsWorn = `CASE WHEN (coalesce(product_type, '') || ' ' || coalesce(devi
 // quantity_hourly continuous aggregate for the hours that hold only rows
 // not converted yet. Without one SQL computes them, as before the vault,
 // from the continuous aggregate or the samples.
+//
+// The merged days of a type that adds up are not computed here but in
+// stats_days.go, from the daily summaries or the merged samples.
 func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q StatsQuery) (Stats, error) {
-	loc := q.Location
-	if loc == nil {
-		loc = time.UTC
-	}
 	var step time.Duration
 	switch q.Interval {
 	case IntervalHour:
@@ -132,6 +141,15 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 	if q.Start.IsZero() || q.End.IsZero() {
 		return Stats{}, &QueryError{Msg: "start and end are required"}
 	}
+	loc := q.Location
+	if loc == nil {
+		var err error
+		if loc, err = UserLocation(ctx, db, tenantID, userID); err != nil {
+			return Stats{}, err
+		}
+	} else if err := userExists(ctx, db, tenantID, userID); err != nil {
+		return Stats{}, err
+	}
 	start, end := floorInterval(q.Start, q.Interval, loc), ceilInterval(q.End, q.Interval, loc)
 	if !start.Before(end) {
 		return Stats{}, &QueryError{Msg: "start must be before end"}
@@ -139,13 +157,13 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 	if n := end.Sub(start) / step; n > time.Duration(MaxStatsBuckets) {
 		return Stats{}, &QueryError{Msg: fmt.Sprintf("the range spans %d intervals, more than %d: narrow start and end or use a longer interval", n, MaxStatsBuckets)}
 	}
-	if err := userExists(ctx, db, tenantID, userID); err != nil {
-		return Stats{}, err
-	}
 	if err := knownQuantityType(ctx, db, tenantID, userID, q.Type); err != nil {
 		return Stats{}, err
 	}
 
+	if q.Interval == IntervalDay && q.View != ViewAll && AddsUp(q.Type) {
+		return dayStats(ctx, db, tenantID, userID, q, start, end, loc)
+	}
 	if vault.FromContext(ctx) != nil {
 		return sealedStats(ctx, db, tenantID, userID, q, start, end, step, loc)
 	}
@@ -168,7 +186,7 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 	// the stream's rank keys in the merged view.
 	var g string
 	if useAggregate {
-		g = `SELECT time_bucket($6::interval, bucket, $7) AS b, provider, source, slug, worn, unit,
+		g = `SELECT time_bucket($6::interval, bucket, $7) AS b, provider, source, slug, ` + hourlyWorn + ` AS worn, unit,
 				sum(n)::bigint AS n, sum(total) AS total, min(low) AS low, max(high) AS high
 			FROM ohs_data.quantity_hourly
 			WHERE ` + where + ` AND bucket >= $4 AND bucket < $5`
@@ -236,7 +254,7 @@ func SampleStats(ctx context.Context, db Querier, tenantID, userID uuid.UUID, q 
 func floorInterval(t time.Time, interval string, loc *time.Location) time.Time {
 	l := t.In(loc)
 	if interval == IntervalDay {
-		return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
+		return civil.Start(l.Year(), l.Month(), l.Day(), loc)
 	}
 	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), 0, 0, 0, loc)
 }
@@ -250,7 +268,7 @@ func ceilInterval(t time.Time, interval string, loc *time.Location) time.Time {
 	}
 	if interval == IntervalDay {
 		l := f.In(loc)
-		return time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc)
+		return civil.Start(l.Year(), l.Month(), l.Day()+1, loc)
 	}
 	return f.Add(time.Hour)
 }

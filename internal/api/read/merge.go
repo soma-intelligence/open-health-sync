@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/soma-intelligence/open-health-sync/internal/fusion"
+	"github.com/soma-intelligence/open-health-sync/internal/model"
 )
 
 // View says whether a read merges overlapping sources.
@@ -94,10 +95,11 @@ func (mp *mergeParams) reach(metric string) time.Duration {
 // near is the condition that col, the start of a record that can match one
 // starting in the window, lies within reach of the window: a match starts at
 // most span + tolerance before the record, and, a record lasting at most
-// span, at most span + tolerance after its start. cast types the bounds.
-func (mp *mergeParams) near(col, metric, cast string) string {
+// span, at most span + tolerance after its start. A record that is hops
+// matches away lies within as many reaches. cast types the bounds.
+func (mp *mergeParams) near(col, metric, cast string, hops int) string {
 	var out string
-	reach := mp.reach(metric)
+	reach := time.Duration(hops) * mp.reach(metric)
 	if !mp.since.IsZero() {
 		out += " AND " + col + " >= " + mp.at(mp.since.Add(-reach), cast)
 	}
@@ -199,7 +201,21 @@ type family struct {
 	// wear is 0 for a stream worn on the body, 1 otherwise: it breaks a tie
 	// between two streams of one source.
 	wear func(x string) string
+	// holds, when set, is 0 for a record that has what the family is read
+	// for, 1 for an empty one: it ranks before the order of sources, so an
+	// empty record never covers a full one.
+	holds func(x string) string
+	// chain is how many records in a row the lookup follows to know whether
+	// the better ranked record is listed itself: a record that is left out
+	// covers nothing. 0 does not look. A family with a chain has a key.
+	chain int
 }
+
+// sessionChain is the chain of sleep sessions and workouts. It falls short only
+// when five sources or more follow one another, in one night or in workouts that
+// run into each other, each matching the next and better ranked: the last one can
+// then be left out although it is not covered.
+const sessionChain = 3
 
 var (
 	quantityFamily = family{
@@ -211,8 +227,8 @@ var (
 				x+".device_id, ''), '')", sourceKeyText(x))
 		},
 		wear: func(x string) string {
-			return sealedOr(x, "CASE WHEN concat_ws(' ', "+x+".product_type, "+x+".device_model, "+x+
-				".source_name) ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
+			return sealedOr(x, wearRank(model.WornSQL(slugOf(x), x+".metadata->>'device_type'",
+				x+".product_type", x+".device_model", x+".source_name")), storedWear(x))
 		},
 	}
 	categoryFamily = family{
@@ -234,6 +250,8 @@ var (
 		same:   func(string, string) string { return "TRUE" },
 		stream: parentStream,
 		wear:   parentWear,
+		holds:  holdsSleep,
+		chain:  sessionChain,
 	}
 	workoutFamily = family{
 		key:   fusion.MetricWorkouts,
@@ -242,6 +260,7 @@ var (
 		same:   func(string, string) string { return "TRUE" },
 		stream: parentStream,
 		wear:   parentWear,
+		chain:  sessionChain,
 	}
 )
 
@@ -255,16 +274,33 @@ func parentStream(x string) string {
 		x+".metadata->>'sourceName', ''), '')", sourceKeyText(x))
 }
 
-// parentWear puts a watch's record first among the streams of one source.
+// parentWear puts the record of a worn device first among the streams of one
+// source. For a time in bed that holds the stages of another source
+// (stages_source_name, etl/sleep_plan.go), that source decides, by its key when
+// it has no name: the phone's time in bed with the watch's stages is the watch's
+// night. The device of the time in bed itself then says nothing.
 func parentWear(x string) string {
-	return sealedOr(x, "CASE WHEN "+x+".metadata->>'sourceName' ILIKE '%watch%' THEN 0 ELSE 1 END", wornRank(x))
+	stages := "coalesce(nullif(" + x + ".metadata->>'stages_source_name', ''), nullif(" + x + ".metadata->>'stages_source', ''))"
+	return sealedOr(x, wearRank(model.WornSQL(slugOf(x), "CASE WHEN "+stages+" IS NULL THEN "+x+".metadata->>'device_type' END",
+		"coalesce("+stages+", "+x+".metadata->>'sourceName')")), storedWear(x))
+}
+
+// holdsSleep puts the sessions that hold sleep first: a phone's time in bed
+// without a stage says nothing of the sleep, and must not hide the session
+// that has it. A total without stages is sleep. A sealed row stored before
+// the column has_sleep (migration 0068) does not say: it ranks as one that
+// holds sleep, which is where it ranked before, until the ETL reads its night
+// again.
+func holdsSleep(x string) string {
+	return sealedOr(x, "CASE WHEN greatest("+x+".total_sleep_seconds, "+x+".deep_sleep_seconds, "+x+".rem_sleep_seconds, "+
+		x+".light_sleep_seconds) > 0 THEN 0 ELSE 1 END", "(CASE WHEN "+x+".has_sleep IS FALSE THEN 1 ELSE 0 END)")
 }
 
 // The source and device columns the merged view ranks streams by are sealed
 // on a sealed row. The writer leaves two clear columns in their place
 // (docs/specs/vault.md, "What stays in clear"): source_key, the keyed hash
-// of the same stream string, and worn, the watch test. A sealed row ranks by
-// those, a row still clear by its own columns as before.
+// of the same stream string, and worn (model.Worn). A sealed row ranks by
+// those, a row still clear by its own columns.
 //
 // source_key keeps streams apart exactly as the clear string does; what it
 // changes is the order of two streams of one source that are both worn or
@@ -283,15 +319,21 @@ func sourceKeyText(x string) string {
 	return "coalesce(encode(" + x + ".source_key, 'hex'), '')"
 }
 
-// wornRank is the wear rank of a sealed row of alias x.
-func wornRank(x string) string {
-	return "(CASE WHEN " + x + ".worn THEN 0 ELSE 1 END)"
+// wearRank is 0 where the condition worn holds, 1 otherwise.
+func wearRank(worn string) string { return "(CASE WHEN " + worn + " THEN 0 ELSE 1 END)" }
+
+// storedWear is the wear rank of a sealed row of alias x.
+func storedWear(x string) string {
+	return wearRank(model.StoredWornSQL(x+".provider", slugOf(x), x+".worn"))
 }
+
+// slugOf is the source of x, the provider when the record names none.
+func slugOf(x string) string { return "coalesce(" + x + ".source_slug, " + x + ".provider)" }
 
 // rank is the SQL rank of x's source in an order (lower is better); a
 // source missing from it ranks after every listed one.
 func rank(order, x string) string {
-	return "coalesce(array_position(" + order + ", coalesce(" + x + ".source_slug, " + x + ".provider)), 1000000)"
+	return "coalesce(array_position(" + order + ", " + slugOf(x) + "), 1000000)"
 }
 
 // orderBy is the order of sources (text[]) of the SQL expression metric: a
@@ -348,12 +390,15 @@ func seconds(d time.Duration) string {
 	return fmt.Sprintf("interval '%d seconds'", int64(d.Seconds()))
 }
 
-// covered is a SQL condition true when a better ranked source has a record
+// covered is a SQL condition true when a better ranked source has a listed record
 // that matches the record of alias a under its metric's rule. metric names
 // the metric of every record of the statement when there is one (a list of
 // one type, sleep, workouts): its rule and order are then inlined, which
 // lets Postgres plan the lookup as one index range per record.
 func (f family) covered(mp *mergeParams, a, metric string) string {
+	if f.chain > 0 {
+		return f.coveredInChain(mp, a)
+	}
 	b, p := a+"_cover", a+"_rule"
 	var tol, span, share, order string
 	if metric != "" {
@@ -366,12 +411,11 @@ func (f family) covered(mp *mergeParams, a, metric string) string {
 		// every record it is compared with.
 		tol, span, share, order = p+".tol", p+".span", p+".share", p+".ord"
 	}
-	key := func(x string) string { return x + ".provider || '|' || " + f.stream(x) }
 	// b's stream ranks before a's: by source, then worn on the body first,
 	// then by stream key, so every pair of streams is ordered and a stream
 	// never covers itself.
-	better := "(" + rank(order, b) + ", " + f.wear(b) + ", " + key(b) + ") < (" +
-		rank(order, a) + ", " + f.wear(a) + ", " + key(a) + ")"
+	better := "(" + rank(order, b) + ", " + f.wear(b) + ", " + f.streamKey(b) + ") < (" +
+		rank(order, a) + ", " + f.wear(a) + ", " + f.streamKey(a) + ")"
 	aS, bS := a+"."+f.start, b+"."+f.start
 	aE, bE := "coalesce("+a+"."+f.end+", "+aS+")", "coalesce("+b+"."+f.end+", "+bS+")"
 	// A scalar subquery with LIMIT, not EXISTS: Postgres would turn NOT
@@ -382,14 +426,8 @@ func (f family) covered(mp *mergeParams, a, metric string) string {
 		b + ".tenant_id = " + a + ".tenant_id AND " + b + ".user_id = " + a + ".user_id AND " + f.same(a, b) +
 		// The two bounds on b's start are the index range.
 		" AND " + bS + " >= " + aS + " - " + span + " - " + tol + " AND " + bS + " <= " + aE + " + " + tol +
-		mp.near(bS, metric, "timestamptz") +
-		" AND " + bE + " >= " + aS + " - " + tol +
-		// With no tolerance, two intervals that only touch (9:00-9:10 and
-		// 9:10-9:20) do not match; two points at one time do.
-		" AND NOT (" + tol + " = interval '0' AND " + aS + " < " + aE + " AND " + bS + " < " + bE +
-		" AND (" + bS + " = " + aE + " OR " + bE + " = " + aS + "))" +
-		" AND (" + share + " = 0 OR extract(epoch FROM least(" + aE + ", " + bE + ") - greatest(" + aS + ", " + bS + ")) >= " +
-		share + " * least(extract(epoch FROM " + aE + " - " + aS + "), extract(epoch FROM " + bE + " - " + bS + ")))" +
+		mp.near(bS, metric, "timestamptz", 1) +
+		" AND " + matches(aS, aE, bS, bE, tol, share) +
 		" AND " + better + " LIMIT 1), false)"
 	if metric != "" {
 		return sql
@@ -397,6 +435,62 @@ func (f family) covered(mp *mergeParams, a, metric string) string {
 	t, sp, sh := mp.ruleBy(f.metric(a))
 	return "(SELECT " + sql + " FROM (SELECT " + mp.orderBy(f.metric(a)) + " AS ord, " + t + " AS tol, " +
 		sp + " AS span, " + sh + " AS share) " + p + ")"
+}
+
+// streamKey orders the streams of one source and tells them apart.
+func (f family) streamKey(x string) string { return x + ".provider || '|' || " + f.stream(x) }
+
+// matches is the SQL condition that the intervals [aS, aE] and [bS, bE] match
+// under a rule, b starting at most tol after a's end.
+func matches(aS, aE, bS, bE, tol, share string) string {
+	return bE + " >= " + aS + " - " + tol +
+		// With no tolerance, two intervals that only touch (9:00-9:10 and
+		// 9:10-9:20) do not match; two points at one time do.
+		" AND NOT (" + tol + " = interval '0' AND " + aS + " < " + aE + " AND " + bS + " < " + bE +
+		" AND (" + bS + " = " + aE + " OR " + bE + " = " + aS + "))" +
+		" AND (" + share + " = 0 OR extract(epoch FROM least(" + aE + ", " + bE + ") - greatest(" + aS + ", " + bS + ")) >= " +
+		share + " * least(extract(epoch FROM " + aE + " - " + aS + "), extract(epoch FROM " + bE + " - " + bS + ")))"
+}
+
+// coveredInChain is covered for a family whose records cover only while they
+// are listed: a session that a watch hides does not hide a third one, whose
+// hours the watch may not have. Whether b is listed depends on the records
+// that match b, and so on f.chain times. All of them are read at once, in one
+// index range, and compared in memory.
+func (f family) coveredInChain(mp *mergeParams, a string) string {
+	near, self := a+"_near", a+"_self"
+	r := fusion.RuleFor(f.key)
+	tol, share := seconds(r.Tolerance), strconv.FormatFloat(r.MinShare, 'f', -1, 64)
+	reach := seconds(time.Duration(f.chain+1) * (r.Tolerance + r.MaxSpan))
+	// The place of x: full records first, then by source, then worn on the
+	// body first, then by stream key (see covered).
+	fields := func(x string) string {
+		at, holds := x+"."+f.start, "0"
+		if f.holds != nil {
+			holds = f.holds(x)
+		}
+		return at + " AS s, coalesce(" + x + "." + f.end + ", " + at + ") AS e, " + holds + " AS holds, " +
+			rank(mp.order(f.key), x) + " AS src, " + f.wear(x) + " AS wear, " + f.streamKey(x) + " AS stream"
+	}
+	var hidden func(x string, hop int) string
+	hidden = func(x string, hop int) string {
+		b := a + "_c" + strconv.Itoa(hop)
+		sql := "EXISTS (SELECT 1 FROM " + near + " " + b + " WHERE (" + b + ".holds, " + b + ".src, " + b + ".wear, " + b + ".stream) < (" +
+			x + ".holds, " + x + ".src, " + x + ".wear, " + x + ".stream) AND " + b + ".s >= " + x + ".s - " + seconds(r.MaxSpan) + " - " + tol +
+			" AND " + b + ".s <= " + x + ".e + " + tol + " AND " + matches(x+".s", x+".e", b+".s", b+".e", tol, share)
+		if hop <= f.chain {
+			sql += " AND NOT " + hidden(b, hop+1)
+		}
+		return sql + ")"
+	}
+	x := a + "_x"
+	start := x + "." + f.start
+	return "(WITH " + near + " AS MATERIALIZED (SELECT " + fields(x) + " FROM " + f.table + " " + x +
+		" WHERE " + x + ".tenant_id = " + a + ".tenant_id AND " + x + ".user_id = " + a + ".user_id" +
+		" AND " + start + " >= " + a + "." + f.start + " - " + reach +
+		" AND " + start + " <= coalesce(" + a + "." + f.end + ", " + a + "." + f.start + ") + " + reach +
+		mp.near(start, f.key, "timestamptz", f.chain+1) + ")" +
+		" SELECT " + hidden(self, 1) + " FROM (SELECT " + fields(a) + ") " + self + ")"
 }
 
 // dailyFields maps each figure of a daily summary to the metric whose order
@@ -409,7 +503,7 @@ var dailyFields = []struct{ col, json, metric string }{
 	{"strain_score", "strain_score", "strain"},
 	{"step_count", "step_count", "step_count"},
 	{"active_kcal", "active_kcal", "active_energy_burned"},
-	{"total_kcal", "total_kcal", "basal_energy_burned"},
+	{"total_kcal", "total_kcal", "total_energy_burned"},
 	{"distance_m", "distance_m", "distance_walking_running"},
 	{"floors_climbed", "floors_climbed", "flights_climbed"},
 	{"resting_hr", "resting_hr", "resting_heart_rate"},

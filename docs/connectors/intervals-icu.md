@@ -156,7 +156,7 @@ Each activity of `GET /api/v1/athlete/0/activities` becomes one workout:
 
 | Workout field | From |
 |---|---|
-| `activity_type` | `type`, which uses Strava's names: `Run`, `TrailRun`, `VirtualRun` → `running`; `Ride`, `GravelRide`, `MountainBikeRide`, `VirtualRide` → `cycling`; `Swim`, `OpenWaterSwim` → `swimming`; `WeightTraining` → `traditional_strength_training`; and so on. An unknown type is `other`; the intervals.icu name is always in `metadata.intervals_type` |
+| `activity_type` | `type`, which uses Strava's names: `Run`, `TrailRun`, `VirtualRun` → `running`; `Ride`, `GravelRide`, `MountainBikeRide`, `VirtualRide` → `cycling`; `Swim` → `swimming`; `OpenWaterSwim` → `swimming_open_water`; `WeightTraining` → `traditional_strength_training`; and so on. An unknown type is `other`; the intervals.icu name is always in `metadata.intervals_type` |
 | `start_date`, `end_date` | `start_date` (UTC), or `start_date_local` in the activity's `timezone`; plus `elapsed_time` (s) |
 | `duration_s` | `moving_time` (s), or `elapsed_time` when missing; both are in metadata |
 | `distance_m`, `avg_speed_mps`, `elevation_gain_m` | `distance` (m), `average_speed` (m/s), `total_elevation_gain` (m). A zero distance or speed is left empty |
@@ -176,8 +176,8 @@ an edited or re-analysed activity (same id).
 ### Wellness → quantity samples
 
 Each daily record of `GET /api/v1/athlete/0/wellness` (its `id` is the athlete's local date)
-gives one sample per figure it holds, spanning that date (in UTC: the record carries no time
-zone). All intervals.icu units are metric.
+gives one sample per figure it holds, spanning that date. The record carries no time zone: the date
+is taken in the [user's time zone](../api.md#users), or in UTC when the user has none. All intervals.icu units are metric.
 
 | Wellness field | Quantity | Unit |
 |---|---|---|

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/soma-intelligence/open-health-sync/connectors/healthconnect"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
 	"github.com/soma-intelligence/open-health-sync/internal/vault"
 	"github.com/soma-intelligence/open-health-sync/internal/vault/series"
@@ -173,6 +175,18 @@ func TestWriterClearWithoutVault(t *testing.T) {
 	require.NoError(t, e.pool.QueryRow(ctx, `SELECT value, worn FROM ohs_data.quantity_samples WHERE content_hash = 'q1'`).Scan(&v, &worn))
 	assert.EqualValues(t, 61, v)
 	assert.True(t, worn)
+}
+
+// A record sent again with another device type takes the worn of the new copy, clear or sealed.
+func TestWornFollowsACorrectedDeviceType(t *testing.T) {
+	eachMode(t, func(t *testing.T, e *env) {
+		e.reg.Register(healthconnect.New())
+		for i, device := range []string{"ring", "phone", "watch"} {
+			e.run(e.upload(e.tenant, e.user, "health_connect", "records",
+				hcSteps("s-1", "2026-03-02T10:00:00Z", "2026-03-02T10:10:00Z", float64(300+i), "com.example.app", device)))
+			assert.Equal(t, strconv.FormatBool(device != "phone"), e.wornOf(tQuantity), device)
+		}
+	})
 }
 
 // xmin is the transaction that last wrote a row.

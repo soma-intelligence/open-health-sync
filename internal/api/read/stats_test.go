@@ -54,6 +54,24 @@ func TestFloorAndCeilInterval(t *testing.T) {
 			assert.True(t, got.Equal(c.ceil), "ceil %v, want %v", got, c.ceil)
 		})
 	}
+	// Midnight is skipped in Santiago on September 6, and comes twice in Havana on November 2, 2025.
+	santiago, havana, amman := zone(t, "America/Santiago"), zone(t, "America/Havana"), zone(t, "Asia/Amman")
+	for _, c := range []struct {
+		at, floor, ceil string
+		loc             *time.Location
+	}{
+		{"2026-09-06T02:30:00Z", "2026-09-05T04:00:00Z", "2026-09-06T04:00:00Z", santiago}, // 22:30 on the 5th
+		{"2026-09-06T03:30:00Z", "2026-09-05T04:00:00Z", "2026-09-06T04:00:00Z", santiago}, // 23:30 on the 5th
+		{"2026-09-06T12:00:00Z", "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z", santiago},
+		{"2025-11-02T04:30:00Z", "2025-11-02T04:00:00Z", "2025-11-03T05:00:00Z", havana},
+		{"2025-11-02T12:00:00Z", "2025-11-02T04:00:00Z", "2025-11-03T05:00:00Z", havana},
+		{"2021-10-28T21:30:00Z", "2021-10-28T21:00:00Z", "2021-10-29T22:00:00Z", amman},
+	} {
+		at, err := time.Parse(time.RFC3339, c.at)
+		require.NoError(t, err)
+		assert.Equal(t, c.floor, floorInterval(at, IntervalDay, c.loc).UTC().Format(time.RFC3339), "%s %s", c.loc, c.at)
+		assert.Equal(t, c.ceil, ceilInterval(at, IntervalDay, c.loc).UTC().Format(time.RFC3339), "%s %s", c.loc, c.at)
+	}
 	short := ceilInterval(time.Date(2026, 3, 29, 12, 0, 0, 0, time.UTC), IntervalDay, paris).
 		Sub(floorInterval(time.Date(2026, 3, 29, 12, 0, 0, 0, time.UTC), IntervalDay, paris))
 	assert.Equal(t, 23*time.Hour, short, "a day bucket follows the wall clock, not 24 hours")

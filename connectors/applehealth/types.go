@@ -260,7 +260,7 @@ var workoutActivityTypes = map[int]string{
 	27: "lacrosse",
 	28: "martial_arts",
 	29: "mind_and_body",
-	30: "mixed_metabolic_cardio_training",
+	30: "mixed_cardio",
 	31: "paddle_sports",
 	32: "play",
 	33: "preparation_and_recovery",
@@ -298,7 +298,7 @@ var workoutActivityTypes = map[int]string{
 	65: "kickboxing",
 	66: "pilates",
 	67: "snowboarding",
-	68: "stairs",
+	68: "stair_climbing",
 	69: "step_training",
 	70: "wheelchair_walk_pace",
 	71: "wheelchair_run_pace",
@@ -311,8 +311,19 @@ var workoutActivityTypes = map[int]string{
 	78: "social_dance",
 	79: "pickleball",
 	80: "cooldown",
-	83: "swimming_open_water",
+	82: "swim_bike_run",
+	83: "transition",
 	84: "underwater_diving",
+}
+
+// workoutHashNames are the names four activities had before they got their listed one. A workout is
+// identified by a hash that holds the name of its activity, and is not Replaceable: these keep the name of
+// the workouts stored first, so a file read again does not store them twice.
+var workoutHashNames = map[int]string{
+	30: "mixed_metabolic_cardio_training",
+	68: "stairs",
+	82: "other",
+	83: "swimming_open_water",
 }
 
 // dietaryNutrient returns the nutrient name of a dietary HKQuantityType

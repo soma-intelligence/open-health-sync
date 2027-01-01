@@ -15,7 +15,7 @@ import (
 // transaction: data.written when records were written or updated, and
 // data.deleted when provider deletions removed records. A write that only
 // met duplicates announces nothing.
-func enqueueWebhooks(ctx context.Context, tx TxLike, sc scope, counts Counts, cov []coverageEntry) error {
+func enqueueWebhooks(ctx context.Context, tx TxLike, sc scope, counts Counts, cov []coverageEntry, derived window) error {
 	records := map[string]int{}
 	for table, tc := range counts {
 		if table != tDeleted && tc.Written > 0 {
@@ -25,7 +25,7 @@ func enqueueWebhooks(ctx context.Context, tx TxLike, sc scope, counts Counts, co
 	user := sc.user
 	if len(records) > 0 {
 		data := map[string]any{"provider": sc.provider, "records": records}
-		addDays(data, cov)
+		addDays(data, cov, derived)
 		if _, err := webhook.Enqueue(ctx, tx, webhook.Event{
 			Tenant: sc.tenant, User: &user, Type: webhook.DataWritten, Data: data,
 		}); err != nil {
@@ -45,26 +45,22 @@ func enqueueWebhooks(ctx context.Context, tx TxLike, sc scope, counts Counts, co
 
 // addDays adds the metrics the object held and the first and last data day
 // (calendar dates, as coverage counts them), so a receiver knows which
-// window to read again.
-func addDays(data map[string]any, cov []coverageEntry) {
-	if len(cov) == 0 {
-		return
-	}
-	var first, last time.Time
+// window to read again. span starts as the days whose daily totals changed: a
+// record can change the total of a day beside its own.
+func addDays(data map[string]any, cov []coverageEntry, span window) {
 	types := []string{}
 	for _, e := range cov {
-		if first.IsZero() || e.Date.Before(first) {
-			first = e.Date
-		}
-		if e.Date.After(last) {
-			last = e.Date
-		}
+		span.extend(e.Date)
 		if !slices.Contains(types, e.Metric) {
 			types = append(types, e.Metric)
 		}
 	}
-	slices.Sort(types)
-	data["types"] = types
-	data["first_day"] = first.Format(time.DateOnly)
-	data["last_day"] = last.Format(time.DateOnly)
+	if len(types) > 0 {
+		slices.Sort(types)
+		data["types"] = types
+	}
+	if !span.lo.IsZero() {
+		data["first_day"] = span.lo.Format(time.DateOnly)
+		data["last_day"] = span.hi.Format(time.DateOnly)
+	}
 }

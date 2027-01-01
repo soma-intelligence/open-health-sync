@@ -109,7 +109,7 @@ func TestGarminRideRecipe(t *testing.T) {
 	}
 	require.Equal(t, 8, walked(e.user), "every distance is a sealed walking row before the recipe")
 	stats := func(at time.Time, qt string) bucketStats {
-		return e.storedBuckets("Garmin", "Fitbit")[bucket{qt, garmin.Slug, "Garmin", garmin.Slug, false, "m", at}]
+		return e.storedBuckets("Garmin", "Fitbit")[bucket{qt, garmin.Slug, "Garmin", garmin.Slug, true, "m", at}]
 	}
 	require.Equal(t, bucketStats{1, 5000, 5000, 5000}, stats(hour(0), model.QTDistanceWalkRunIntday))
 	require.Equal(t, bucketStats{2, 1000, 300, 700}, stats(hour(1), model.QTDistanceWalkRunIntday))

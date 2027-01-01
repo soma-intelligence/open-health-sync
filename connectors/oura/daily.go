@@ -11,8 +11,8 @@ import (
 
 // dayWindow resolves the span of a daily document: its "day" from local
 // midnight to one second before the next, in the zone of its "timestamp"
-// offset (UTC when the document has none or the offset has no IANA name). The
-// zone goes into md.
+// offset (UTC when the document has none, see dayResult, or the offset has no
+// IANA name). The zone goes into md.
 func dayWindow(dataType, day, timestamp string, md map[string]any) (time.Time, time.Time, error) {
 	if day == "" {
 		return time.Time{}, time.Time{}, fmt.Errorf("oura: %s: missing day", dataType)
@@ -33,11 +33,12 @@ func dayWindow(dataType, day, timestamp string, md map[string]any) (time.Time, t
 }
 
 // mapDailyActivity turns one daily_activity document into step_count,
-// active_energy_burned, distance_walking_running, moderate_activity_time and
-// vigorous_activity_time samples for its day. Oura's distance is the
-// equivalent walking distance of the day's movement; its medium and high
-// activity time (seconds) are the moderate and vigorous minutes. The activity
-// score and the time spent at each intensity stay in metadata too.
+// active_energy_burned, total_energy_burned, distance_walking_running and the
+// light, moderate, vigorous and sedentary time samples for its day. Oura's
+// distance is the equivalent walking distance of the day's movement; its low,
+// medium and high activity time and its sedentary time (seconds) are the
+// provider's own classes. The activity score and the time spent at each
+// intensity stay in metadata too.
 func mapDailyActivity(line []byte, userID string) (*model.MapResult, error) {
 	var a DailyActivity
 	if err := decode(DataTypeDailyActivity, line, &a); err != nil {
@@ -72,6 +73,9 @@ func mapDailyActivity(line []byte, userID string) (*model.MapResult, error) {
 		{quantityType: model.QTDistanceWalkingRunning, unit: "m", value: a.EquivalentWalkingDistance},
 		{quantityType: model.QTModerateActivityTime, unit: "s", value: a.MediumActivityTime},
 		{quantityType: model.QTVigorousActivityTime, unit: "s", value: a.HighActivityTime},
+		{quantityType: model.QTTotalEnergyBurned, unit: "kcal", value: a.TotalCalories},
+		{quantityType: model.QTLightActivityTime, unit: "s", value: a.LowActivityTime},
+		{quantityType: model.QTSedentaryTime, unit: "s", value: a.SedentaryTime},
 	} {
 		if m.value == nil {
 			continue
@@ -81,7 +85,7 @@ func mapDailyActivity(line []byte, userID string) (*model.MapResult, error) {
 	if len(samples) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: samples}, nil
+	return dayResult(a.Timestamp, samples...), nil
 }
 
 // mapDailyReadiness turns one daily_readiness document into readiness_score
@@ -124,14 +128,14 @@ func mapDailyReadiness(line []byte, userID string) (*model.MapResult, error) {
 	if len(samples) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: samples}, nil
+	return dayResult(r.Timestamp, samples...), nil
 }
 
 // mapDailySpO2 turns one daily_spo2 document into an oxygen_saturation
 // sample (the night's average, in percent) and a breathing_disturbance_index
 // sample (events per hour of sleep). Each is stored when present, an index of
-// 0 included. The document carries no timestamp, so its day is a UTC day. The
-// index also stays in the metadata of the SpO2 sample.
+// 0 included. The document carries no timestamp, so its day has no
+// zone (dayResult). The index also stays in the metadata of the SpO2 sample.
 func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	var s DailySpO2
 	if err := decode(DataTypeDailySpO2, line, &s); err != nil {
@@ -155,5 +159,18 @@ func mapDailySpO2(line []byte, userID string) (*model.MapResult, error) {
 	if len(out) == 0 {
 		return nil, nil
 	}
-	return &model.MapResult{QuantitySamples: out}, nil
+	return dayResult("", out...), nil
+}
+
+// dayResult wraps the samples of a daily document. Without a timestamp the
+// document has a day and no zone: the samples span the day in UTC and are
+// DateOnly, so the ETL moves them to that day in the user's zone. With one they
+// are SupersedeMoved: their external id names one figure of one day, and a copy
+// stored before the timestamp was known has another start. The ETL lists the
+// types sent as a date: dateOnlySources, internal/etl.
+func dayResult(timestamp string, samples ...model.QuantitySample) *model.MapResult {
+	for i := range samples {
+		samples[i].DateOnly, samples[i].SupersedeMoved = timestamp == "", timestamp != ""
+	}
+	return &model.MapResult{QuantitySamples: samples}
 }

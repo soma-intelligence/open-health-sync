@@ -14,7 +14,9 @@ const sourceName = "intervals.icu"
 
 // mapWellness turns one daily wellness record into quantity samples, one per
 // figure the record holds, spanning the record's day. intervals.icu gives the
-// day as a local date without a zone, so the span is that date in UTC.
+// day as a local date without a zone, so the span is that date in UTC
+// and the samples are DateOnly: the ETL moves them to that date in the user's
+// zone.
 //
 // A null, missing, zero or negative figure gives no sample: intervals.icu
 // writes null for what no device or entry provided. The sleep duration and
@@ -83,7 +85,8 @@ func percentUnit(v *float64) string {
 
 // dailySample builds the sample of one figure of one day. It is Replaceable
 // and hashed without its value: a figure intervals.icu revises later in the
-// day (more steps, a weight entered again) replaces the stored one.
+// day (more steps, a weight entered again) replaces the stored one. The ETL
+// lists the types sent this way: dateOnlySources, internal/etl.
 func dailySample(userID, day, qt, unit string, v float64, start, end time.Time, md map[string]any) model.QuantitySample {
 	s := model.QuantitySample{
 		UserID:          userID,
@@ -98,6 +101,7 @@ func dailySample(userID, day, qt, unit string, v float64, start, end time.Time, 
 		EndDate:         end,
 		Metadata:        md,
 		Replaceable:     true,
+		DateOnly:        true,
 	}
 	s.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id":       userID,

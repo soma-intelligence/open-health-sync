@@ -34,7 +34,8 @@ func physicalInfoTime(p PhysicalInfo) (time.Time, error) {
 // Fetch sends the same information on every pull. A sample is hashed on the
 // quantity and the day of its time, not the value, and is Replaceable: a
 // line without a modified or created time is stamped at midnight UTC of the
-// pull day and gives one sample a day, the newest value of the day winning.
+// pull day and gives one sample a day, the newest value of the day winning. So
+// does information edited twice in a day (SupersedeMoved).
 func mapPhysicalInfo(line []byte, userID string) (*model.MapResult, error) {
 	var p PhysicalInfo
 	if err := decode(DataTypePhysicalInfo, line, &p); err != nil {
@@ -67,7 +68,7 @@ func mapPhysicalInfo(line []byte, userID string) (*model.MapResult, error) {
 			continue
 		}
 		s := sample(userID, "", "physical_info_"+day, m.quantityType, m.unit, *m.v, at, at, copyMap(md))
-		s.Replaceable = true
+		s.Replaceable, s.SupersedeMoved = true, true
 		s.ContentHash = model.ComputeContentHash(map[string]string{
 			"user_id":       userID,
 			"provider":      Slug,

@@ -242,6 +242,12 @@ Notes on the mapping:
   taken for a fraction and scaled to percent (the API documents 0 to 100).
 - **HRV is RMSSD**, stored as `hrv_rmssd`, except on Apple Health points (below), with
   `hrv_method` in metadata either way.
+- **HRV in `/daily`.** `hrv_avg_ms` is the average of `daily-heart-rate-variability`. A day without
+  one takes the mean of its `heart-rate-variability` points, but not of those within three hours of the
+  day before or after when that one has its average.
+- **Tracker and phone.** Google gives no device id. Two devices that report the same minute are told apart
+  by what the point says of them (`device_manufacturer`, `device_name`, `device_form_factor` and
+  `application` in metadata), and the day counts that minute once.
 - **Apple Health and Health Connect through Google.** A user who links Apple Health (or Health
   Connect) in the Google Health app gets that data back from this API, marked
   `dataSource.platform` `HEALTH_KIT` (or `HEALTH_CONNECT`), next to the tracker's points
@@ -261,12 +267,14 @@ Notes on the mapping:
   `"3600s"`), never an IANA name. The metadata keeps `utc_offset` (`+01:00`) and, as
   `timezone`, a zone with that offset (`Etc/GMT-1`, or a place for a half-hour offset), which is
   what the ETL needs to find the local day. Daily points carry a date only: they span that date
-  and claim no zone.
+  in the [user's time zone](../api.md#users), or in UTC when the user has none, and their metadata
+  claims no zone.
 - **No daily totals.** Steps, distance, floors and active energy are stored per minute under
   the `*_intraday` names (and `flights_climbed`); daily roll-ups and daily summaries are not
-  pulled.
+  pulled. The server adds the minutes up: `/daily` has the steps, distance, floors and active
+  energy of each local day.
 - **Sleep stages.** `AWAKE`, `LIGHT`, `DEEP`, `REM` map to the canonical stages. Classic sleep
-  (older devices, naps) reports `ASLEEP` (stored as light) and `RESTLESS` (stored as awake, its
+  (older devices, naps) reports `ASLEEP` (stored as the phase `asleep`, in the total and in no stage) and `RESTLESS` (stored as awake, its
   minutes in metadata as `minutes_restless`); the session keeps `sleep_type`.
 - **Exercise types.** About 150 `exerciseType` values map to the canonical activity vocabulary;
   the rest (chores, motor sports...) become `other`, with Google's type and display name in

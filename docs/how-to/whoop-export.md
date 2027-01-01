@@ -76,7 +76,7 @@ curl -sOJ "$OHS_URL/v1/users/$OHS_USER/exports/daily?format=csv&view=all" \
 
 | File | WHOOP data in it |
 |---|---|
-| `daily` | `recovery_score`, `strain_score`, `resting_hr`, `total_kcal`, per day |
+| `daily` | `recovery_score`, `strain_score`, `resting_hr`, `hrv_avg_ms`, `total_kcal`, per day |
 | `sleep` | each sleep and nap: stage durations (slow wave sleep is `deep`), sleep performance as `sleep_score`, respiratory rate |
 | `workouts` | activity, energy, distance, average and maximum heart rate, elevation gain |
 | `samples` | `hrv_rmssd`, `resting_heart_rate`, `oxygen_saturation`, `skin_temperature`, `strain`, `workout_strain`, `body_mass` |

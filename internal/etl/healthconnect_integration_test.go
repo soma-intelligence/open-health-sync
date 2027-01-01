@@ -13,8 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/soma-intelligence/open-health-sync/connectors/healthconnect"
+	"github.com/soma-intelligence/open-health-sync/internal/api/read"
 	"github.com/soma-intelligence/open-health-sync/internal/connector"
 	"github.com/soma-intelligence/open-health-sync/internal/model"
+	"github.com/soma-intelligence/open-health-sync/internal/vault"
 )
 
 func healthConnectMap(r connector.RawRecord) (model.MapResult, error) {
@@ -184,4 +186,94 @@ func TestHealthConnectBodyComposition(t *testing.T) {
 	e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "Deletion", line(map[string]any{"recordType": "Deletion", "recordId": "h-7"})))
 	assert.NotContains(t, stored(), "water_mass", "the deleted figure is gone")
 	assert.Contains(t, stored(), "muscle_mass")
+}
+
+// hcSleep is a Health Connect night of eight hours: with a hypnogram of an hour of light, deep, REM and
+// awake each, or without stages.
+func hcSleep(id string, start time.Time, hours int, stages bool) string {
+	rec := map[string]any{"recordType": "SleepSession", "metadata": map[string]any{"id": id, "dataOrigin": "com.example.sleep"},
+		"startTime": start.Format(time.RFC3339), "endTime": start.Add(time.Duration(hours) * time.Hour).Format(time.RFC3339)}
+	if stages {
+		var list []map[string]any
+		for i, st := range []string{"light", "deep", "rem", "awake"} {
+			list = append(list, map[string]any{"stage": st, "startTime": start.Add(time.Duration(i) * time.Hour).Format(time.RFC3339),
+				"endTime": start.Add(time.Duration(i+1) * time.Hour).Format(time.RFC3339)})
+		}
+		rec["stages"] = list
+	}
+	return line(rec)
+}
+
+// A night sent again without its stages keeps the hypnogram it has, and the figures of that hypnogram. A
+// night that never had stages is replaced by its new copy.
+func TestHealthConnectNightSentAgainWithoutStages(t *testing.T) {
+	e := newEnv(t)
+	e.register(healthconnect.Slug, healthConnectMap)
+	at := time.Date(2026, 9, 2, 22, 0, 0, 0, time.UTC)
+	asleep := `SELECT count(*) FROM ohs_data.sleep_phases WHERE tenant_id = $1 AND user_id = $2 AND phase = 'asleep'`
+
+	e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-1", at, 8, true)))
+	// The same night, then the night with its start moved.
+	for _, start := range []time.Time{at, at.Add(-10 * time.Minute)} {
+		c := e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-1", start, 8, false)))
+		assert.Equal(t, TableCount{Skipped: 1}, c[tPhases])
+		got := e.nights()
+		require.Len(t, got, 1)
+		assert.True(t, got[0].start.Equal(start))
+		assertFigures(t, got[0], 10800, 3600, 3600, 3600, 3600)
+		assert.Equal(t, 4, got[0].phases)
+		assert.Zero(t, openedInt(e, asleep))
+	}
+
+	other := at.Add(24 * time.Hour)
+	for _, hours := range []int{7, 8} {
+		e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-2", other, hours, false)))
+		got := e.nights()
+		require.Len(t, got, 2)
+		assert.Equal(t, hours*3600, *got[1].total)
+		assert.Equal(t, 1, got[1].phases)
+		assert.Equal(t, 1, openedInt(e, asleep))
+	}
+	e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "SleepSession", hcSleep("n-2", other, 8, true)))
+	got := e.nights()
+	assertFigures(t, got[1], 10800, 3600, 3600, 3600, 3600)
+	assert.Equal(t, 4, got[1].phases, "stages that come later replace the phase without one")
+}
+
+// Two applications of Health Connect record one night and one run: every source is kept and named, and the
+// merged view shows one of each.
+func TestHealthConnectApplicationsAreToldApart(t *testing.T) {
+	e := newEnv(t)
+	e.register(healthconnect.Slug, healthConnectMap)
+	record := func(typ, id, origin string, start time.Time, more map[string]any) string {
+		r := map[string]any{"recordType": typ, "metadata": map[string]any{"id": id, "dataOrigin": origin},
+			"startTime": start.Format(time.RFC3339), "endTime": start.Add(7 * time.Hour).Format(time.RFC3339)}
+		for k, v := range more {
+			r[k] = v
+		}
+		return line(r)
+	}
+	at := time.Date(2026, 9, 2, 21, 0, 0, 0, time.UTC)
+	run := map[string]any{"exerciseType": "running"}
+	for range 2 {
+		e.process(e.upload(e.tenant, e.user, healthconnect.Slug, "mixed",
+			record("SleepSession", "s-1", "com.sec.android.app.shealth", at, nil),
+			record("SleepSession", "s-2", "com.example.sleep", at.Add(10*time.Minute), nil),
+			record("ExerciseSession", "x-1", "com.sec.android.app.shealth", at.Add(-9*time.Hour), run),
+			record("ExerciseSession", "x-2", "com.example.sleep", at.Add(-9*time.Hour), run)))
+	}
+	ctx := vault.NewContext(context.Background(), e.v)
+	for view, want := range map[read.View]int{read.ViewAll: 2, read.ViewMerged: 1} {
+		q := read.Query{View: view}
+		nights, err := read.Sleep(ctx, e.pool, e.tenant, e.user, q)
+		require.NoError(t, err)
+		assert.Len(t, nights.Records, want)
+		runs, err := read.Workouts(ctx, e.pool, e.tenant, e.user, q)
+		require.NoError(t, err)
+		assert.Len(t, runs.Records, want)
+		if view == read.ViewAll {
+			assert.Equal(t, "samsung_health", *nights.Records[0].Source)
+			assert.Equal(t, "com_example_sleep", *nights.Records[1].Source)
+		}
+	}
 }

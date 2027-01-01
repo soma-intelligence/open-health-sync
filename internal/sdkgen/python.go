@@ -119,24 +119,50 @@ func PythonModels(api *API) ([]byte, error) {
 	b.WriteString("writes in place. They describe the JSON the client returns and takes; nothing is\n")
 	b.WriteString("checked at run time.\n\"\"\"\n\n")
 	b.WriteString("from __future__ import annotations\n\n")
-	b.WriteString("from typing import Any, Dict, List, Literal, Optional, TypedDict, Union\n")
+	b.WriteString("from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, TypedDict, Union\n")
 
 	var all []string
 	// Aliases first: they are evaluated when the module loads, the classes'
 	// annotations are not.
 	for _, n := range api.Types {
-		if n.Alias == nil {
+		if n.Alias == nil && !n.Open {
 			continue
 		}
 		b.WriteString("\n")
 		if n.Doc != "" {
 			pyComment(&b, "", n.Doc)
 		}
-		fmt.Fprintf(&b, "%s = %s\n", n.Name, pyTypeExpr(n.Alias))
+		if n.Alias != nil {
+			fmt.Fprintf(&b, "%s = %s\n", n.Name, pyTypeExpr(n.Alias))
+		} else {
+			// A TypedDict is closed: a type checker refuses a key it does not
+			// list. At run time it is one, which a call makes a dict of and a
+			// class can be made from: Dict[str, Any] takes neither.
+			b.WriteString("# Any key can be there. The schema names these:\n")
+			for _, f := range n.Fields {
+				line := fmt.Sprintf("  %s (%s)", f.Name, pyTypeExpr(f.Type))
+				if f.Doc != "" {
+					line += ": " + strings.Join(strings.Fields(f.Doc), " ")
+				}
+				fmt.Fprintf(&b, "# %s\n", line)
+			}
+			fmt.Fprintf(&b, "if TYPE_CHECKING:\n    %s = Dict[str, Any]\nelse:\n\n", n.Name)
+			fmt.Fprintf(&b, "    class %s(TypedDict, total=False):\n", n.Name)
+			for _, f := range n.Fields {
+				if _, err := pyIdent(f.Name); err != nil {
+					return nil, fmt.Errorf("%s.%s: %w", n.Name, f.Name, err)
+				}
+				fmt.Fprintf(&b, "        %s: %s\n", f.Name, pyTypeExpr(f.Type))
+			}
+			if len(n.Fields) == 0 {
+				b.WriteString("        pass\n")
+			}
+			b.WriteString("\n")
+		}
 		all = append(all, n.Name)
 	}
 	for _, n := range api.Types {
-		if n.Alias != nil {
+		if n.Alias != nil || n.Open {
 			continue
 		}
 		var req, opt []*Field

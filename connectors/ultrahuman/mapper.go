@@ -55,6 +55,7 @@ type day struct {
 	date   string    // YYYY-MM-DD, the user's local date
 	start  time.Time // local midnight of date, in UTC
 	end    time.Time // start + 24 h
+	noZone bool      // the offset of date is not known: start is midnight UTC
 	base   map[string]any
 }
 
@@ -97,10 +98,11 @@ func mapMetricsDay(fields map[string]any, userID string) (*model.MapResult, erro
 	if off, ok := dayOffset(date, objects); ok {
 		d.start = date.Add(-time.Duration(off) * time.Minute)
 		d.base["utc_offset_minutes"] = off
-		if z := offsetZone(off); z != "" {
+		if z := offsetZone(d.start, off); z != "" {
 			d.base["timezone"] = z
 		}
 	} else {
+		d.noZone = true
 		d.base["local_date_as_utc"] = true
 	}
 	d.end = d.start.Add(24 * time.Hour)
@@ -162,6 +164,10 @@ func mapMetricsDay(fields map[string]any, userID string) (*model.MapResult, erro
 
 	var avgSleepHRV seriesObject
 	_ = decodeObject(objects, typeAvgSleepHRV, &avgSleepHRV)
+	// The day takes its HRV from this one, not from the readings.
+	if v := avgSleepHRV.Value; v.Set && v.V > 0 {
+		res.QuantitySamples = append(res.QuantitySamples, d.daily(model.QTHRVRMSSD, "ms", v.V))
+	}
 	var so sleepObject
 	if decodeObject(objects, typeSleep, &so) {
 		d.sleep(res, so, rhr, avgSleepHRV.Value)
@@ -274,11 +280,15 @@ func (d day) series(t, qt, unit string, o seriesObject, conv func(v float64, uni
 
 // daily builds one figure of the day, covering the local day. It is hashed on
 // the date and Replaceable: a day pulled again while it is still running
-// replaces its figure.
+// replaces its figure. Without an offset it is DateOnly: the ETL moves it to
+// the date in the user's zone. With one it is SupersedeMoved: its external id
+// names one figure of one date, and a copy stored before the offset was known
+// has another start. The ETL lists the types sent as a date: dateOnlySources,
+// internal/etl.
 func (d day) daily(qt, unit string, v float64) model.QuantitySample {
 	s := d.sample(qt, unit, v, d.start, d.end, copyMap(d.base))
 	s.ExternalID = d.date + "_" + qt
-	s.Replaceable = true
+	s.Replaceable, s.DateOnly, s.SupersedeMoved = true, d.noZone, !d.noZone
 	s.ContentHash = model.ComputeContentHash(map[string]string{
 		"user_id":       d.userID,
 		"provider":      Slug,
@@ -491,12 +501,41 @@ func unixTime(v float64) (time.Time, bool) {
 	return time.Unix(int64(sec), int64(frac*1e9)).UTC(), true
 }
 
-// offsetZone returns the Etc/GMT zone of a whole hour offset, or "".
-func offsetZone(minutes int) string {
+// fractionalOffsetZones are IANA zones whose offset is not a whole number of
+// hours, in standard or in daylight saving time. A place that uses an offset
+// only part of the year comes after the one that uses it all year.
+var fractionalOffsetZones = []string{
+	"Pacific/Marquesas",   // -09:30
+	"America/St_Johns",    // -03:30, -02:30 in summer
+	"Asia/Tehran",         // +03:30
+	"Asia/Kabul",          // +04:30
+	"Asia/Kolkata",        // +05:30
+	"Asia/Kathmandu",      // +05:45
+	"Asia/Yangon",         // +06:30
+	"Australia/Eucla",     // +08:45
+	"Australia/Darwin",    // +09:30
+	"Australia/Adelaide",  // +09:30, +10:30 in summer
+	"Australia/Lord_Howe", // +10:30, +11:00 in summer
+	"Pacific/Chatham",     // +12:45, +13:45 in summer
+}
+
+// offsetZone names a zone whose offset at t is minutes: the Etc/GMT zone of a
+// whole hour, one of fractionalOffsetZones for another offset, or "" when none
+// has it.
+func offsetZone(t time.Time, minutes int) string {
 	if minutes == 0 {
 		return "Etc/UTC"
 	}
 	if minutes%60 != 0 {
+		for _, name := range fractionalOffsetZones {
+			loc, err := time.LoadLocation(name)
+			if err != nil {
+				continue
+			}
+			if _, secs := t.In(loc).Zone(); secs == minutes*60 {
+				return name
+			}
+		}
 		return ""
 	}
 	h := minutes / 60

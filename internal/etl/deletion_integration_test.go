@@ -155,7 +155,7 @@ func (e *env) summaryOf(tenant, user any, day time.Time) *summaryFigures {
 	e.t.Helper()
 	var f summaryFigures
 	err := e.read().QueryRow(context.Background(), `SELECT recovery_score, resting_hr, strain_score
-		FROM ohs_data.daily_summaries WHERE tenant_id = $1 AND user_id = $2 AND provider = 'prov' AND summary_date = $3`,
+		FROM ohs_data.daily_summaries WHERE tenant_id = $1 AND user_id = $2 AND provider = 'prov' AND summary_date = $3 ORDER BY derived NULLS FIRST`,
 		tenant, user, day).Scan(&f.recovery, &f.rhr, &f.strain)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

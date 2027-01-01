@@ -130,7 +130,7 @@ requests.
 | Exercise | workouts: activity type from the Polar sport, start (local time and `start_time_utc_offset`), duration, distance, calories, average and maximum heart rate; training load, running index and the Polar sport names in the metadata |
 | Sleep | sleep sessions (light, deep, REM, interruptions as awake time, sleep score) with phases from the hypnogram, and `heart_rate` samples from the sleep heart rate |
 | Nightly Recharge | quantity samples `hrv_rmssd` (ms) and `respiratory_rate`; ANS charge, average heart rate, beat-to-beat interval and the status codes in the metadata |
-| Daily activity | quantity samples per day: `step_count`, `active_energy_burned`, `distance_walking_running` (distance from steps); the daily summary is derived from them |
+| Daily activity | quantity samples per day: `step_count`, `active_energy_burned`, `distance_walking_running` (distance from steps) and `total_energy_burned` (`calories`); `active_duration` and `inactive_duration` in the metadata, in seconds; the daily summary is derived from them |
 | Continuous heart rate | `heart_rate` samples |
 | Physical info | `body_mass`, `height`, `resting_heart_rate`, `vo2_max`; maximum heart rate in the metadata |
 
@@ -145,12 +145,20 @@ Notes on the mapping:
   and, for a whole-hour offset, a fixed `Etc/GMT±N` zone as `timezone`. Continuous heart rate
   times carry no offset at all: the connector borrows the offset of a sleep or an exercise of the
   same pull (the same date, or up to 3 days away); without one the times are read as UTC and the
-  samples say so (`local_time_as_utc`).
+  samples say so (`local_time_as_utc`). A daily activity and a Nightly Recharge have a date and no
+  time zone: they span that date in the [user's time zone](../api.md#users), or in UTC when the
+  user has none. An activity whose start does carry a whole-hour offset spans the date at that
+  offset, and replaces the copy of the day stored without one.
 - **Hypnogram** (*to confirm*): read as a map of local `HH:MM` change points to stage codes
   (0 wake, 1 REM, 2 and 3 light, 4 deep, 5 unknown), each stage lasting until the next entry.
   Unknown stages are dropped.
 - **Sports** (*to confirm*): AccessLink does not publish the full list of sport names. Common ones
   are mapped; an unknown one becomes `other` with its Polar name in the metadata.
+- **Inactive time** is not stored as `sedentary_time`. [AccessLink](https://www.polar.com/accesslink-api/)
+  documents `inactive_duration` as "the duration of the inactivity" and does not say whether sleep or time
+  without the device is in it. Its example has 18 h 23 min of inactivity beside 3 h 11 min of activity,
+  which would leave little room for a night. The figure stays in the metadata of the day's samples, as
+  `inactive_duration_s`.
 
 ## Updates and deletions
 

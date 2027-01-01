@@ -114,6 +114,6 @@ func TestQuantitySample_SupersedeMoved(t *testing.T) {
 
 	e.crowd()
 	plan := e.explain("EXPLAIN "+quantitySupersedeFind, e.tenant, e.user,
-		[]string{"prov"}, []string{"c-1_strain"}, []string{"strain"}, []time.Time{t0})
+		[]string{"prov"}, []string{"c-1_strain"}, []string{"strain"}, []time.Time{t0}, []*string{nil})
 	assert.Contains(t, plan, "_external on", "uses the external id index: %s", plan)
 }

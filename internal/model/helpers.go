@@ -8,23 +8,20 @@ import (
 	"time"
 )
 
-// Canonical sleep-stage vocabulary for the sleep phase column. Exactly four
-// lowercase values are ever stored, so a phase carries one key regardless of the
-// provider naming it (Apple's asleep_core, oura's "light", withings numeric, etc.).
+// Canonical sleep-stage vocabulary for the sleep phase column. Five lowercase
+// values are ever stored, so a phase carries one key regardless of the
+// provider naming it (Apple's asleep_core, oura's "light", withings numeric,
+// etc.). "asleep" is sleep a source did not split into stages (Apple's
+// asleep_unspecified, a Fitbit classic night, a Health Connect session
+// without stages): it counts in the total time asleep and in no stage.
 const (
-	SleepStageDeep  = "deep"
-	SleepStageREM   = "rem"
-	SleepStageLight = "light"
-	SleepStageAwake = "awake"
+	SleepStageDeep   = "deep"
+	SleepStageREM    = "rem"
+	SleepStageLight  = "light"
+	SleepStageAsleep = "asleep"
+	SleepStageAwake  = "awake"
 )
 
-// sleepStageAliases maps provider phase variants to the canonical four-value set.
-// Apple Health uses asleep_deep/asleep_rem/asleep_core/asleep_unspecified and
-// in_bed; oura/whoop/withings emit their own words. asleep_core maps to "light"
-// (Apple "core" is the light/N1-N2 band). Anything in_bed or unclassified counts
-// as awake so it never inflates a sleep-stage total. Note: the apple_health
-// mapper deliberately does NOT route its in_bed marker through this helper; that
-// label stays verbatim because sleep session boundary logic keys on it.
 var sleepStageAliases = map[string]string{
 	"deep":               SleepStageDeep,
 	"asleep_deep":        SleepStageDeep,
@@ -35,8 +32,8 @@ var sleepStageAliases = map[string]string{
 	"light":              SleepStageLight,
 	"core":               SleepStageLight,
 	"asleep_core":        SleepStageLight,
-	"asleep_unspecified": SleepStageLight,
-	"asleep":             SleepStageLight,
+	"asleep_unspecified": SleepStageAsleep,
+	"asleep":             SleepStageAsleep,
 	"light_sleep":        SleepStageLight,
 	"awake":              SleepStageAwake,
 	"in_bed":             SleepStageAwake,
@@ -45,7 +42,7 @@ var sleepStageAliases = map[string]string{
 }
 
 // CanonicalSleepStage normalizes a provider-specific sleep phase label into one of
-// the canonical values {deep, rem, light, awake}. Matching is case-insensitive and
+// the canonical values {deep, rem, light, asleep, awake}. Matching is case-insensitive and
 // tolerates surrounding whitespace. Unknown labels fall back to "awake" (the safe
 // choice: an unrecognized band is never counted as scored sleep). Provider mapper
 // streams call this instead of hand-mapping stage strings.

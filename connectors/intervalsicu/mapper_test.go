@@ -159,6 +159,7 @@ func TestMapWellness(t *testing.T) {
 		assert.Equal(t, start.Add(24*time.Hour-time.Second), s.EndDate, qt)
 		assert.Equal(t, "2026-03-01_"+qt, s.ExternalID)
 		assert.True(t, s.Replaceable)
+		assert.True(t, s.DateOnly, "a date without a time zone")
 		assert.Equal(t, Slug, s.Provider)
 		assert.Equal(t, 27000.0, s.Metadata["sleep_secs"], "no canonical sleep duration: kept in metadata")
 		assert.Equal(t, 2400.0, s.Metadata["kcal_consumed"])
@@ -237,4 +238,19 @@ func TestUpstreamSlug(t *testing.T) {
 	} {
 		assert.Equal(t, want, upstreamSlug(in), in)
 	}
+}
+
+// Open water swimming has the name the other connectors give it. The name is not in the hash and the
+// workout is Replaceable, so an activity stored as swimming takes it when it is read again.
+func TestMapActivityOpenWater(t *testing.T) {
+	mapped := func(kind string) model.Workout {
+		res, err := mapLine(t, DataTypeActivity, `{"id":"i1","type":"`+kind+`","start_date":"2026-03-01T07:00:00Z","moving_time":1800}`)
+		require.NoError(t, err)
+		require.Len(t, res.Workouts, 1)
+		return res.Workouts[0]
+	}
+	open := mapped("OpenWaterSwim")
+	assert.Equal(t, "swimming_open_water", open.ActivityType)
+	assert.Equal(t, mapped("Swim").ContentHash, open.ContentHash)
+	assert.True(t, open.Replaceable)
 }

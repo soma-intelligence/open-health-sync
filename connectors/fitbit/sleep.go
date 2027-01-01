@@ -11,15 +11,15 @@ import (
 
 // sleepStages maps the API's stage types to the canonical stages. Classic
 // sleep (no stages, older devices or short naps) reports ASLEEP, RESTLESS
-// and AWAKE: ASLEEP counts as light sleep (the canonical vocabulary has no
-// "unspecified asleep" phase) and RESTLESS as awake, so neither inflates
-// deep or REM. The session keeps the original type (sleep_type CLASSIC).
+// and AWAKE: ASLEEP is sleep without a stage (the phase "asleep", which counts
+// in the total and in no stage) and RESTLESS is awake, so neither inflates
+// light, deep or REM. The session keeps the original type (sleep_type CLASSIC).
 var sleepStages = map[string]string{
 	"AWAKE":    model.SleepStageAwake,
 	"LIGHT":    model.SleepStageLight,
 	"DEEP":     model.SleepStageDeep,
 	"REM":      model.SleepStageREM,
-	"ASLEEP":   model.SleepStageLight,
+	"ASLEEP":   model.SleepStageAsleep,
 	"RESTLESS": model.SleepStageAwake,
 }
 

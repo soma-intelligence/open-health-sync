@@ -4,6 +4,7 @@ package consent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -304,6 +305,11 @@ func purge(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, user uuid
 	// the column; a sealed row holds the figure inside its sealed value, where
 	// an UPDATE of the (NULL) column changes nothing, so it is opened, the
 	// figure dropped, and the row sealed again (sealedFigures).
+	if cat == Heart {
+		if err := derivedDays(ctx, tx, keys, tenant, user, provider); err != nil {
+			return 0, fmt.Errorf("consent: purge %s of the derived days: %w", cat, err)
+		}
+	}
 	var tables []string
 	cols := map[string][]string{}
 	for _, f := range figures {
@@ -357,6 +363,76 @@ func sealedFigures(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, u
 		}
 		drop = append(drop, i)
 	}
+	return resealRows(ctx, tx, keys, tenant, user, provider, table, "", func(vals []any) (changed, gone bool, err error) {
+		for _, i := range drop {
+			if vals[i] != nil {
+				vals[i], changed = nil, true
+			}
+		}
+		return changed, false, nil
+	})
+}
+
+// derivedDays takes the heart figures out of the days the ETL derives from the samples
+// of provider (etl/dayfigures.go), with what their metadata says of the records behind
+// them, and deletes the days that have nothing else. A day is no record of the user, so
+// none is counted.
+func derivedDays(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, user uuid.UUID, provider string) error {
+	const table = "ohs_data.daily_summaries"
+	t := vault.Schema["daily_summaries"]
+	var others []string
+	for _, c := range t.Sealed {
+		if c.Name != "metadata" {
+			others = append(others, c.Name)
+		}
+	}
+	const mine = ` WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND derived AND sealed IS NULL`
+	for _, q := range []string{
+		`UPDATE ` + table + ` SET resting_hr = NULL, hrv_avg_ms = NULL, metadata = metadata - 'figures'` + mine + ` AND metadata ? 'figures'`,
+		`DELETE FROM ` + table + mine + ` AND num_nonnulls(` + strings.Join(others, ", ") + `) = 0`,
+	} {
+		if _, err := tx.Exec(ctx, q, tenant, user, provider); err != nil {
+			return err
+		}
+	}
+	return resealRows(ctx, tx, keys, tenant, user, provider, table, " AND derived", func(vals []any) (changed, gone bool, err error) {
+		gone = true
+		for i, c := range t.Sealed {
+			switch c.Name {
+			case "resting_hr", "hrv_avg_ms":
+				changed = changed || vals[i] != nil
+				vals[i] = nil
+			case "metadata":
+				raw, _ := vals[i].(json.RawMessage)
+				var md map[string]json.RawMessage
+				if len(raw) > 0 {
+					if err := json.Unmarshal(raw, &md); err != nil {
+						return false, false, errors.New("metadata of a derived day is not an object")
+					}
+				}
+				if _, ok := md["figures"]; !ok {
+					continue
+				}
+				delete(md, "figures")
+				again, err := json.Marshal(md)
+				if err != nil {
+					return false, false, err
+				}
+				vals[i], changed = json.RawMessage(again), true
+			default:
+				gone = gone && vals[i] == nil
+			}
+		}
+		return changed, gone, nil
+	})
+}
+
+// resealRows opens each sealed row of table that came from provider, of those cond (a
+// further condition) picks, and passes its values to edit: it seals again the rows edit
+// changed and deletes those it says are gone.
+func resealRows(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, user uuid.UUID, provider, table, cond string,
+	edit func(vals []any) (changed, gone bool, err error)) error {
+	t := vault.Schema[strings.TrimPrefix(table, "ohs_data.")]
 	identity := make([]string, len(t.Identity))
 	for i, c := range t.Identity {
 		identity[i] = `"` + c + `"`
@@ -364,7 +440,7 @@ func sealedFigures(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, u
 	after := int64(0)
 	for {
 		rows, err := tx.Query(ctx, `SELECT id, sealed, `+strings.Join(identity, ", ")+` FROM `+table+`
-			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND sealed IS NOT NULL AND id > $4
+			WHERE tenant_id = $1 AND user_id = $2 AND provider = $3 AND sealed IS NOT NULL AND id > $4`+cond+`
 			ORDER BY id LIMIT $5`, tenant, user, provider, after, figureBatch)
 		if err != nil {
 			return err
@@ -385,7 +461,7 @@ func sealedFigures(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, u
 		if err != nil {
 			return err
 		}
-		var ids []int64
+		var ids, drop []int64
 		var sealed, macs [][]byte
 		for _, s := range batch {
 			id, err := vault.RowIdentity(t, func(c string) any { return s.ident[slices.Index(t.Identity, c)] })
@@ -399,11 +475,13 @@ func sealedFigures(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, u
 			if err != nil {
 				return err
 			}
-			changed := false
-			for _, i := range drop {
-				if vals[i] != nil {
-					vals[i], changed = nil, true
-				}
+			changed, gone, err := edit(vals)
+			if err != nil {
+				return err
+			}
+			if gone {
+				drop = append(drop, s.id)
+				continue
 			}
 			if !changed {
 				continue
@@ -419,6 +497,11 @@ func sealedFigures(ctx context.Context, tx pgx.Tx, keys *vault.Reader, tenant, u
 			ids, sealed = append(ids, s.id), append(sealed, again)
 			if t.MAC {
 				macs = append(macs, uv.ContentMAC(t, vals))
+			}
+		}
+		if len(drop) > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1 AND user_id = $2 AND id = ANY($3)`, tenant, user, drop); err != nil {
+				return err
 			}
 		}
 		if len(ids) > 0 {

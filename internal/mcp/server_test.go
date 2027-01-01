@@ -109,6 +109,10 @@ func TestToolsList(t *testing.T) {
 				assert.Contains(t, tl.Description, "get_daily")
 				assert.Contains(t, tl.Description, "narrow")
 			}
+			if tl.Name == "get_sample_stats" {
+				assert.Contains(t, tl.Description, "get_daily")
+				assert.Contains(t, tl.Description, "when tz changes the day boundaries")
+			}
 		}
 		assert.Contains(t, cs.InitializeResult().Instructions, "get_daily")
 		slices.Sort(names)

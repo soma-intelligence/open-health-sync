@@ -151,3 +151,15 @@ func TestMapWorkout_UnknownTypeAndBounds(t *testing.T) {
 	assert.Equal(t, "cycling", w.ActivityType)
 	assert.Equal(t, true, w.Metadata["indoor"])
 }
+
+// Open water swimming has the name the other connectors give it. The name is not in the hash and the
+// workout is Replaceable, so a workout stored as swimming takes it when it is read again.
+func TestMapWorkout_OpenWater(t *testing.T) {
+	mapped := func(id int) model.Workout {
+		return mapLine(t, DataTypeWorkout, wahoofake.Edit(wahoofake.File("workout.json"), map[string]any{"workout_type_id": id})).Workouts[0]
+	}
+	open := mapped(26)
+	assert.Equal(t, "swimming_open_water", open.ActivityType)
+	assert.Equal(t, mapped(25).ContentHash, open.ContentHash)
+	assert.True(t, open.Replaceable)
+}

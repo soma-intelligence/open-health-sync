@@ -468,3 +468,12 @@ func TestToStorageUnit_AppleHealthBiomarkers(t *testing.T) {
 	assert.InDelta(t, 60.0, v, 1e-9)
 	assert.Equal(t, "bpm", u)
 }
+
+func TestActivityTimesConvertToMinutes(t *testing.T) {
+	mr := MapResult{QuantitySamples: []QuantitySample{
+		{QuantityType: QTLightActivityTime, Value: 5400, Unit: "s"}, {QuantityType: QTSedentaryTime, Value: 30600, Unit: "s"}}}
+	require.Empty(t, CanonicalizeUnits(&mr))
+	assert.InDelta(t, 90, mr.QuantitySamples[0].Value, 1e-9)
+	assert.InDelta(t, 510, mr.QuantitySamples[1].Value, 1e-9)
+	assert.Equal(t, "min", mr.QuantitySamples[1].Unit)
+}

@@ -135,6 +135,7 @@ third-party integrations, not by Ultrahuman)**.
 | `steps` `values` | `step_count_intraday` samples | count | per-reading counts, zeros skipped; whether they are increments per interval is **(to confirm)** |
 | `steps` `total` | `step_count`, one per local day | count | replaced while the day is still running |
 | `sleep_rhr` `value`, else `night_rhr` `avg` | `resting_heart_rate`, one per local day | bpm | |
+| `avg_sleep_hrv` `value` | `hrv_rmssd`, one per local day | ms | also the HRV of the sleep session; it fills `hrv_avg_ms` of `/daily`, not the `hrv` readings |
 | `temperature_deviation` `value` | `body_temperature_deviation`, one per local day | celsius | deviation from the user's baseline |
 | `vo2_max` `value` | `vo2_max`, one per local day | mL/kg/min | |
 | `recovery_index` `value` | `ultrahuman_recovery_index`, one per local day | score | Ultrahuman's own recovery figure, 0 to 100 |
@@ -159,10 +160,13 @@ scores, toss-and-turn count and sleep cycles. A re-map after a canonical name is
 up from the stored lines.
 
 **Time zones.** The user's UTC offset for each date is derived from `day_start_timestamp` (local
-midnight of that date). Every record carries `utc_offset_minutes`, plus `timezone` as an
-`Etc/GMT` zone when the offset is a whole hour. A day without `day_start_timestamp` is read as a
-UTC day and flagged `local_date_as_utc`. Timestamps are Unix seconds (a value too large for
-seconds is read as milliseconds).
+midnight of that date). Every record carries `utc_offset_minutes`, plus `timezone`: an
+`Etc/GMT` zone when the offset is a whole hour, else a zone of a place that uses the offset
+(`Asia/Kolkata` for +05:30). A day without `day_start_timestamp` is
+flagged `local_date_as_utc`: its daily figures span the date in the
+[user's time zone](../api.md#users), or in UTC when the user has none. When the same day
+comes again with its offset, its figures replace those. Timestamps are Unix seconds (a value too
+large for seconds is read as milliseconds).
 
 Series samples are hashed on their time, daily figures on their date and the night on its date,
 all replaceable: pulling a day again replaces its figures instead of duplicating them.

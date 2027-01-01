@@ -193,6 +193,72 @@ func TestMapExercise(t *testing.T) {
 	yoga := lines(t)["ex-1"]
 	yoga["exerciseType"] = "yoga"
 	require.Equal(t, "yoga", mapOne(t, yoga).Workouts[0].ActivityType)
+
+	// One sport has one name.
+	for kind, want := range map[string]string{
+		"rowing_machine": "rowing", "stair_climbing_machine": "stair_climbing", "exercise_class": "mixed_cardio",
+	} {
+		yoga["exerciseType"] = kind
+		require.Equal(t, want, mapOne(t, yoga).Workouts[0].ActivityType, kind)
+	}
+}
+
+// A sleep and a workout name the application that wrote them.
+func TestMapSleepAndExerciseSource(t *testing.T) {
+	sleep, ride := lines(t)["sl-1"], lines(t)["ex-1"]
+	for _, rec := range []map[string]any{sleep, ride} {
+		rec["metadata"].(map[string]any)["dataOrigin"] = "com.sec.android.app.shealth"
+	}
+	s, w := mapOne(t, sleep).SleepSessions[0], mapOne(t, ride).Workouts[0]
+	require.Equal(t, "samsung_health", s.SourceSlug)
+	require.Equal(t, "samsung_health", w.SourceSlug)
+	for _, md := range []map[string]any{s.Metadata, w.Metadata} {
+		require.Equal(t, "com.sec.android.app.shealth", md["sourceBundleId"])
+		require.Equal(t, "com.sec.android.app.shealth", md["sourceName"])
+	}
+
+	delete(sleep["metadata"].(map[string]any), "dataOrigin")
+	s = mapOne(t, sleep).SleepSessions[0]
+	require.Equal(t, "health_connect", s.SourceSlug)
+	require.NotContains(t, s.Metadata, "sourceBundleId")
+}
+
+// A session without stages is still a sleep: Health Connect says so by its type.
+func TestMapSleepWithoutStages(t *testing.T) {
+	rec := lines(t)["sl-1"]
+	delete(rec, "stages")
+	res := mapOne(t, rec)
+	s := res.SleepSessions[0]
+	want := int(s.BedtimeEnd.Sub(s.BedtimeStart) / time.Second)
+	require.Equal(t, want, *s.TotalSleepSeconds)
+	require.Nil(t, s.LightSleepSeconds)
+	require.Nil(t, s.DeepSleepSeconds)
+	require.Nil(t, s.REMSleepSeconds)
+	require.Nil(t, s.AwakeSeconds)
+	require.Len(t, res.SleepPhases, 1)
+	require.Equal(t, model.SleepStageAsleep, res.SleepPhases[0].Phase)
+}
+
+// A stage that only says "asleep" counts in the total and in no stage; a night all out of bed has no total.
+func TestMapSleepUnstagedAndOutOfBed(t *testing.T) {
+	stage := func(from, to, kind string) map[string]any {
+		return map[string]any{"startTime": from, "endTime": to, "stage": kind}
+	}
+	rec := lines(t)["sl-1"]
+	rec["stages"] = []any{
+		stage("2026-03-01T22:30:00Z", "2026-03-02T01:30:00Z", "sleeping"),
+		stage("2026-03-02T01:30:00Z", "2026-03-02T02:00:00Z", "awake"),
+	}
+	s := mapOne(t, rec).SleepSessions[0]
+	require.Equal(t, 3*3600, *s.TotalSleepSeconds)
+	require.Equal(t, 0, *s.LightSleepSeconds)
+	require.Equal(t, 0, *s.DeepSleepSeconds)
+	require.Equal(t, 1800, *s.AwakeSeconds)
+
+	rec["stages"] = []any{stage("2026-03-01T22:30:00Z", "2026-03-02T06:30:00Z", "out_of_bed")}
+	res := mapOne(t, rec)
+	require.Nil(t, res.SleepSessions[0].TotalSleepSeconds)
+	require.Empty(t, res.SleepPhases)
 }
 
 // Menstrual flow and intermenstrual bleeding land in the canonical category

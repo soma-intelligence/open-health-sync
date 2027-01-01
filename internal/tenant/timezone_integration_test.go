@@ -44,6 +44,17 @@ func TestUserTimezone(t *testing.T) {
 
 	set, err := s.SetUserTimezone(ctx, ten.ID, bare.ID, "Asia/Tokyo")
 	require.NoError(t, err)
+	// A first zone asks for a pass over the stored records, another one does not.
+	restates := func() (n int) {
+		require.NoError(t, s.Pool().QueryRow(ctx, `SELECT count(*) FROM ohs_sync.restates WHERE requested_at IS NOT NULL`).Scan(&n))
+		return n
+	}
+	require.Equal(t, 1, restates())
+	_, err = s.SetUserTimezone(ctx, ten.ID, u.ID, "Europe/Rome")
+	require.NoError(t, err)
+	require.Equal(t, 1, restates())
+	_, err = s.SetUserTimezone(ctx, ten.ID, u.ID, "Europe/Paris")
+	require.NoError(t, err)
 	require.Equal(t, "Asia/Tokyo", set.Timezone)
 	require.Equal(t, tenant.TimezoneExplicit, set.TimezoneSource)
 	got, err := s.GetUser(ctx, ten.ID, bare.ID)

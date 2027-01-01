@@ -110,8 +110,9 @@ pNN50 per heartbeat series; nil when too few intervals were accepted). Times are
 `date` fields stay `YYYY-MM-DD` strings because they are the user's local day. `metadata` and
 `nutrients` are `[String: JSONValue]`.
 
-Statistics are not paged: count, sum, mean, min and max per hour or per local day, one row per
-interval from the best ranked source (`view: .all` gives one series per source instead).
+Statistics are not paged: count, sum, mean, min and max per hour or per local day.
+Omit `timeZone` to use the user's zone, then UTC. Merged additive days use daily totals or
+merged samples. Other intervals use the best ranked source. `view: .all` gives one series per source.
 
 ```swift
 let stats = try await ohs.sampleStats(

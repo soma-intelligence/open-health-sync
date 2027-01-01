@@ -127,6 +127,10 @@ func New(pool *pgxpool.Pool, p KeyProvider, o Options) *Vault {
 // Metrics returns what the Vault counts into, for /metrics.
 func (v *Vault) Metrics() *Metrics { return v.metrics }
 
+// CacheTTL is how long a key can be served from the cache after it changed, when
+// the notice of the change is lost.
+func (v *Vault) CacheTTL() time.Duration { return v.ttl }
+
 // setClock replaces the clock of both caches (tests).
 func (v *Vault) setClock(now func() time.Time) {
 	v.users.now = now

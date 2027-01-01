@@ -104,7 +104,7 @@ duckdb -c "SELECT start_date::date AS day, sum(value) AS steps
 ## What to know about the data
 
 - **Per-minute activity.** Steps, distance, floors and active energy come per minute under the
-  `*_intraday` names; Google's daily roll-ups are not pulled.
+  `*_intraday` names; Google's daily roll-ups are not pulled. `daily` has their sum per local day.
 - **HRV is RMSSD**, stored as `hrv_rmssd`.
 - **Relayed data.** If you linked Apple Health or Health Connect in the Google Health app, their
   points come back through this API too. They keep provider `fitbit` but get source `apple_health`

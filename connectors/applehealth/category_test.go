@@ -30,26 +30,29 @@ func TestCategoryMenstrualFlow(t *testing.T) {
 	assert.NotEmpty(t, s.ContentHash)
 }
 
+// HealthKit's HKCategoryValueAppleStandHour is stood = 0 and idle = 1.
 func TestCategoryAppleStandHour(t *testing.T) {
 	m := New()
-	record := map[string]any{
-		"startDate":    "2025-03-01T14:00:00Z",
-		"endDate":      "2025-03-01T15:00:00Z",
-		"categoryType": "HKCategoryTypeIdentifierAppleStandHour",
-		"value":        float64(1),
-		"sourceName":   "Apple Watch",
-		"metadata":     map[string]any{},
+	for value, label := range map[float64]string{0: "stood", 1: "idle"} {
+		record := map[string]any{
+			"startDate":    "2025-03-01T14:00:00Z",
+			"endDate":      "2025-03-01T15:00:00Z",
+			"categoryType": "HKCategoryTypeIdentifierAppleStandHour",
+			"value":        value,
+			"sourceName":   "Apple Watch",
+			"metadata":     map[string]any{},
+		}
+
+		result, err := m.mapRecord(record, "user-123")
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.Len(t, result.CategorySamples, 1)
+
+		s := result.CategorySamples[0]
+		assert.Equal(t, "apple_stand_hour", s.CategoryType)
+		assert.Equal(t, int(value), s.ValueInt)
+		assert.Equal(t, label, s.ValueLabel)
 	}
-
-	result, err := m.mapRecord(record, "user-123")
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Len(t, result.CategorySamples, 1)
-
-	s := result.CategorySamples[0]
-	assert.Equal(t, "apple_stand_hour", s.CategoryType)
-	assert.Equal(t, 1, s.ValueInt)
-	assert.Equal(t, "stood", s.ValueLabel)
 }
 
 func TestCategoryHighHeartRateEvent(t *testing.T) {

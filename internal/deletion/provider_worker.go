@@ -33,7 +33,8 @@ import (
 //     voltages not yet moved into a series blob) and are deleted with the
 //     parent's rows;
 //   - a kept table, listed in keptTables: its rows are the user's own, not
-//     any provider's (time tags, the order of sources, share links and
+//     any provider's (time tags, the order of sources, how far the
+//     background pass over them got, share links and
 //     their access history), and stay; a share link that holds records of
 //     the provider is revoked instead (its file removed);
 //   - anything else is an error, so a new table cannot be left out silently.
@@ -63,6 +64,7 @@ var keptTables = map[string]bool{
 	"ohs_data.app_records":            true,
 	"ohs_data.app_record_collections": true,
 	"ohs_sync.source_priorities":      true,
+	"ohs_sync.restates":               true,
 	"ohs_sync.shares":                 true,
 	"ohs_sync.share_accesses":         true,
 }

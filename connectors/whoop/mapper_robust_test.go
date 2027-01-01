@@ -74,9 +74,11 @@ func TestMap_NullsAndMissingScores(t *testing.T) {
 	}
 	res := mustMap(t, DataTypeCycle, `{"id":1,`+span+`,"score_state":"SCORED","score":{"strain":null,"kilojoule":null,"average_heart_rate":null,"max_heart_rate":null}}`)
 	assert.True(t, res.IsEmpty())
-	res = mustMap(t, DataTypeRecovery, `{"cycle_id":1,"sleep_id":"s","created_at":"2026-03-01T07:00:00.000Z","score_state":"SCORED","score":{"recovery_score":null,"hrv_rmssd_milli":42}}`)
+	res = mustMap(t, DataTypeRecovery, `{"cycle_id":1,"sleep_id":"s","created_at":"2026-03-01T07:00:00.000Z","score_state":"SCORED","score":{"recovery_score":null,"hrv_rmssd_milli":61.5}}`)
 	require.Len(t, res.QuantitySamples, 1)
-	assert.Empty(t, res.DailySummaries)
+	require.Len(t, res.DailySummaries, 1, "the HRV alone fills the day")
+	assert.Equal(t, 61.5, *res.DailySummaries[0].HRVAvgMs)
+	assert.Nil(t, res.DailySummaries[0].RecoveryScore)
 
 	sl := mustMap(t, DataTypeSleep, `{"id":"s",`+span+`,"nap":false,"score_state":"SCORED","score":{"stage_summary":null,"sleep_needed":null,"respiratory_rate":null}}`)
 	require.Len(t, sl.SleepSessions, 1)
