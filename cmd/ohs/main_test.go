@@ -127,6 +127,7 @@ func TestAdminUsage(t *testing.T) {
 		{"admin", "key", "create", "--tenant", "x", "--key", "y"}, {"admin", "key", "list", "--tenant", "x", "--name", "n"},
 		{"admin", "rekey", "extra"}, {"admin", "rekey", "--batch", "0"}, {"admin", "rekey", "--tenant", "x"},
 		{"admin", "restate"}, {"admin", "restate", "--all", "extra"}, {"admin", "restate", "--all=false"},
+		{"admin", "repair-nights", "extra"}, {"admin", "repair-nights", "--limit", "-1"}, {"admin", "repair-nights", "--user", "x"},
 		{"admin", "key", "list", "--tenant", "x", "--expires-at", "2099-01-01"},
 		{"admin", "key", "revoke", "--tenant", "x", "--key", "y", "--expires-at", "2099-01-01"},
 		{"admin", "key", "create", "--expires-at", "2099-01-01"},

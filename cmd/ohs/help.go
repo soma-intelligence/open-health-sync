@@ -161,11 +161,21 @@ paste into .env.
                                  to the stored records of every user again, at
                                  the end of a rolling upgrade
                                  (docs/self-hosting.md)
+  repair-nights [--apply] [--tenant <id>] [--user <id>] [--limit <nights>]
+                [--figures]      separate the Apple Health nights that 0.6.0 and
+                                 earlier stored twice, one source on the other,
+                                 from the raw files (docs/self-hosting.md);
+                                 without --apply it shows what it would change
+                                 and writes nothing; a night whose raw files
+                                 are gone stays as it is and is listed;
+                                 --figures prints the time asleep before and
+                                 after, which is health data
 
 A new key (ohs_sk_...) is printed once: store it, it cannot be shown again.
 To rotate: key create, deploy the new key, key revoke the old one.
 Needs OHS_DATABASE_URL; rekey also needs OHS_ENCRYPTION_KEY and
-OHS_PREVIOUS_ENCRYPTION_KEYS.
+OHS_PREVIOUS_ENCRYPTION_KEYS, and repair-nights the settings of the server
+(raw store and keys): run it where the server runs.
 `,
 	"vault": `usage: ohs vault <command>
 

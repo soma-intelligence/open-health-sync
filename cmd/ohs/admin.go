@@ -32,7 +32,8 @@ const adminUsage = "usage: ohs admin tenant create --name <name> [--admin] | ten
 	"tenant admin --tenant <id> [--off] | " +
 	"tenant delete --tenant <id> [--confirm <name>] [--erase-users] [--dry-run] | " +
 	"key create --tenant <id> [--expires-at <time>] [--scopes <a,b>] | key list --tenant <id> | key revoke --tenant <id> --key <key or prefix> | " +
-	"personal setup [--person <name>] [--url <url>] | rekey [--batch <rows>] | restate --all"
+	"personal setup [--person <name>] [--url <url>] | rekey [--batch <rows>] | restate --all | " +
+	"repair-nights [--apply] [--tenant <id>] [--user <id>] [--limit <nights>] [--figures]"
 
 // personalTenant is the tenant `ohs admin personal setup` keeps a person's
 // own data in.
@@ -48,6 +49,9 @@ func runAdmin(rest []string, out io.Writer) error {
 	}
 	if len(rest) > 0 && rest[0] == "restate" {
 		return runRestate(rest[1:], out)
+	}
+	if len(rest) > 0 && rest[0] == "repair-nights" {
+		return runRepairNights(rest[1:], out)
 	}
 	if len(rest) < 2 {
 		return usageErr(adminUsage)

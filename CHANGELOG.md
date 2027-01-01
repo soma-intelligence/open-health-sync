@@ -26,6 +26,10 @@ release may change the API, the configuration or the database schema.
   ([observability.md](docs/observability.md#read-them-from-another-process)). Migration `0066` adds
   `ohs_core.hosted_counters`, `hosted_events`, `hosted_live_syncs`, `hosted_live_sync_search`, `hosted_runs` and
   `hosted_gaps`, the column `imported` of `ohs_sync.raw_objects`, and that schema.
+- `ohs admin repair-nights` corrects the Apple Health nights that 0.6.0 and earlier stored twice, the stages of two
+  applications in one session. It reads the raw files again and gives each stage its source. Without `--apply` it
+  shows what it would change; a night whose raw files are gone stays as it is and is listed
+  ([self-hosting.md](docs/self-hosting.md#nights-that-two-applications-recorded)). Nothing runs it by itself.
 - The upload routes take an optional header `X-OHS-Import: true`, which says that an operator imports data and not
   the project's app. `ohs import` sends it. It is stored with the part, which is processed as before, and only keeps
   the part from counting as a live sync.
@@ -64,8 +68,9 @@ release may change the API, the configuration or the database schema.
 - Withings activity totals keep their provider date across skipped midnights. The background
   pass repairs previously stored activity spans and derives the affected days again.
 - The Python server SDK types an object that can hold other keys as `Dict[str, Any]`: `DailyMetadata`, and also
-  `FHIRLabUpload`, `FHIRClinicalResource` and `FHIRClinicalResourceMeta`, which were `TypedDict` classes. A class
-  made from one of them, or a call such as `FHIRLabUpload(...)`, still runs; a type checker no longer names the keys.
+  `FHIRLabUpload`, `FHIRClinicalResource` and `FHIRClinicalResourceMeta`, which were `TypedDict` classes. They still
+  are at run time, so a class made from one of them, or a call such as `FHIRLabUpload(...)`, runs as before; a type
+  checker no longer names the keys.
 
 ### Fixed
 
@@ -109,7 +114,8 @@ release may change the API, the configuration or the database schema.
 - Sleep recorded without stages is no longer called light sleep. It has a phase of its own, `asleep`, which
   counts in `total_sleep_seconds` alone, so `light_sleep_seconds` falls for these sources, and
   `/sleep/{session_id}/phases` can answer `asleep`. A Health Connect sleep without stages now has a total; sent
-  again without its stages, a night keeps the ones it had as long as they fit its times. Stored nights of Apple Health and Health Connect are
+  again without its stages, a night keeps the ones it had as long as they fit its times, and of two copies in one
+  upload the last one counts. Stored nights of Apple Health and Health Connect are
   read the same way when their source has neither deep nor REM sleep in the 28 days around, and so are the phases
   of stored Fitbit nights without stages.
 - Sleep stages keep the application that wrote them. Two applications that score one night in Apple Health
@@ -119,7 +125,8 @@ release may change the API, the configuration or the database schema.
   gave 0 hours, and a session that is left out no longer hides a third one. That holds for stored nights too; under
   the vault, once a file of the night is read again, since migration `0068` adds the column `has_sleep` that says it
   for a sealed row. An export of the Health app and the iOS SDK store a night of the watch once. A Health Connect sleep or
-  workout names its application, so the merged view can tell two of them apart. The application is kept for new records only.
+  workout names its application, so the merged view can tell two of them apart. The application is kept for new records;
+  `ohs admin repair-nights` gives it to the stored Apple Health nights that count two applications.
 - A workout that the merged view leaves out no longer hides a third one, whose time the better ranked workout does
   not cover.
 - A stored order of sources that names `health_connect` for `sleep` or `workouts` no longer matches the new Health Connect

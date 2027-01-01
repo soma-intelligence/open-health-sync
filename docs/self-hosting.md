@@ -500,6 +500,35 @@ SELECT tenant_id, user_id, set_aside FROM ohs_sync.restates WHERE set_aside <> '
 With the Helm chart, see [Upgrading](helm.md#upgrading) there: a Job applies the migrations
 before the new pods start.
 
+### Nights that two applications recorded
+
+Up to 0.6.0, when two applications recorded one Apple Health night (a watch and a sleep application),
+their stages went to one session, which counted both: 16 hours of sleep for a night of 8. New nights are
+right. The pass above cannot correct the stored ones, and reading the raw files again does not either,
+because the stored stages do not say which application they came from. The raw files do. This command finds
+these nights and writes them again from the files. It runs only when you ask for it:
+
+```sh
+DC="docker compose --env-file .env -f deploy/docker-compose.yml"
+$DC exec ohs /ohs admin repair-nights                # shows what it would change, writes nothing
+scripts/backup.sh                                    # then back up
+$DC exec ohs /ohs admin repair-nights --apply
+```
+
+Every night is a transaction of its own, so you can stop it (Ctrl-C) and run it again for the rest, or take
+`--limit 100` nights at a time, or one `--user <id>`. A second run finds nothing more to do. A night is written
+again only when every stage it holds is found in the raw files; else it stays as it is and the command lists it. Raw
+files are only read. A stage deleted since stays deleted. `--figures` also prints the time asleep before and
+after: that is health data, so mind where the output goes. The repaired sessions have new ids, and no webhook is
+sent. To go back, restore the backup.
+
+### Records that were extended
+
+Up to 0.6.0 a quantity record that its source sent again with a later end, such as a walk Health Connect extends,
+took the new value and kept the first end. Both are in the raw files:
+[read them again](#operating-notes) with `AND o.provider = 'health_connect'` in the condition. Records are
+de-duplicated and a deleted record stays deleted, so doing it twice changes nothing more.
+
 ### Remove the clear values from disk
 
 Postgres does not erase a value it replaces: sealing writes a new version of every row and leaves
