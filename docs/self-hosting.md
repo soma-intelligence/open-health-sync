@@ -526,7 +526,7 @@ sent. To go back, restore the backup.
 
 Up to 0.6.0 a quantity record that its source sent again with a later end, such as a walk Health Connect extends,
 took the new value and kept the first end. Both are in the raw files:
-[read them again](#operating-notes) with `AND o.provider = 'health_connect'` in the condition. Records are
+[read them again](self-hosting.md#operating-notes) with `AND o.provider = 'health_connect'` in the condition. Records are
 de-duplicated and a deleted record stays deleted, so doing it twice changes nothing more.
 
 ### Remove the clear values from disk
