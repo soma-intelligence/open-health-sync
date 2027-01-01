@@ -5,6 +5,7 @@ package etl
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/soma-intelligence/open-health-sync/internal/model"
@@ -94,11 +95,11 @@ func onlyAsleep(s model.SleepSession, own []model.SleepPhase) bool {
 	return len(own) > 0 && !figuresOf(s).staged()
 }
 
-// settleCopies settles the nights an upload holds both with stages and
-// without. The copies of a night have one hash, and so do their phases, which
-// would be mixed: only the last copy is kept, as the later line replaces the
-// earlier one, with the phases that go with it (those of the copy with stages
-// when it takes them, see takesStages). It marks the other phases attached and
+// settleCopies settles the nights an upload holds more than once, when one of
+// the copies at least is without stages. The copies of a night have one hash,
+// and so do their phases, which would be mixed: only the last copy is kept, as
+// the later line replaces the earlier one, with the phases that go with it
+// (those of the copy with stages when it takes them, see takesStages). It marks the other phases attached and
 // returns the sessions left to write. byParent lists the phases by hash.
 func settleCopies(sessions []model.SleepSession, phases []model.SleepPhase, byParent map[string][]int, attached []bool) []model.SleepSession {
 	copies := make(map[string][]int, len(sessions))
@@ -126,7 +127,7 @@ func settleCopies(sessions []model.SleepSession, phases []model.SleepPhase, byPa
 				}
 			}
 		}
-		if staged < 0 || len(bare) == 0 {
+		if len(bare) == 0 {
 			continue
 		}
 		var stages []model.SleepPhase
@@ -137,7 +138,16 @@ func settleCopies(sessions []model.SleepSession, phases []model.SleepPhase, byPa
 		}
 		last := at[len(at)-1]
 		s, withStages := sessions[last], last == staged
-		if !withStages && takesStages(nightCopyOf(s, nil), nightCopyOf(sessions[staged], stages)) {
+		switch {
+		case staged < 0:
+			// No copy has a stage. The last one is "asleep" from its start to
+			// its end, or in pieces, the phases that cover no copy; with no
+			// phase at all it replaces none.
+			covers := func(j int) bool { return coversAsleep(s, phases[j]) }
+			if withStages = !slices.ContainsFunc(byParent[hash], covers); withStages && len(stages) == 0 {
+				continue
+			}
+		case !withStages && takesStages(nightCopyOf(s, nil), nightCopyOf(sessions[staged], stages)):
 			figuresOf(sessions[staged]).setOn(&s)
 			withStages = true
 		}

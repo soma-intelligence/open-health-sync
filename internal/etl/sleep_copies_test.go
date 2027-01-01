@@ -64,11 +64,15 @@ func TestSettleCopies(t *testing.T) {
 		attached []bool
 		deep     bool
 	}{
-		"stages last":        {[]model.SleepSession{session(3, nil), staged}, []model.SleepPhase{phase("asleep", 3), stage}, []int{8}, []bool{true, false}, true},
-		"stages first, fit":  {[]model.SleepSession{staged, session(7, nil)}, []model.SleepPhase{stage, phase("asleep", 7)}, []int{7}, []bool{false, true}, true},
-		"stages do not fit":  {[]model.SleepSession{staged, session(3, nil)}, []model.SleepPhase{stage, phase("asleep", 3)}, []int{3}, []bool{true, false}, false},
-		"no copy has stages": {[]model.SleepSession{session(8, nil), session(3, nil)}, []model.SleepPhase{phase("asleep", 8), phase("asleep", 3)}, []int{8, 3}, []bool{false, false}, false},
-		"one copy":           {[]model.SleepSession{staged}, []model.SleepPhase{stage}, []int{8}, []bool{false}, true},
+		"stages last":             {[]model.SleepSession{session(3, nil), staged}, []model.SleepPhase{phase("asleep", 3), stage}, []int{8}, []bool{true, false}, true},
+		"stages first, fit":       {[]model.SleepSession{staged, session(7, nil)}, []model.SleepPhase{stage, phase("asleep", 7)}, []int{7}, []bool{false, true}, true},
+		"stages do not fit":       {[]model.SleepSession{staged, session(3, nil)}, []model.SleepPhase{stage, phase("asleep", 3)}, []int{3}, []bool{true, false}, false},
+		"no stages, longer last":  {[]model.SleepSession{session(3, nil), session(8, nil)}, []model.SleepPhase{phase("asleep", 3), phase("asleep", 8)}, []int{8}, []bool{true, false}, false},
+		"no stages, shorter last": {[]model.SleepSession{session(8, nil), session(3, nil)}, []model.SleepPhase{phase("asleep", 8), phase("asleep", 3)}, []int{3}, []bool{true, false}, false},
+		"asleep in pieces last":   {[]model.SleepSession{session(3, nil), session(8, nil)}, []model.SleepPhase{phase("asleep", 3), phase("asleep", 1), phase("asleep", 2)}, []int{8}, []bool{true, false, false}, false},
+		"the last has no phase":   {[]model.SleepSession{session(8, nil), session(3, nil)}, []model.SleepPhase{phase("asleep", 8)}, []int{8, 3}, []bool{false}, false},
+		"no copy has a phase":     {[]model.SleepSession{session(8, nil), session(3, nil)}, nil, []int{8, 3}, []bool{}, false},
+		"one copy":                {[]model.SleepSession{staged}, []model.SleepPhase{stage}, []int{8}, []bool{false}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			byParent := map[string][]int{}

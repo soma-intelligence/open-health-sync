@@ -150,6 +150,9 @@ func TestBothCopiesOfANightInOneUpload(t *testing.T) {
 		"stages last, did not fit":   {[]string{short, staged}, 8, true},
 		"stages between two copies":  {[]string{short, staged, fits}, 7, true},
 		"a copy that fits, then not": {[]string{staged, fits, short}, 3, false},
+		"no stages, longer last":     {[]string{short, fits}, 7, false},
+		"no stages, shorter last":    {[]string{fits, short}, 3, false},
+		"no stages, the same twice":  {[]string{fits, fits}, 7, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -173,6 +176,26 @@ func TestBothCopiesOfANightInOneUpload(t *testing.T) {
 				assert.Equal(t, 1, openedInt(e, asleepPhases))
 			}
 		})
+	}
+}
+
+// Two copies without stages in one upload, and a stored night whose stages they hold: the stages stay, and
+// the figures are theirs, not the length of one of the copies.
+func TestTwoCopiesWithoutStagesKeepTheStoredOnes(t *testing.T) {
+	at := time.Date(2026, 9, 2, 22, 0, 0, 0, time.UTC)
+	e := newEnv(t)
+	e.register(healthconnect.Slug, healthConnectMap)
+	e.process(e.uploadedAt(at.Add(24*time.Hour), healthconnect.Slug, hcNight("n-1", at, at.Add(6*time.Hour), fourStages...)))
+	again := e.uploadedAt(at.Add(25*time.Hour), healthconnect.Slug,
+		hcNight("n-1", at, at.Add(7*time.Hour)), hcNight("n-1", at, at.Add(8*time.Hour)))
+	for range 2 {
+		e.process(again)
+		got := e.nights()
+		require.Len(t, got, 1)
+		assert.True(t, got[0].end.Equal(at.Add(8*time.Hour)))
+		assertFigures(t, got[0], 10800, 3600, 3600, 3600, 3600)
+		assert.Equal(t, 4, got[0].phases)
+		assert.Zero(t, openedInt(e, asleepPhases))
 	}
 }
 
