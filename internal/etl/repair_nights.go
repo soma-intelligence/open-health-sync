@@ -211,9 +211,10 @@ func (n *NightRepairer) user(ctx context.Context, u restateUser, sum *NightSumma
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, night := range nights {
 		if n.full(*sum) {
-			return nil
+			break
 		}
 		rep := NightReport{Tenant: u.tenant, User: u.user, Start: night.start, End: night.end, Stages: len(night.held())}
 		var stages []model.SleepPhase
@@ -236,7 +237,11 @@ func (n *NightRepairer) user(ctx context.Context, u restateUser, sum *NightSumma
 				return n.night(ctx, tx, sc, night, stages, &rep)
 			})
 			if err != nil && !errors.Is(err, errNightPreview) && !errors.Is(err, errNightLeft) {
-				return fmt.Errorf("night from %s: %w", night.start.UTC().Format(time.RFC3339), err)
+				failed = append(failed, fmt.Errorf("night from %s: %w", night.start.UTC().Format(time.RFC3339), err))
+				if ctx.Err() != nil || errors.Is(err, vault.ErrProviderUnavailable) || n.Pool.Ping(ctx) != nil {
+					break
+				}
+				continue // rolled back; the others can still be repaired
 			}
 			if err == nil && !active {
 				return nil // being erased
@@ -247,7 +252,7 @@ func (n *NightRepairer) user(ctx context.Context, u restateUser, sum *NightSumma
 			n.OnNight(rep)
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // unknownSessions are the stored sessions that hold stages and do not say whose,
@@ -449,14 +454,8 @@ func (n *NightRepairer) night(ctx context.Context, tx pgx.Tx, sc scope, t twiceN
 			return errors.New("a stage would be lost; the night stays as it is")
 		}
 	}
-	twice := func(ss []nightSession) (n int64) {
-		for _, s := range ss {
-			n += overlapSeconds(s.held)
-		}
-		return n
-	}
 	rep.Before, rep.After = asleepTimes(before), asleepTimes(after)
-	if twice(after) >= twice(before) {
+	if countedTwice(after) >= countedTwice(before) {
 		rep.Outcome, rep.After = NightNotSeparable, rep.Before
 		return errNightLeft
 	}
@@ -467,10 +466,25 @@ func (n *NightRepairer) night(ctx context.Context, tx pgx.Tx, sc scope, t twiceN
 	return nil
 }
 
+// countedTwice is the time sessions count more than once: inside each one that
+// names the source of its stages, and among all those that do not together.
+func countedTwice(sessions []nightSession) (n int64) {
+	var unknown []sleepStage
+	for i := range sessions {
+		if s := &sessions[i]; s.unknown() {
+			unknown = append(unknown, s.held...)
+		} else {
+			n += overlapSeconds(s.held)
+		}
+	}
+	return n + overlapSeconds(unknown)
+}
+
 // nightHolders are the provider's sessions with a stage in the night t, and the
-// stages they hold.
+// stages they hold. A copy to the second can start before the stored one it
+// stands for, so the night is read a second wider.
 func nightHolders(ctx context.Context, tx pgx.Tx, sc scope, t twiceNight) ([]nightSession, map[stageID]bool, error) {
-	rows, err := tx.Query(ctx, repairHolders, sc.tenant, sc.user, t.start, t.end)
+	rows, err := tx.Query(ctx, repairHolders, sc.tenant, sc.user, t.start.Add(-time.Second), t.end.Add(time.Second))
 	if err != nil {
 		return nil, nil, fmt.Errorf("sessions of the night: %w", err)
 	}

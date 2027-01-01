@@ -260,3 +260,44 @@ func TestRepairNightsGoesOn(t *testing.T) {
 	sum, _ = e.repair(e.repairer(true))
 	assert.Empty(t, sum.Nights)
 }
+
+// The first stage of the night has the milliseconds of the SDK in the store, and a copy to the second, from an
+// export, in the raw files: the copy that is written starts before the night did.
+func TestRepairNightsFindsACopyToTheSecond(t *testing.T) {
+	e := appleEnv(t)
+	sdk := sourcedSleep(hkREM, "2026-02-03T22:40:00.500Z", "2026-02-04T07:05:00.500Z", appName, appBundle)
+	e.storedBefore(e.opts(), watchFile, []string{sdk})
+	e.upload(e.tenant, e.user, applehealth.Slug, "", sourcedSleep(hkREM, "2026-02-03T22:40:00Z", "2026-02-04T07:05:00Z", appName, ""))
+	sum, _ := e.repair(e.repairer(true))
+	assert.Equal(t, map[NightOutcome]int{NightRepaired: 1}, sum.Nights)
+	assertWatchNight(t, e)
+}
+
+// Two times in bed that share half an hour, each with the stages of one application: no session counts a
+// minute twice, the two together do.
+func TestRepairNightsAcrossTwoTimesInBed(t *testing.T) {
+	e := appleEnv(t)
+	e.storedBefore(e.opts(), []string{
+		sourcedSleep(hkInBed, "2026-02-03T22:30:00Z", "2026-02-04T02:00:00Z", "iPhone", "com.apple.health.P"),
+		sourcedSleep(hkInBed, "2026-02-04T01:30:00Z", "2026-02-04T07:10:00Z", "iPhone", "com.apple.health.P"),
+		sourcedSleep(hkCore, "2026-02-03T22:45:00Z", "2026-02-04T01:50:00Z", watchName, watchBundle),
+		sourcedSleep(hkREM, "2026-02-04T01:40:00Z", "2026-02-04T07:05:00Z", appName, appBundle),
+	})
+	sum, _ := e.repair(e.repairer(true))
+	assert.Equal(t, map[NightOutcome]int{NightRepaired: 1}, sum.Nights)
+	sum, _ = e.repair(e.repairer(true))
+	assert.Empty(t, sum.Nights)
+}
+
+// A night that cannot be written does not keep the later ones of the user from their repair.
+func TestRepairNightsGoesPastAFailure(t *testing.T) {
+	e := appleEnv(t)
+	two := slices.Concat(watchFile, appFile)
+	e.storedBefore(e.opts(), slices.Concat(two, laterNights(t, 3, two)))
+	e.exec(`CREATE FUNCTION pg_temp_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		IF NEW.bedtime_start < '2026-02-05' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$`)
+	e.exec(`CREATE TRIGGER refuse BEFORE INSERT ON ohs_data.sleep_sessions FOR EACH ROW EXECUTE FUNCTION pg_temp_refuse()`)
+	sum, err := e.repairer(true).Run(context.Background())
+	require.ErrorContains(t, err, "refused")
+	assert.Equal(t, map[NightOutcome]int{NightRepaired: 1}, sum.Nights)
+}
