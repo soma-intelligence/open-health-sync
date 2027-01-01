@@ -35,7 +35,8 @@ In `.env`:
 OHS_PUBLIC_URL=https://ohs.example.org
 OHS_OURA_CLIENT_ID=...
 OHS_OURA_CLIENT_SECRET=...
-# OHS_OURA_VERIFICATION_TOKEN=...   optional, turns webhooks on (see 5)
+# OHS_OURA_SUBSCRIPTIONS=off       optional, create the webhook subscriptions yourself (see 5)
+# OHS_OURA_VERIFICATION_TOKEN=...   optional, see 5
 ```
 
 Restart, then run `ohs doctor`. It reports the connector as enabled and prints the callback URL
@@ -47,7 +48,7 @@ ok    connector oura
 ```
 
 Both keys are required: with only one set, `ohs doctor` fails and the connector stays off.
-`VERIFICATION_TOKEN` is optional; without it webhooks are off and data arrives every 6 hours.
+`SUBSCRIPTIONS` and `VERIFICATION_TOKEN` are optional: with a public https `OHS_PUBLIC_URL` the server creates the webhook subscriptions itself (see 5); with `SUBSCRIPTIONS=off` and no token, webhooks are off and data arrives every 6 hours.
 `GET /v1/providers` lists `oura` when it is on.
 
 ## 3. Scopes
@@ -85,23 +86,49 @@ with `status=connected`. A new connection is backfilled over the last 90 days in
 windows, then pulled every 6 hours. Oura refresh tokens are single use: the `collect` role
 stores the new pair after each refresh.
 
-## 5. Webhooks (optional)
+## 5. Webhooks
 
 Without webhooks the 6 hour pull collects everything. With them, a change at Oura queues a pull
 of that user's last 3 days within seconds, and a sleep period, workout or session the user
 deletes is removed here too.
 
-Oura webhook subscriptions belong to your application, not to a user: you create them once, and
-Oura then notifies `<OHS_PUBLIC_URL>/inbound/oura` for every user who connected through the
-application. Nothing is subscribed when a user connects.
+Oura webhook subscriptions belong to your application, not to a user, and they expire. Open
+Health Sync keeps them for you. When `OHS_PUBLIC_URL` is a public https address, the server
+creates the subscriptions (one per data type and event type, 21 in all) within a minute or two
+of the first Oura connection, looks at them every 12 hours and renews each one two weeks before
+it ends. Nothing is called before somebody connected Oura, and nothing when `OHS_PUBLIC_URL` is
+plain http, `localhost` or a private address. There is no key to set: the verification token
+Oura asks for is derived from your client secret. After a change of the keys the subscriptions are
+checked within 12 hours; a restart checks them at once.
+
+- Subscriptions you made by hand for the same address are kept and renewed.
+- Subscriptions for another address are never touched. After a change of `OHS_PUBLIC_URL` the old
+  ones run out by themselves.
+- When Oura refuses a call, the server tries again later (after a minute, then at longer
+  intervals) and logs a line like `collect: application subscriptions provider=oura error=...`,
+  without any key or token. A lapsed subscription only means the data waits for the next 6 hour
+  pull, and a deletion made meanwhile is missed until the subscription is back.
+
+These calls were written from Oura's documentation and have not been checked against a live
+subscription yet. If the line above keeps coming back, switch to the manual way below and tell
+us what Oura answered.
+
+### The manual way
+
+Set `OHS_OURA_SUBSCRIPTIONS=off` to stop the server from calling Oura about subscriptions, and
+to refuse the webhook routes unless you also set `OHS_OURA_VERIFICATION_TOKEN`. Then you create
+and renew the subscriptions yourself.
+`off` is a setting of the instance's own keys: it does not cover a tenant that uses its own Oura
+keys. That tenant's subscriptions are kept as above unless its keys set `SUBSCRIPTIONS` to `off` too.
+`OHS_OURA_VERIFICATION_TOKEN` is optional in the automatic way (it replaces the derived token,
+for subscriptions you created by hand) and needed with `off`.
 
 1. Pick a random verification token and set it, then restart:
 
    ```sh
+   OHS_OURA_SUBSCRIPTIONS=off
    OHS_OURA_VERIFICATION_TOKEN=$(openssl rand -hex 24)
    ```
-
-   Without it the webhook routes refuse everything (401).
 
 2. With the instance running and reachable from the internet, create one subscription per data
    type and event type. Oura checks each new subscription with
@@ -134,8 +161,7 @@ application. Nothing is subscribed when a user connects.
      -H "x-client-id: $OHS_OURA_CLIENT_ID" -H "x-client-secret: $OHS_OURA_CLIENT_SECRET"
    ```
 
-   Open Health Sync does not renew them for you; a lapsed subscription only means the data
-   waits for the next 6 hour pull, and a deletion made meanwhile is missed.
+   With `off`, Open Health Sync does not renew them for you.
 
 Each notification is signed: `x-oura-signature` is the hex HMAC-SHA256 of the
 `x-oura-timestamp` header (Unix seconds) followed by the body, keyed by your client secret.
@@ -230,8 +256,9 @@ Notes:
   connect again. If it refuses your application (`invalid_client`, a wrong client ID or
   secret), no user is marked: the jobs fail with that error until the keys are fixed.
 - **Revocation.** Disconnecting a user or deleting them revokes the access token at Oura
-  (`GET /oauth/revoke`), so the grant does not outlive the connection. A failed revocation
-  is logged and does not stop the deletion.
+  (`GET /oauth/revoke`), so the grant does not outlive the connection, unless another person on this
+  server is connected with the same Oura account: the grant then stays until the last of them is
+  disconnected, which revokes it. A failed revocation is logged and does not stop the deletion.
 - **Partial failure.** A data type that fails (after its retries) does not stop the others: the
   pull stores what the other types returned, then fails with the errors, and the job is retried
   later. Stored data is deduplicated, so the retry adds only what was missing. A rate limit, a

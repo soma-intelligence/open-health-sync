@@ -25,18 +25,19 @@ import (
 
 // Webhooks.
 //
-// Oura subscriptions belong to the application, not to a user: the operator
-// creates one per data type and event type, once, with the client id and
-// secret (POST /v2/webhook/subscription, see docs/connectors/oura.md), and
+// Oura subscriptions belong to the application, not to a user: one per data
+// type and event type, with the client id and secret (see appsubs.go), and
 // every user of the application is notified at <OHS_PUBLIC_URL>/inbound/oura.
 // The connector therefore implements neither connector.Subscriber nor any
 // per-connection registration.
 //
 // Verification. Creating a subscription makes Oura send a GET with
 // verification_token and challenge; AnswerChallenge echoes
-// {"challenge": "..."} when the token matches OHS_OURA_VERIFICATION_TOKEN.
-// Without that key webhooks are off: challenges and notifications are
-// refused, and the 6 hour pull still collects everything.
+// {"challenge": "..."} when the token matches. The token is the operator's
+// OHS_OURA_VERIFICATION_TOKEN when set, else one derived from the client
+// secret. With OHS_OURA_SUBSCRIPTIONS=off, or without the keys, webhooks are
+// off: challenges and notifications are refused, and the 6 hour pull still
+// collects everything.
 //
 // Signature. A notification carries x-oura-signature, the hex HMAC-SHA256 of
 // the x-oura-timestamp header value followed by the raw body, keyed by the
@@ -86,9 +87,9 @@ const maxInboundBody = 64 << 10
 
 // Errors of the webhook routes; the inbound routes answer them with 401.
 var (
-	// ErrWebhooksOff reports a challenge or notification while
-	// OHS_OURA_VERIFICATION_TOKEN is unset.
-	ErrWebhooksOff = errors.New("oura: webhooks are off (OHS_OURA_VERIFICATION_TOKEN is not set)")
+	// ErrWebhooksOff reports a challenge or notification while webhooks are
+	// off: OHS_OURA_SUBSCRIPTIONS=off, or no client keys.
+	ErrWebhooksOff = errors.New("oura: webhooks are off (OHS_OURA_SUBSCRIPTIONS is off or the client keys are not set)")
 	// ErrBadVerificationToken reports a subscription challenge whose
 	// verification token is missing or wrong.
 	ErrBadVerificationToken = errors.New("oura: subscription challenge verification token missing or invalid")
@@ -130,11 +131,28 @@ func Sign(secret, timestamp string, body []byte) string {
 	return strings.ToUpper(hex.EncodeToString(m.Sum(nil)))
 }
 
-// webhookKeys returns the verification token and the client secret.
+// verificationTokenLabel is what the derived verification token is the HMAC of.
+const verificationTokenLabel = "ohs-oura-webhook-verification"
+
+// webhookKeys returns the verification token to check and the client secret.
+// The token is the operator's when set; else empty when subscriptions are off
+// or there is no secret; else the hex HMAC-SHA256 of a fixed label keyed by
+// the client secret. The signature under the client secret is what
+// authenticates a notice, so the token only has to match what was sent at
+// creation.
 func (c *Connector) webhookKeys() (verificationToken, secret string) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.keys[KeyVerificationToken], c.keys[KeyClientSecret]
+	secret = c.keys[KeyClientSecret]
+	if t := c.keys[KeyVerificationToken]; t != "" {
+		return t, secret
+	}
+	if c.keys[KeySubscriptions] == "off" || secret == "" {
+		return "", secret
+	}
+	m := hmac.New(sha256.New, []byte(secret))
+	m.Write([]byte(verificationTokenLabel))
+	return hex.EncodeToString(m.Sum(nil)), secret
 }
 
 // AnswerChallenge answers the GET Oura sends when a subscription is created.

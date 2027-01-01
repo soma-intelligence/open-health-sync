@@ -27,6 +27,14 @@ const (
 	testVerify = "test-verification-token"
 )
 
+// offConnector is a connector whose operator turned webhooks off.
+func offConnector() *Connector {
+	return New(Options{
+		ClientID: "test-client-id", ClientSecret: testSecret, Subscriptions: "off",
+		Now: func() time.Time { return inboundNow },
+	})
+}
+
 func inboundConnector(verify string) *Connector {
 	return New(Options{
 		ClientID: "test-client-id", ClientSecret: testSecret, VerificationToken: verify,
@@ -78,7 +86,7 @@ func TestAnswerChallenge(t *testing.T) {
 	assert.ErrorIs(t, err, ErrBadVerificationToken)
 
 	// Webhooks off: no challenge is answered.
-	_, _, err = inboundConnector("").AnswerChallenge(challengeRequest(testVerify, "chal-123"))
+	_, _, err = offConnector().AnswerChallenge(challengeRequest(testVerify, "chal-123"))
 	assert.ErrorIs(t, err, ErrWebhooksOff)
 }
 
@@ -136,8 +144,8 @@ func TestHandleInbound_Refusals(t *testing.T) {
 	body := notice(EventUpdate, DataTypeSleep)
 	ctx := context.Background()
 
-	_, err := inboundConnector("").HandleInbound(ctx, webhook(testSecret, inboundNow, body))
-	assert.ErrorIs(t, err, ErrWebhooksOff, "webhooks are off without the verification token")
+	_, err := offConnector().HandleInbound(ctx, webhook(testSecret, inboundNow, body))
+	assert.ErrorIs(t, err, ErrWebhooksOff, "webhooks are off when the operator says so")
 
 	_, err = c.HandleInbound(ctx, webhook("another-secret", inboundNow, body))
 	assert.ErrorIs(t, err, ErrBadSignature)
@@ -206,6 +214,17 @@ func TestMapWebhook_OtherNotificationsGiveNothing(t *testing.T) {
 }
 
 // The verification token reaches the connector through Configure.
+// With no token set, a notice signed with the client secret is accepted: the
+// application's own subscriptions carry a token derived from the secret.
+func TestHandleInbound_NoTokenSet(t *testing.T) {
+	c := inboundConnector("")
+	events, err := c.HandleInbound(context.Background(), webhook(testSecret, inboundNow, notice(EventUpdate, DataTypeSleep)))
+	require.NoError(t, err)
+	assert.Len(t, events, 1)
+	_, err = c.HandleInbound(context.Background(), webhook("another-secret", inboundNow, notice(EventUpdate, DataTypeSleep)))
+	assert.ErrorIs(t, err, ErrBadSignature)
+}
+
 func TestConfigure_VerificationToken(t *testing.T) {
 	c := New(Options{Now: func() time.Time { return inboundNow }})
 	require.NoError(t, c.Configure(connector.Config{
@@ -215,4 +234,13 @@ func TestConfigure_VerificationToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"challenge":"x"}`, string(body))
 	assert.Equal(t, []string{KeyClientID, KeyClientSecret}, c.RequiredKeys(), "the token stays optional")
+
+	assert.Error(t, c.Configure(connector.Config{KeyClientID: "id", KeyClientSecret: testSecret, KeySubscriptions: "maybe"}))
+	_, body, err = c.AnswerChallenge(challengeRequest(testVerify, "y"))
+	require.NoError(t, err, "a refused call leaves the connector as it was")
+	assert.JSONEq(t, `{"challenge":"y"}`, string(body))
+	require.NoError(t, c.Configure(connector.Config{KeyClientID: "id", KeyClientSecret: testSecret, KeySubscriptions: "off"}))
+	assert.Empty(t, c.AppTopics())
+	require.NoError(t, c.Configure(connector.Config{KeyClientID: "id", KeyClientSecret: testSecret, KeySubscriptions: "on"}))
+	assert.Len(t, c.AppTopics(), 21)
 }

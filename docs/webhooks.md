@@ -64,7 +64,7 @@ the REST routes.
 | `consent.revoked` | Categories of a source were revoked; their stored records are being deleted | `user_id`, `external_ref`, `provider`, `categories` |
 | `connection.needs_reauth` | The provider refused the user's grant; nothing syncs until they connect again | `user_id`, `external_ref`, `provider` |
 | `connection.broken` | A connection stopped syncing: grant refused, a permission missing, pulls failing, or a provider quota spent | `user_id`, `external_ref`, `provider`, `reason`, `action`, and `retry_at` or `last_error` ([details](sync-health.md)) |
-| `connection.restored` | A broken connection synced again, or the user connected again | `user_id`, `external_ref`, `provider`, `previous_reason`, `broken_since`, `broken_seconds` |
+| `connection.restored` | A broken connection synced again, the user connected again, or a withdrawn permission was given back (sent then, before any sync) | `user_id`, `external_ref`, `provider`, `previous_reason`, `broken_since`, `broken_seconds` |
 | `tag.created`, `tag.updated`, `tag.deleted` | A [time tag](time-tags.md) of the user was created, changed or deleted through the API | `user_id`, `external_ref`, `tag_id` |
 | `share.created` | A [share link](share-links.md) of the user was made | `user_id`, `external_ref`, `share_id`, `categories`, `expires_at`, `passcode` (whether it has one) |
 | `share.revoked` | A share link stopped before its expiry | `user_id`, `external_ref`, `share_id`, `reason`: `owner`, `consent`, `provider_erased` or `passcode_attempts` |

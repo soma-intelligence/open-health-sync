@@ -303,9 +303,13 @@ func (c fakeConnector) HandleInbound(_ context.Context, r *http.Request) ([]conn
 		Start   string `json:"startdate"`
 		End     string `json:"enddate"`
 		Deleted string `json:"deleted"`
+		Grant   string `json:"grant"`
 	}
 	if err := json.Unmarshal(body, &n); err != nil {
 		return nil, err
+	}
+	if n.Grant != "" {
+		return []connector.InboundEvent{{ProviderUserID: n.UserID, Grant: connector.GrantChange(n.Grant)}}, nil
 	}
 	if n.Deleted != "" {
 		// A deletion notice: stored verbatim, for Map to turn into a deletion.

@@ -139,15 +139,39 @@ Starting a connection takes the tenant key too: your backend calls `startConnect
 the authorize URL to the app, which opens it. After consent the user lands on your `redirectUri`
 with `status=connected` or `status=error`.
 
+The `redirectUri` must be https (http only for localhost): the server refuses a custom scheme such
+as `myapp://` with a 400 ([present limits](../connect-page.md#present-limits)). To come back into the
+app, use `callback: .https(host:path:)` below, or a universal link to open the address outside
+`ASWebAuthenticationSession`.
+
 ```swift
 // Backend
 let authorizeURL = try await ohs.startConnection(
-    userId: userId, provider: "oura", redirectUri: "myapp://ohs/connected")
+    userId: userId, provider: "oura", redirectUri: "https://app.example.com/ohs/connected")
 
-// App, with the URL it got from your backend
+// App (iOS 17.4 and later), with the URL it got from your backend
+let session = ASWebAuthenticationSession(
+    url: URL(string: authorizeURL)!,
+    callback: .https(host: "app.example.com", path: "/ohs/connected")) { callbackURL, _ in
+    // callbackURL?.query holds status and provider
+}
+session.start()
+```
+
+The host must be associated with the app through associated web credentials. Add
+`webcredentials:app.example.com` to the app's Associated Domains, and list the app under
+`webcredentials` in the `apple-app-site-association` file of `app.example.com`, as described in
+Apple's
+[Supporting associated domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains).
+
+The SDK supports iOS 15, where `callback:` does not exist. There, make the address a page of yours
+that sends the browser on to `myapp://done`, for example `https://app.example.com/ohs/return`, pass
+that page as `redirectUri`, and catch the hand-over with `callbackURLScheme: "myapp"`:
+
+```swift
 let session = ASWebAuthenticationSession(
     url: URL(string: authorizeURL)!, callbackURLScheme: "myapp") { callback, _ in
-    // callback?.query holds status and provider
+    // callback?.query holds what your page passed on
 }
 session.start()
 ```
@@ -162,7 +186,7 @@ credential: give it to this user only.
 ```swift
 // Backend
 let page = try await ohs.createConnectSession(
-    userId: userId, redirectUri: "myapp://ohs/connected", providers: ["oura", "withings"],
+    userId: userId, redirectUri: "https://app.example.com/ohs/connected", providers: ["oura", "withings"],
     appName: "My App", ttlSeconds: 900)
 // page.url goes to the app, which opens it the same way; page.expiresAt says until when.
 ```

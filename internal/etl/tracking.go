@@ -184,7 +184,8 @@ const coverageBatchSize = 500
 // it keeps GREATEST(existing, new): accumulating would break replay
 // idempotence, and replacing would let a small object clobber the count a
 // larger one contributed for the same day. Known trade-off: the count is a
-// high-water mark, so a corrected re-sync with fewer records is not reflected.
+// high-water mark (the size of the largest upload or pull), not a count of
+// stored records, so a corrected re-sync with fewer records is not reflected.
 func writeCoverage(ctx context.Context, tx Execer, sc scope, entries []coverageEntry) error {
 	const colCount = 6
 	for i := 0; i < len(entries); i += coverageBatchSize {

@@ -119,8 +119,10 @@ func (h *Handlers) InboundProbe() http.Handler {
 // job for [From, To] is enqueued for each; events for unknown users are
 // ignored. An event that carries raw lines (connector.InboundEvent.Lines) is
 // stored as one raw object per such connection and queued for the ETL instead
-// of a pull; a failure to store it is a 500, so the provider retries. The
-// answer is 200 with no body.
+// of a pull; a failure to store it is a 500, so the provider retries. An
+// event that carries a grant change (connector.InboundEvent.Grant) changes the
+// connections of its provider user instead (applyGrants), after the data of the
+// same body. The answer is 200 with no body.
 func (h *Handlers) Inbound() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -163,9 +165,11 @@ func (h *Handlers) Inbound() http.Handler {
 				continue
 			}
 			verified = true
-			var pulls, stores []connector.InboundEvent
+			var pulls, stores, grants []connector.InboundEvent
 			for _, ev := range events {
-				if len(ev.Lines) > 0 {
+				if ev.Grant != "" {
+					grants = append(grants, ev)
+				} else if len(ev.Lines) > 0 {
 					stores = append(stores, ev)
 				} else {
 					pulls = append(pulls, ev)
@@ -178,6 +182,12 @@ func (h *Handlers) Inbound() http.Handler {
 			}
 			if err := h.enqueueInbound(ctx, provider, t, pulls); err != nil {
 				slog.ErrorContext(ctx, "collect: inbound enqueue", "provider", provider, "error", err)
+				writeInternal(w)
+				return
+			}
+			// After the data of the same body is stored and queued.
+			if err := h.applyGrants(ctx, provider, t, grants); err != nil {
+				slog.ErrorContext(ctx, "collect: inbound grant notice", "provider", provider, "error", err)
 				writeInternal(w)
 				return
 			}
@@ -220,12 +230,21 @@ type inboundOwner struct{ tenant, user uuid.UUID }
 func inboundOwners(ctx context.Context, q interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }, provider string, t pushTarget, providerUserID, lock string) ([]inboundOwner, error) {
+	return ownersIn(ctx, q, provider, t, providerUserID, []string{StatusActive}, lock)
+}
+
+// ownersIn is inboundOwners for connections in any of statuses, in a stable
+// order so that two requests lock the same rows in the same sequence.
+func ownersIn(ctx context.Context, q interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, provider string, t pushTarget, providerUserID string, statuses []string, lock string) ([]inboundOwner, error) {
 	rows, err := q.Query(ctx, `
 		SELECT c.tenant_id, c.user_id FROM ohs_sync.connections c
 		JOIN ohs_core.end_users u ON u.tenant_id = c.tenant_id AND u.id = c.user_id AND u.status = 'active'
-		WHERE c.provider = $1 AND c.provider_user_id = $2 AND c.status = 'active'
-		  AND c.tenant_keys_id IS NOT DISTINCT FROM $3 AND ($4::uuid IS NULL OR c.tenant_id = $4)`+lock,
-		provider, providerUserID, t.keys, t.tenant)
+		WHERE c.provider = $1 AND c.provider_user_id = $2 AND c.status = ANY($5)
+		  AND c.tenant_keys_id IS NOT DISTINCT FROM $3 AND ($4::uuid IS NULL OR c.tenant_id = $4)
+		ORDER BY c.tenant_id, c.user_id`+lock,
+		provider, providerUserID, t.keys, t.tenant, statuses)
 	if err != nil {
 		return nil, fmt.Errorf("find connection: %w", err)
 	}

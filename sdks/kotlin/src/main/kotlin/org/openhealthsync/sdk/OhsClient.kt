@@ -154,7 +154,7 @@ public class OhsClient(
     public suspend fun listDaily(userId: String, range: Range = Range()): Page<DailySummary> =
         page("/v1/users/${seg(userId)}/daily", DailySummary.serializer(), range.params())
 
-    /** Records per provider and local day, and the jobs still processing. */
+    /** For each provider and local day, the size of the largest upload or pull, and the jobs still processing. */
     public suspend fun getCoverage(userId: String, provider: String? = null, start: String? = null, end: String? = null): Coverage =
         get(
             "/v1/users/${seg(userId)}/coverage",

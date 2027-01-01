@@ -108,9 +108,23 @@ Your backend asks for the consent URL with the tenant key and returns it to the 
 it in a Custom Tab. After consent the provider sends the user to your `redirect_uri` with
 `?status=connected|error&provider=<slug>`.
 
+The `redirect_uri` must be https (http only for localhost): the server refuses a custom scheme such
+as `myapp://` with a 400 ([present limits](../connect-page.md#present-limits)). To come back into the
+app, register the address as an App Link: an `intent-filter` with `android:autoVerify="true"` for
+the host on the activity that should receive it.
+
+```xml
+<intent-filter android:autoVerify="true">
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="https" android:host="app.example.com" android:pathPrefix="/ohs/connected" />
+</intent-filter>
+```
+
 ```kotlin
 // Backend
-val url = ohs.startConnection(userId, provider = "oura", redirectUri = "myapp://ohs/connected")
+val url = ohs.startConnection(userId, provider = "oura", redirectUri = "https://app.example.com/ohs/connected")
 
 // App, with the URL from your backend
 CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))

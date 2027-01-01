@@ -171,7 +171,7 @@ func TestDefaultRegistryDelegates(t *testing.T) {
 }
 
 func TestSecretKey(t *testing.T) {
-	for _, k := range []string{"CLIENT_ID", "REGION", "ENVIRONMENT", "WEBHOOK_SIGNATURE", "SUBSCRIPTION_ID"} {
+	for _, k := range []string{"CLIENT_ID", "REGION", "ENVIRONMENT", "WEBHOOK_SIGNATURE", "SUBSCRIPTION_ID", "SUBSCRIPTIONS"} {
 		require.False(t, SecretKey(k), k)
 	}
 	for _, k := range []string{"CLIENT_SECRET", "WEBHOOK_SECRET", "VERIFICATION_TOKEN", "VERIFY_TOKEN",

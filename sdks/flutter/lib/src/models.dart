@@ -729,7 +729,7 @@ class DailySummary implements Provenance {
   final DateTime ingestedAt;
 }
 
-/// Record counts of one provider on one local day.
+/// What one provider landed on one local day: the figures are those of the largest upload or pull, not a count of stored records.
 class CoverageDay {
   const CoverageDay({
     required this.provider,

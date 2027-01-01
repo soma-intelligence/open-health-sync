@@ -1123,8 +1123,9 @@ export class OpenHealthSync {
    *
    * The user's status becomes `deleting` at once: reads of their data return 404 and
    * the user's tokens stop working, so uploads get 401 (410 only for an upload whose
-   * token was accepted just before). A background job then revokes provider connections (best effort),
-   * deletes the user's raw files and every row of the user, then the user.
+   * token was accepted just before). A background job then revokes provider connections (best effort; a grant that
+   * another user of this server shares through the same provider account is kept until the last
+   * of them goes), deletes the user's raw files and every row of the user, then the user.
    * `GET /v1/deletions/{job_id}` tells when it is done.
    */
   deleteUser(userId: string, options?: RequestOptions): Promise<DeleteUserResponse> {
@@ -1531,6 +1532,11 @@ export class OpenHealthSync {
    *
    * Revokes the provider grant (best effort) and stops pulling. By default the data
    * already collected is kept (204).
+   *
+   * The grant is revoked at the provider unless another connection on this server uses the
+   * same provider account: then it stays until the last of them is disconnected, and that last
+   * disconnection revokes its own grant (a provider such as Oura revokes one access token at a
+   * time). The answer does not say which case it was.
    *
    * With `delete_data=true` the user's data from this provider is erased too: the
    * disconnect happens at once, then a background job deletes every record, raw file and
@@ -2585,8 +2591,12 @@ export class OpenHealthSync {
    *
    * `GET /v1/users/{id}/coverage`
    *
-   * Record counts per provider per local day, and `pending_jobs`, the user's work not
-   * finished yet: ETL jobs and provider pulls. After an upload or a provider connection,
+   * What each provider landed per local day, and `pending_jobs`, the user's work not
+   * finished yet: ETL jobs and provider pulls. A figure is the number of records of the
+   * largest upload or pull for that day and metric. It is not a count of stored records:
+   * a day that arrived in several parts shows its largest part, and a deletion does not
+   * lower it. Use it to see where data exists, not to check that an import is complete.
+   * After an upload or a provider connection,
    * poll until `pending_jobs` is 0 to know every part and every queued pull has been
    * processed; then `rejected_records` above 0 means some lines were not stored.
    * Not paged: at most 10000 days are returned, the earliest, and
@@ -3851,7 +3861,8 @@ export class OpenHealthSync {
    * Counts of the tenant's work at each stage, in the order data flows: the sources (providers
    * that are on, any provider still holding the tenant's connections and any provider with the
    * tenant's records), the sync runs, the processing jobs, the raw archive, the webhook deliveries
-   * and the records stored. Counts only, never a health value. The console's overview is this
+   * and what has been stored, as the coverage report counts it (the largest upload or pull of each
+   * day and metric, not a count of stored records). Counts only, never a health value. The console's overview is this
    * answer.
    */
   getPipeline(options?: RequestOptions): Promise<Pipeline> {

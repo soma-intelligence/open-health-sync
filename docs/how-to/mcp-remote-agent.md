@@ -88,7 +88,7 @@ or run the image with `docker run --rm -i -e OHS_MCP_URL -e OHS_MCP_KEY ghcr.io/
 | `get_sleep`, `get_workouts`, `get_workout_route` | sleep sessions (with phases), workouts and their GPS points |
 | `get_hrv`, `get_rr_intervals` | HRV derived from heartbeat series, and the beat-to-beat intervals |
 | `get_category_samples`, `get_nutrition`, `get_menstrual_cycles`, `get_ecg_recordings` | the other lists; ECG as metadata and a summary, never the voltage samples |
-| `get_coverage`, `list_connections` | records per provider per day, pending jobs, and each connection's sync health |
+| `get_coverage`, `list_connections` | for each provider and day, the size of the largest upload or pull, pending jobs, and each connection's sync health |
 | `get_tags`, `list_quantity_types`, `list_users`, `list_webhooks` | time tags, the type catalog, and (tenant key only) users and webhook endpoints |
 
 Each result is one JSON text, `{"records": [...], "next_cursor": ..., "truncated": ...}`. `limit`

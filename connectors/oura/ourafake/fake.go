@@ -18,6 +18,7 @@
 package ourafake
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -180,6 +181,7 @@ func File(name string) []byte {
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body)) // Intercept may read it again
 	form, _ := url.ParseQuery(string(body))
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Auth: r.Header.Get("Authorization"), Form: form, Query: r.URL.Query()})

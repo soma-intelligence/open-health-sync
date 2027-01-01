@@ -13,7 +13,7 @@ curl -s "$OHS/v1/users/$USER_ID/coverage" -H "Authorization: Bearer $KEY"
 
 <TypeTable
   type={{
-    days: { type: 'array', description: 'Record counts per provider and local day. Capped at 10000 days, with truncated: true when more matched.' },
+    days: { type: 'array', description: 'For each provider and local day, the size of the largest upload or pull. Capped at 10000 days, with truncated: true when more matched.' },
     pending_jobs: { type: 'integer', description: 'Work not finished yet. Poll until it is 0.' },
     parked_jobs: { type: 'integer', description: 'Work that exhausted its retries and needs an operator.' },
     rejected_records: { type: 'integer', description: 'Lines that were not stored: a value out of range, a missing startDate, a unit that does not convert.' },

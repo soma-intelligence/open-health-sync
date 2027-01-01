@@ -29,6 +29,12 @@ every connection:
 | `failing` | The last 3 pulls failed (a provider outage, an answer the connector did not expect) | `wait` |
 | `rate_limited` | The provider asked to wait an hour or more (a spent daily quota); pulls resume at `retry_at` | `wait` |
 
+A provider that tells the server about a withdrawn grant or permission breaks the connection at
+once, without waiting for a failed pull: `needs_reauth` when the grant is gone, `missing_scope`
+when it gives access to no data any more. Giving the permission back at the provider resumes the
+connection by itself and pulls the time in between. A connection the user ended on purpose
+(`disconnected`) is never brought back by a notice.
+
 `reconnect` means: send the user through the connect flow again
 (`POST /v1/users/{id}/connections/{provider}`). Their data is kept and the connection picks up
 where it stopped. `wait` means nothing is needed from the user: pulls go on with backoff and the
@@ -60,8 +66,8 @@ broken connection when it happens, rather than when the user complains:
 again only when the reason gets worse (a `failing` connection whose grant is then refused).
 `failing` adds `last_error` and `consecutive_failures`; `rate_limited` adds `retry_at`.
 
-`connection.restored` is sent when a broken connection syncs again, or when the user connects
-again. It carries `previous_reason`, `broken_since` and `broken_seconds`.
+`connection.restored` is sent when a broken connection syncs again, when the user connects
+again, or when the user gives a withdrawn permission back at the provider. It carries `previous_reason`, `broken_since` and `broken_seconds`.
 
 `connection.needs_reauth` is still sent as before, alongside `connection.broken`, so existing
 integrations keep working.

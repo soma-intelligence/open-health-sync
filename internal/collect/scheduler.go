@@ -49,6 +49,14 @@ const (
 	MaxBackfillWindow = 5 * 365 * 24 * time.Hour
 )
 
+// An expired user token stays for a month: the audit log reads it to tell an
+// expired token from an unknown one (tenant.WhyRefused). A pass deletes at most
+// userTokenPurgeBatch of the older ones.
+const (
+	userTokenGrace      = 30 * 24 * time.Hour
+	userTokenPurgeBatch = 5000
+)
+
 // Defaults of SchedulerConfig.
 const (
 	// DefaultPullConcurrency is the number of pulls in flight per instance.
@@ -133,6 +141,10 @@ type Scheduler struct {
 	d   Deps
 	q   *queue.Pull
 	cfg SchedulerConfig
+
+	// appSubs is when each set of keys with application subscriptions is
+	// looked at next (appsubs.go).
+	appSubs appSubsState
 }
 
 // NewScheduler returns the pull scheduler. Deps needs Pool, Raw and Box.
@@ -167,7 +179,7 @@ func NewScheduler(d Deps, cfg SchedulerConfig) *Scheduler {
 	}
 	q := queue.NewPull(d.Pool)
 	q.Limits = queue.PullLimits{PerProvider: max(cfg.PerProvider, 0), BackfillPerProvider: max(cfg.BackfillPerProvider, 0)}
-	return &Scheduler{d: d, q: q, cfg: cfg}
+	return &Scheduler{d: d, q: q, cfg: cfg, appSubs: appSubsState{target: appSubsTargetBudget, pass: appSubsBudget}}
 }
 
 // Run schedules and pulls until ctx is cancelled, then waits for the pulls
@@ -176,7 +188,7 @@ func NewScheduler(d Deps, cfg SchedulerConfig) *Scheduler {
 // does not leave half claimed jobs.
 func (s *Scheduler) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		s.scheduleLoop(ctx)
@@ -184,6 +196,10 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	go func() {
 		defer wg.Done()
 		s.subscribeLoop(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		s.appSubsLoop(ctx)
 	}()
 	s.workLoop(ctx)
 	wg.Wait()
@@ -242,6 +258,26 @@ func (s *Scheduler) subscribeLoop(ctx context.Context) {
 			slog.ErrorContext(ctx, "collect: subscribe pending", "error", err)
 		}
 		done()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// appSubsLoop keeps the application subscriptions of the providers that have
+// them, one pass per tick under ctx, so a stop ends it. The API role answers
+// the provider's challenge during a create; at start it may not listen yet,
+// and the first retry comes a minute later.
+func (s *Scheduler) appSubsLoop(ctx context.Context) {
+	t := time.NewTicker(s.cfg.Tick)
+	defer t.Stop()
+	for {
+		// What a provider answered is logged by the pass itself.
+		if _, _, err := s.maintainAppSubs(ctx); err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "collect: maintain application subscriptions", "error", safeErr(err))
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -503,6 +539,19 @@ func (s *Scheduler) Schedule(ctx context.Context) (int, error) {
 	if err := pruneRuns(ctx, tx, now, s.cfg.Batch); err != nil {
 		return 0, err
 	}
+	// Maintenance across tenants, like the two purges above: it deletes rows
+	// that no longer grant anything and reads no data. A batch keeps the first
+	// pass on an old instance short; the index user_tokens_expires serves it.
+	// A row that a revocation holds is skipped, never waited for: the next
+	// pass takes it. It runs after pruneRuns on purpose: a user erasure takes
+	// pull_jobs first and user_tokens second, and the same order here keeps
+	// the two from waiting for each other.
+	if _, err := tx.Exec(ctx, `DELETE FROM ohs_core.user_tokens WHERE hash IN (
+		SELECT hash FROM ohs_core.user_tokens WHERE expires_at < $1 ORDER BY expires_at LIMIT $2
+		FOR UPDATE SKIP LOCKED)`,
+		now.Add(-userTokenGrace), userTokenPurgeBatch); err != nil {
+		return 0, fmt.Errorf("purge user tokens: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
@@ -512,7 +561,7 @@ func (s *Scheduler) Schedule(ctx context.Context) (int, error) {
 // slugs are the providers this instance pulls: Deps.Slugs when set, else
 // the providers of active connections; either way only those the instance's
 // keys or a tenant's run as an OAuth connector.
-func (s *Scheduler) slugs(ctx context.Context, tx pgx.Tx) ([]string, error) {
+func (s *Scheduler) slugs(ctx context.Context, tx querier) ([]string, error) {
 	candidates := s.d.Slugs
 	if candidates == nil {
 		// A loose scan of connections_provider_user: one index probe per

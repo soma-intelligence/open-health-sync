@@ -229,9 +229,9 @@ export interface DailySummary extends Provenance {
 export interface CoverageDay {
   provider: string;
   date: DateString;
-  /** Sum over metrics. */
+  /** Sum over metrics. Not a count of stored records: each metric shows its largest upload or pull of the day. */
   records: number;
-  /** Record count per metric name. */
+  /** Per metric name, the number of records of the largest upload or pull of the day. */
   metrics: { [metric: string]: number };
   lastSyncedAt: Timestamp;
 }

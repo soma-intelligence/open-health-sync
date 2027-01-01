@@ -87,11 +87,12 @@ func FuzzMap(f *testing.F) {
 }
 
 // FuzzInbound feeds any body to the notification parser: no panic, and every
-// event names a user and a data type.
+// event names a user and a data type (or a grant change).
 func FuzzInbound(f *testing.F) {
 	f.Add(`{"dailies":[{"userId":"u","callbackURL":"https://x?uploadStartTimeInSeconds=1772406000&uploadEndTimeInSeconds=1772406300"}]}`)
 	f.Add(`{"sleeps":[` + string(garminfake.Summaries(DataTypeSleeps)[0]) + `]}`)
 	f.Add(`{"deregistrations":[{"userId":"u"}]}`)
+	f.Add(`{"userPermissionsChange":[{"userId":"u","permissions":[]}]}`)
 	f.Add(`{"dailies":[{"userId":"u","callbackURL":"%zz"}]}`)
 	f.Fuzz(func(t *testing.T, body string) {
 		evs, err := parseNotification([]byte(body), fakeNow)
@@ -99,7 +100,7 @@ func FuzzInbound(f *testing.F) {
 			return
 		}
 		for _, ev := range evs {
-			if ev.ProviderUserID == "" || ev.DataType == "" {
+			if ev.ProviderUserID == "" || (ev.DataType == "" && ev.Grant == "") {
 				t.Fatalf("event without user or type: %+v", ev)
 			}
 			if len(ev.Lines) == 0 && ev.To.After(fakeNow) {

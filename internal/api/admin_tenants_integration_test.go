@@ -485,7 +485,9 @@ func keysOfAny(raw []byte) []string {
 	return keysOf(m)
 }
 
-// Each persona fills a user of its own, from its own providers.
+// Each persona fills a user of its own, from its own providers. Seven days, not
+// three: a demo person skips the scales on some mornings, and on some dates
+// three days in a row, which left withings without a record.
 func TestAdminTenantDemoUserPersonas(t *testing.T) {
 	e := newEnv(t)
 	blue := e.newTenant("Team Blue")
@@ -497,7 +499,7 @@ func TestAdminTenantDemoUserPersonas(t *testing.T) {
 		"sleep":  {"apple_health", "oura"},
 		"weight": {"fitbit", "withings"},
 	} {
-		r := e.do("POST", path, e.keyA, `{"days":3,"persona":"`+name+`"}`)
+		r := e.do("POST", path, e.keyA, `{"days":7,"persona":"`+name+`"}`)
 		require.Equal(t, http.StatusCreated, r.code, "%s: %s", name, r.body)
 		var d demoUser
 		r.json(t, &d)
@@ -521,11 +523,11 @@ func TestAdminTenantDemoUserPersonas(t *testing.T) {
 			got[day.Provider] = true
 		}
 		for _, p := range providers {
-			// The watch writes on workout days only, maybe none of three.
+			// The watch writes on workout days only, maybe none of seven.
 			assert.True(t, got[p] || p == "polar", "%s: nothing from %s", name, p)
 		}
 
-		r = e.do("POST", path, e.keyA, `{"days":3,"persona":"`+name+`"}`)
+		r = e.do("POST", path, e.keyA, `{"days":7,"persona":"`+name+`"}`)
 		require.Equal(t, http.StatusOK, r.code, string(r.body))
 		r.json(t, &d)
 		assert.Zero(t, d.RowsWritten, "%s: again, nothing new", name)

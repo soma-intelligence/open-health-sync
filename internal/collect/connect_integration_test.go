@@ -920,6 +920,27 @@ func TestReconnectWhileActiveSkipsBackfill(t *testing.T) {
 	assert.NotEqual(t, before, after, "the new tokens are stored")
 }
 
+func TestReconnectWithAnotherAccountBackfills(t *testing.T) {
+	e := newConnEnv(t)
+	t0 := time.Now()
+	e.setNow(t0)
+	e.connect(t, e.keyA, e.userA, "pu-1")
+	e.drain(t)
+	require.Equal(t, 5, e.jobs(t, e.userA, "done"))
+
+	e.setNow(t0.Add(time.Hour))
+	e.connect(t, e.keyA, e.userA, "pu-2")
+	assert.Equal(t, 5, e.jobs(t, e.userA, "pending"), "the new account's own 30 days")
+	assert.Equal(t, 1, e.scalar(t, `SELECT count(*) FROM ohs_sync.connections
+		WHERE provider_user_id = 'pu-2' AND initial_backfill_at > $1`, t0.Add(30*time.Minute)))
+
+	// The same account again: only new tokens.
+	e.drain(t)
+	e.setNow(t0.Add(2 * time.Hour))
+	e.connect(t, e.keyA, e.userA, "pu-2")
+	assert.Zero(t, e.jobs(t, e.userA, "pending"))
+}
+
 func TestInboundFansOutAcrossTenants(t *testing.T) {
 	e := newConnEnv(t)
 	ctx := context.Background()
@@ -1222,4 +1243,56 @@ func TestInboundWaitsForDeletionInFlight(t *testing.T) {
 	commit()
 	assert.Equal(t, http.StatusOK, <-done)
 	assert.Equal(t, 0, e.scalar(t, `SELECT count(*) FROM ohs_sync.pull_jobs WHERE from_time = to_timestamp(1760000000)`))
+}
+
+// A user token that expired more than a month ago is deleted by the scheduler;
+// a younger one stays, so the audit log can still say it expired.
+func TestSchedulePurgesLongExpiredUserTokens(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	now := time.Now()
+	e.setNow(now)
+	for hash, expires := range map[string]time.Time{
+		"test-hash-old":    now.Add(-31 * 24 * time.Hour),
+		"test-hash-recent": now.Add(-29 * 24 * time.Hour),
+		"test-hash-live":   now.Add(time.Hour),
+	} {
+		_, err := e.pool.Exec(ctx, `INSERT INTO ohs_core.user_tokens (hash, tenant_id, user_id, scopes, expires_at)
+			VALUES ($1, $2, $3, '{read}', $4)`, hash, e.tenantA, e.userA, expires)
+		require.NoError(t, err)
+	}
+	_, err := e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-old'`))
+	assert.Equal(t, 2, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens`))
+}
+
+// A token being revoked holds its row: the purge goes past it and does not wait,
+// and takes the row on a later pass.
+func TestSchedulePurgeDoesNotWaitForALockedUserToken(t *testing.T) {
+	e := newConnEnv(t)
+	ctx := context.Background()
+	now := time.Now()
+	e.setNow(now)
+	for _, hash := range []string{"test-hash-locked", "test-hash-free"} {
+		_, err := e.pool.Exec(ctx, `INSERT INTO ohs_core.user_tokens (hash, tenant_id, user_id, scopes, expires_at)
+			VALUES ($1, $2, $3, '{read}', $4)`, hash, e.tenantA, e.userA, now.Add(-40*24*time.Hour))
+		require.NoError(t, err)
+	}
+	tx, err := e.pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	_, err = tx.Exec(ctx, `SELECT 1 FROM ohs_core.user_tokens WHERE hash = 'test-hash-locked' FOR UPDATE`)
+	require.NoError(t, err)
+
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = e.sched.Schedule(short)
+	require.NoError(t, err, "the purge waited for the locked row")
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-free'`))
+	assert.Equal(t, 1, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-locked'`))
+	require.NoError(t, tx.Commit(ctx))
+	_, err = e.sched.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, e.scalar(t, `SELECT count(*) FROM ohs_core.user_tokens WHERE hash = 'test-hash-locked'`))
 }
