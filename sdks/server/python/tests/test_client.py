@@ -10,7 +10,7 @@ from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from open_health_sync import OhsError, OpenHealthSync
+from open_health_sync import OhsError, OpenHealthSync, models
 
 USER_ID = "3f0c2f8e-8b8a-4c55-9f5e-2b0f3a1d9c11"
 
@@ -173,6 +173,30 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(headers["x-ohs-part"], "0")
         self.assertEqual(headers["x-ohs-import"], "true")
         self.assertEqual(body, b"\x1f\x8b\x08")
+
+
+class OpenObjectTest(unittest.TestCase):
+    """The types of the objects that hold any key. They were TypedDict classes up to 0.6.0: code
+    written then calls them and makes classes from them."""
+
+    NAMES = ("DailyMetadata", "FHIRLabUpload", "FHIRClinicalResource", "FHIRClinicalResourceMeta")
+
+    def test_a_call_makes_a_dict(self):
+        for name in self.NAMES:
+            with self.subTest(name):
+                made = getattr(models, name)(resourceType="Bundle", other=[1])
+                self.assertIs(type(made), dict)
+                self.assertEqual(made, {"resourceType": "Bundle", "other": [1]})
+
+    def test_a_class_can_be_made_from_it(self):
+        class Upload(models.FHIRLabUpload, total=False):
+            note: str
+
+        class Meta(models.FHIRClinicalResourceMeta):
+            note: str
+
+        self.assertEqual(Upload(resourceType="Bundle", note="a"), {"resourceType": "Bundle", "note": "a"})
+        self.assertEqual(Meta(note="a"), {"note": "a"})
 
 
 if __name__ == "__main__":

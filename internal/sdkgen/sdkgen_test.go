@@ -230,13 +230,14 @@ func TestOpenObjectInPython(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(b)
-	for _, want := range []string{"\nExtra = Dict[str, Any]\n", "#   parts (Dict[str, Part]): What it is made of.\n",
+	for _, want := range []string{"\nif TYPE_CHECKING:\n    Extra = Dict[str, Any]\nelse:\n\n    class Extra(TypedDict, total=False):\n",
+		"#   parts (Dict[str, Part]): What it is made of.\n", "        parts: Dict[str, Part]\n",
 		"    metadata: Extra\n", "class Part(TypedDict):", `    "Extra",`, `    "Part",`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("models.py does not hold %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "class Extra") {
-		t.Error("an open object is a closed TypedDict")
+	if strings.Contains(got, "\nclass Extra") {
+		t.Error("an open object is a closed TypedDict for a type checker")
 	}
 }

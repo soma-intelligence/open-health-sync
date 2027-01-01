@@ -10,7 +10,7 @@ checked at run time.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, TypedDict, Union
 
 ConsentCategoryName = Literal["activity", "location", "heart", "ecg", "blood_pressure", "glucose", "respiratory", "body", "sleep", "nutrition", "reproductive", "mental", "labs", "clinical", "other"]
 
@@ -52,7 +52,18 @@ Metadata = Dict[str, Any]
 #   distance_cycling_m (float)
 #   totals (Dict[str, DayTotal]): What each total of a derived day is made of, by quantity type. A total added up from the interval records of a source has the name of the total (`step_count`).
 #   figures (Dict[str, DayFigure]): What is behind the heart figures of a derived day, by figure (`resting_hr`, `hrv_avg_ms`). Each is the mean of the records of one source.
-DailyMetadata = Dict[str, Any]
+if TYPE_CHECKING:
+    DailyMetadata = Dict[str, Any]
+else:
+
+    class DailyMetadata(TypedDict, total=False):
+        timezone: str
+        derived: bool
+        basal_kcal: float
+        distance_cycling_m: float
+        totals: Dict[str, DayTotal]
+        figures: Dict[str, DayFigure]
+
 
 # Orders of source slugs, best first, keyed by metric, group or `*`.
 SourceOrders = Dict[str, List[str]]
@@ -76,7 +87,13 @@ LabInterpretation = Literal["H", "L", "N", "A", "HH", "LL", "AA"]
 # its contained resources. See docs/labs.md for the elements read and those rejected.
 # Any key can be there. The schema names these:
 #   resourceType (Literal["Bundle", "DiagnosticReport", "Observation"])
-FHIRLabUpload = Dict[str, Any]
+if TYPE_CHECKING:
+    FHIRLabUpload = Dict[str, Any]
+else:
+
+    class FHIRLabUpload(TypedDict, total=False):
+        resourceType: Literal["Bundle", "DiagnosticReport", "Observation"]
+
 
 # The consent categories a share link can hold: those with records in the FHIR view.
 # location, ecg, nutrition, reproductive, mental, labs and clinical are refused (400).
@@ -90,13 +107,30 @@ ShareCategory = Literal["activity", "heart", "blood_pressure", "glucose", "respi
 #   id (str)
 #   meta (FHIRClinicalResourceMeta)
 #   identifier (List[Dict[str, Any]]): The health system's own identifiers, then its resource id.
-FHIRClinicalResource = Dict[str, Any]
+if TYPE_CHECKING:
+    FHIRClinicalResource = Dict[str, Any]
+else:
+
+    class FHIRClinicalResource(TypedDict, total=False):
+        resourceType: Literal["Condition", "AllergyIntolerance", "MedicationRequest", "Immunization", "Procedure", "DiagnosticReport"]
+        id: str
+        meta: FHIRClinicalResourceMeta
+        identifier: List[Dict[str, Any]]
+
 
 # Any key can be there. The schema names these:
 #   source (str)
 #   lastUpdated (str): When the resource last changed here.
 #   profile (List[str]): The profiles the health system claims.
-FHIRClinicalResourceMeta = Dict[str, Any]
+if TYPE_CHECKING:
+    FHIRClinicalResourceMeta = Dict[str, Any]
+else:
+
+    class FHIRClinicalResourceMeta(TypedDict, total=False):
+        source: str
+        lastUpdated: str
+        profile: List[str]
+
 
 
 class SetupStatus(TypedDict):
